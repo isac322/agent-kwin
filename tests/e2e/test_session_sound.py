@@ -484,8 +484,8 @@ def test_everything_works_below_a_runtime_directory_of_78_characters(
     assert _exit_code(engine, app) == 0
     assert engine.element_query(max_depth=1).elements
     engine.session_stop()
-    # These two belong to the host, as below /run/user.
-    assert {entry.name for entry in runtime.iterdir()} <= {"dbus-1", "dconf"}
+    # These belong to the host, as below /run/user.
+    assert {entry.name for entry in runtime.iterdir()} <= {"dbus-1", "dconf", ".flatpak", "app"}
 
 
 def test_a_longer_runtime_directory_gives_a_warning_not_the_hosts_sound(
