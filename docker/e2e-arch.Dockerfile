@@ -143,7 +143,11 @@ RUN pacman -S --noconfirm --needed \
 
 COPY pyproject.toml /tmp/pyproject.toml
 COPY --from=wheel / /tmp/wheels/
-RUN --mount=type=cache,target=/root/.cache/uv \
+# PyGObject and dbus-python are compiled here against the libraries of this image, and uv does
+# not see that in its cache key. A cache shared with another image would hand out their builds.
+ARG ARCH_ARCHIVE_DATE
+ARG TARGETARCH
+RUN --mount=type=cache,id=agent-kwin-uv-arch-${TARGETARCH}-${ARCH_ARCHIVE_DATE},target=/root/.cache/uv \
     python -m venv --system-site-packages /opt/kwin-mcp-venv \
     && uv pip install \
         --python /opt/kwin-mcp-venv/bin/python \

@@ -143,7 +143,11 @@ RUN apt-get update \
 # CI lints and type-checks in this image, so the tools have the versions of uv.lock.
 COPY pyproject.toml uv.lock /tmp/lock/
 COPY --from=wheel / /tmp/wheels/
-RUN --mount=type=cache,target=/root/.cache/uv \
+# PyGObject and dbus-python are compiled here against the libraries of this image, and uv does
+# not see that in its cache key. A cache shared with another image would hand out their builds.
+ARG DEBIAN_SNAPSHOT
+ARG TARGETARCH
+RUN --mount=type=cache,id=agent-kwin-uv-debian-${TARGETARCH}-${DEBIAN_SNAPSHOT},target=/root/.cache/uv \
     python3 -m venv --system-site-packages /opt/kwin-mcp-venv \
     && uv pip install \
         --python /opt/kwin-mcp-venv/bin/python \
