@@ -400,16 +400,14 @@ impl VirtualSession {
         let socket_path = host.runtime_dir.join(&self.info.wayland_socket);
         self.own(socket_path.clone())?;
         self.own(socket_path.with_extension("lock"))?;
+        // Flatpak registers running apps in the runtime directory of the app, and the portals look
+        // in theirs: without these links they refuse every call of a Flatpak app.
+        link_to_host(&host.runtime_dir, &service_dir, ".flatpak")?;
+        link_to_host(&host.runtime_dir, &service_dir, "app")?;
         if config.home == HomeMode::Isolated {
             // Apps and dconf-service have the same settings. It flags a change in its runtime
             // directory and apps look in theirs, so without this they keep the old value.
-            let flags = host.runtime_dir.join("dconf");
-            match fs::DirBuilder::new().mode(0o700).create(&flags) {
-                Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
-                    return Err(process::os_error(&error, &flags));
-                }
-                _ => symlink(&flags, service_dir.join("dconf"))?,
-            }
+            link_to_host(&host.runtime_dir, &service_dir, "dconf")?;
         } else {
             fs::create_dir(service_dir.join(DATA_DIR))?;
         }
@@ -763,11 +761,34 @@ fn make_service_dir(runtime_dir: &Path) -> Result<(PathBuf, String)> {
     Ok((dir.keep(), id))
 }
 
-/// Seed the compositor's config dir with settings that keep sessions deterministic.
+/// Give the services of a session the host's runtime directory `name`, created if it is missing.
+fn link_to_host(runtime_dir: &Path, service_dir: &Path, name: &str) -> Result<()> {
+    let target = runtime_dir.join(name);
+    match fs::DirBuilder::new().mode(0o700).create(&target) {
+        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
+            Err(process::os_error(&error, &target))
+        }
+        _ => Ok(symlink(&target, service_dir.join(name))?),
+    }
+}
+
+/// Seed the config dir of the compositor and the services with settings that keep sessions
+/// deterministic and the host's apps alone.
 ///
 /// A wallet-enabled `kwalletrc` makes kwalletd open its popup when a client asks for the
 /// wallet, and that window takes the focus from the app under automation.
+///
+/// The Background portal takes every Flatpak app without a window in its compositor for a
+/// background app and can kill it. The session's portal also sees the host's Flatpak apps, so it
+/// must not run there. The portal reads this directory before all others, and chooses the other
+/// portals as if this file did not exist.
 fn write_deterministic_session_config(config_dir: &Path) -> Result<()> {
+    let portal_dir = config_dir.join("xdg-desktop-portal");
+    fs::create_dir(&portal_dir)?;
+    fs::write(
+        portal_dir.join("portals.conf"),
+        "[preferred]\norg.freedesktop.impl.portal.Background=none\n",
+    )?;
     fs::write(
         config_dir.join("kwalletrc"),
         "[Wallet]\nEnabled=false\nFirst Use=false\nLaunch Manager=false\n",
@@ -1267,9 +1288,10 @@ mod tests {
         }
 
         fn runtime_files(&self) -> usize {
-            // dconf's own directory is shared with the host and stays.
+            // These directories are shared with the host and stay.
+            let shared = ["dconf", ".flatpak", "app"];
             let entries = fs::read_dir(&self.host.runtime_dir).unwrap().flatten();
-            entries.filter(|entry| entry.file_name() != "dconf").count()
+            entries.filter(|entry| !shared.iter().any(|name| entry.file_name() == *name)).count()
         }
     }
 

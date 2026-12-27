@@ -1,7 +1,7 @@
 [package]
 name = "agent-kwin"
 default-run = "agent-kwin"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2024"
 rust-version = "1.89"
 description = "MCP server and CLI for Linux desktop GUI automation on KDE Plasma 6 Wayland"

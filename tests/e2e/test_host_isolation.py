@@ -106,6 +106,47 @@ def test_document_portals_of_host_and_session_coexist(
     assert not service_dir(info.wayland_socket).exists()
 
 
+@pytest.mark.parametrize("home", ["host", "isolated"])
+def test_portals_see_flatpak_apps_but_cannot_kill_them(
+    host: HostDesktop,
+    start_session: Callable[..., SessionInfo],
+    engine: AutomationEngine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    home: HomeMode,
+) -> None:
+    # The images have no portal backend of KDE. The portal exports what a backend claims to have.
+    backends = tmp_path / "data/xdg-desktop-portal/portals"
+    backends.mkdir(parents=True)
+    interfaces = "".join(
+        f"org.freedesktop.impl.portal.{name};" for name in ("Access", "Background", "Email")
+    )
+    (backends / "e2e.portal").write_text(
+        f"[portal]\nDBusName=org.example.NoSuchPortal\nInterfaces={interfaces}\nUseIn=KDE\n"
+    )
+    data_dirs = os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share")
+    monkeypatch.setenv("XDG_DATA_DIRS", f"{tmp_path / 'data'}:{data_dirs}")
+    info = start_session(home=home)
+    services = service_dir(info.wayland_socket)
+    # Where Flatpak registers an app that ``app_launch`` started, as the portals see it.
+    for name in (".flatpak", "app"):
+        assert (services / name).samefile(RUNTIME / name)
+    instance = RUNTIME / ".flatpak" / "kwin-mcp-e2e"
+    instance.mkdir()
+    try:
+        portal = connect(info.dbus_address).get_object(
+            "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", introspect=False
+        )
+        exported = str(portal.Introspect(dbus_interface="org.freedesktop.DBus.Introspectable"))
+        assert "org.freedesktop.portal.Email" in exported
+        # It kills Flatpak apps without a window in its compositor, such as those of the host.
+        assert "org.freedesktop.portal.Background" not in exported
+        assert engine.session_stop().warnings == []
+        assert instance.is_dir(), "the stop deleted what Flatpak apps of the host registered"
+    finally:
+        instance.rmdir()
+
+
 def test_stop_unmounts_what_a_killed_portal_left(
     host_portal: HostDesktop, start_session: Callable[..., SessionInfo], engine: AutomationEngine
 ) -> None:

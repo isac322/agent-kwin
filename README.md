@@ -525,7 +525,7 @@ agent-kwin provides four layers of isolation from the host desktop, and an optio
 
 These layers separate the session's bus, display, input, and sound from the host desktop. They do not confine the processes: launched apps run as your user with your filesystem permissions and network access, and can still reach the original home directory by absolute path when `home="isolated"`. Run untrusted applications in a container or VM rather than relying on a virtual session.
 
-Services that the session's bus activates see neither files in the user's data directory (own `.desktop` files, MIME types) with `home="host"`, nor sockets in the host's runtime directory. A path below `$XDG_RUNTIME_DIR/gvfs` that an app is given for a remote file does not lead to the session's gvfs mount.
+Services that the session's bus activates see neither files in the user's data directory (own `.desktop` files, MIME types) with `home="host"`, nor sockets in the host's runtime directory. A path below `$XDG_RUNTIME_DIR/gvfs` that an app is given for a remote file does not lead to the session's gvfs mount. The Background portal is off: it would see the host's Flatpak apps and could end them.
 
 Sound isolation covers programs that use PipeWire, PulseAudio or libasound. For libasound the session has a configuration that defines only `default`, `pipewire` and `pulse`, all leading to the session's server; card names such as `hw:0`, `plughw:0` or `sysdefault`, and ALSA's MIDI devices, do not exist in it. A program that opens the devices in `/dev/snd` itself, without these libraries, is not stopped, and neither is one that opens a camera in `/dev`: the session is not a sandbox.
 

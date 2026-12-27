@@ -1,7 +1,7 @@
 # Written by scripts/sync_plugin_version.py from the pyproject.toml in the root.
 [project]
 name = "agent-kwin"
-version = "1.0.2"
+version = "1.0.3"
 description = "MCP server for Linux desktop GUI automation on KDE Plasma 6 Wayland — virtual testing and live desktop automation"
 readme = "README.md"
 license = "MIT"

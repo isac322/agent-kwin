@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-27
+
+### Fixed
+
+- Flatpak apps in a virtual session can use portals, such as the file dialog. Every portal call failed with "Portal operation not allowed", because the session's portals did not find the running Flatpak apps. The Background portal is off in virtual sessions, because it would now also see the Flatpak apps of the host and could end them: an app in the session cannot ask to run in the background. ([#230](https://github.com/isac322/agent-kwin/issues/230))
+
 ## [1.0.2] - 2026-12-26
 
 kwin-mcp is now called agent-kwin, after the program it has shipped since 1.0. Existing installations and client configurations need no change.
@@ -596,7 +602,8 @@ Every 0.11 or 0.12 parameter that was removed or renamed. Parameters not listed 
 - Keyboard input: text typing and key combinations via KWin EIS
 - FastMCP-based MCP server with stdio transport
 
-[Unreleased]: https://github.com/isac322/agent-kwin/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/isac322/agent-kwin/compare/v1.0.3...HEAD
+[1.0.3]: https://github.com/isac322/agent-kwin/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/isac322/agent-kwin/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/isac322/agent-kwin/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/isac322/agent-kwin/compare/v0.12.0...v1.0.0
