@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions, Permissions};
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::mem;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -58,6 +58,8 @@ const MAX_STDERR_TAIL: u64 = 4096;
 type Vars = BTreeMap<OsString, OsString>;
 
 const BACKGROUND_PORTAL: &str = "org.freedesktop.impl.portal.Background";
+const PORTAL_CONFIG_TIMEOUT: Duration = Duration::from_secs(2);
+const MAX_PORTAL_CONFIG: usize = 32 * 1024;
 
 /// Configuration of a virtual session.
 ///
@@ -422,7 +424,12 @@ impl VirtualSession {
             &service_dir,
             &config.extra_env,
         );
-        write_deterministic_session_config(&config_dir, &vars)?;
+        let mut service_vars = vars.clone();
+        if config.home == HomeMode::Host {
+            set(&mut service_vars, "XDG_DATA_HOME", service_dir.join(DATA_DIR));
+        }
+        let portals = read_portal_config(&self.registry, service_vars);
+        write_deterministic_session_config(&config_dir, &portals)?;
         let mut command = supervisor(&socket_path, &service_dir)?;
         command
             .env_clear()
@@ -782,13 +789,14 @@ fn link_to_host(runtime_dir: &Path, service_dir: &Path, name: &str) -> Result<()
 /// The Background portal takes every Flatpak app without a window in its compositor for a
 /// background app and can kill it. The session's portal also sees the host's Flatpak apps, so it
 /// must not run there. The portal reads this directory before all others, and before 1.22 only the
-/// first file it finds, so this one repeats the preferences of the file it hides.
-fn write_deterministic_session_config(config_dir: &Path, vars: &Vars) -> Result<()> {
+/// first file it finds, so this one repeats the preferences of `hidden`, the text of the file that
+/// it would have chosen.
+fn write_deterministic_session_config(config_dir: &Path, hidden: &str) -> Result<()> {
     let portal_dir = config_dir.join("xdg-desktop-portal");
     fs::create_dir(&portal_dir)?;
     fs::write(
         portal_dir.join("portals.conf"),
-        format!("[preferred]\n{}{BACKGROUND_PORTAL}=none\n", portal_preferences(vars)),
+        format!("[preferred]\n{}{BACKGROUND_PORTAL}=none\n", portal_preferences(hidden)),
     )?;
     fs::write(
         config_dir.join("kwalletrc"),
@@ -797,11 +805,37 @@ fn write_deterministic_session_config(config_dir: &Path, vars: &Vars) -> Result<
     Ok(())
 }
 
-/// The entries of the `portals.conf` that xdg-desktop-portal would choose with this environment,
-/// except the one for the Background portal.
+/// The text of the `portals.conf` that the services with this environment would use, or nothing.
 ///
-/// Only entries are copied: the portal ignores a file with a syntax error as a whole.
-fn portal_preferences(vars: &Vars) -> String {
+/// Another process reads it, because a data directory on a dead network mount hangs its reader.
+/// The session then starts without the file.
+fn read_portal_config(registry: &Registry, vars: Vars) -> String {
+    let mut command = process::own_command("__portal-config");
+    command.env_clear().envs(vars);
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let Ok(mut child) = registry.spawn(&mut command) else { return String::new() };
+    let mut text = String::new();
+    if registry.wait(&mut child, PORTAL_CONFIG_TIMEOUT) == Some(0) {
+        if let Some(mut stdout) = child.stdout.take() {
+            let _ = stdout.read_to_string(&mut text);
+        }
+    } else {
+        registry.terminate(&mut [&mut child], Duration::ZERO, KILL_GRACE);
+    }
+    text
+}
+
+/// Print the `portals.conf` that xdg-desktop-portal would choose with this environment.
+pub fn portal_config_main() -> i32 {
+    let text = find_portal_config(&env::vars_os().collect()).unwrap_or_default();
+    // More than a pipe holds would block until the reader gives up.
+    if text.len() > MAX_PORTAL_CONFIG || io::stdout().write_all(text.as_bytes()).is_err() {
+        return 1;
+    }
+    0
+}
+
+fn find_portal_config(vars: &Vars) -> Option<String> {
     let var = |name: &str, default: &str| {
         let value = vars.get(OsStr::new(name)).filter(|value| !value.is_empty());
         value.cloned().unwrap_or_else(|| default.into())
@@ -822,14 +856,19 @@ fn portal_preferences(vars: &Vars) -> String {
         .map(|desktop| format!("{desktop}-portals.conf"))
         .collect();
     names.push("portals.conf".to_owned());
-    let found = dirs.iter().find_map(|dir| {
+    dirs.iter().find_map(|dir| {
         let dir = dir.join("xdg-desktop-portal");
         names.iter().find_map(|name| fs::read_to_string(dir.join(name)).ok())
-    });
+    })
+}
 
+/// The entries of a `portals.conf` except the one for the Background portal.
+///
+/// Only entries are copied: the portal ignores a file with a syntax error as a whole.
+fn portal_preferences(config: &str) -> String {
     let mut entries = String::new();
     let mut preferred = false;
-    for line in found.unwrap_or_default().lines().map(str::trim) {
+    for line in config.lines().map(str::trim) {
         if line.starts_with('[') {
             preferred = line == "[preferred]";
         } else if preferred
@@ -1269,8 +1308,6 @@ pub fn set_accessibility_enabled(dbus_address: &str, on: bool) -> Result<()> {
 /// nothing starts KWin or a D-Bus daemon. Each test has its own registry and directories.
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
-
     use rustix::process::{Pid, Signal, kill_process, test_kill_process};
     use tempfile::TempDir;
 
@@ -1572,7 +1609,7 @@ mod tests {
         );
         let config = root.path().join("config");
         fs::create_dir(&config).unwrap();
-        write_deterministic_session_config(&config, &env).unwrap();
+        write_deterministic_session_config(&config, &find_portal_config(&env).unwrap()).unwrap();
         assert_eq!(
             fs::read_to_string(config.join("xdg-desktop-portal/portals.conf")).unwrap(),
             "[preferred]\ndefault=kde\norg.freedesktop.impl.portal.Settings=kde;gtk;\n\
@@ -1580,7 +1617,7 @@ mod tests {
         );
 
         write("etc", "portals.conf", "[preferred]\ndefault=admin\n");
-        assert_eq!(portal_preferences(&env), "default=admin\n");
+        assert_eq!(find_portal_config(&env).unwrap(), "[preferred]\ndefault=admin\n");
     }
 
     fn vars(items: &[(&str, &str)]) -> Vars {

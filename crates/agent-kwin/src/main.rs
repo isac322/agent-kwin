@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::process::exit;
 
-use agent_kwin::{cli, clipboard, daemon, mcp, service_file, supervisor};
+use agent_kwin::{cli, clipboard, daemon, mcp, service_file, session, supervisor};
 
 fn main() {
     let args: Result<Vec<String>, OsString> =
@@ -27,6 +27,7 @@ fn dispatch(args: &[String]) -> i32 {
         // their start-up time is part of a tool call.
         Some("__supervisor") => supervisor::main(rest),
         Some("__service-exec") => service_file::main(rest),
+        Some("__portal-config") => session::portal_config_main(),
         Some("__clipboard-owner") => clipboard::owner_main(rest),
         Some("__clipboard-paste") => clipboard::paste_main(),
         Some("__daemon") => daemon::main(rest),
