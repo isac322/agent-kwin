@@ -286,6 +286,15 @@ Read the exit path before changing session teardown. When the server exits, `mcp
 9. **If you changed `pyproject.toml [project].keywords` or a plugin manifest's `keywords`**: run `python3 scripts/check_docs_seo.py` to verify keyword alignment across manifests.
 10. Open a pull request with a clear description of the changes
 
+### Dependency Updates
+
+Dependabot opens one pull request per ecosystem every week. Two of them need a manual step on their branch:
+
+- **Rust crates**: run `python3 scripts/third_party_licenses.py` and commit `THIRD-PARTY-LICENSES.txt`. The `build` check fails until then.
+- **Docker images**: copy a new `rust` image to `.github/workflows/rust.yml`, and new `rust` and `uv` versions to `docker/README.md`.
+
+Dependabot does not update the distribution images or the `maturin` version in `docker/`. A new distribution image changes the KWin version under test, so update it in a pull request of its own.
+
 ## Reporting Issues
 
 - **Bug reports**: Use the [bug report template](https://github.com/isac322/agent-kwin/issues/new?template=bug_report.md) and include your agent-kwin version, OS, KDE Plasma version, and steps to reproduce
