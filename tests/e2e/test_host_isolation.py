@@ -119,10 +119,15 @@ def test_portals_see_flatpak_apps_but_cannot_kill_them(
     backends = tmp_path / "data/xdg-desktop-portal/portals"
     backends.mkdir(parents=True)
     interfaces = "".join(
-        f"org.freedesktop.impl.portal.{name};" for name in ("Access", "Background", "Email")
+        f"org.freedesktop.impl.portal.{name};"
+        for name in ("Access", "Account", "Background", "Email")
     )
     (backends / "e2e.portal").write_text(
         f"[portal]\nDBusName=org.example.NoSuchPortal\nInterfaces={interfaces}\nUseIn=KDE\n"
+    )
+    # The desktop's own preferences still apply.
+    (backends.parent / "kde-portals.conf").write_text(
+        "[preferred]\ndefault=e2e\norg.freedesktop.impl.portal.Account=none\n"
     )
     data_dirs = os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share")
     monkeypatch.setenv("XDG_DATA_DIRS", f"{tmp_path / 'data'}:{data_dirs}")
@@ -139,6 +144,7 @@ def test_portals_see_flatpak_apps_but_cannot_kill_them(
         )
         exported = str(portal.Introspect(dbus_interface="org.freedesktop.DBus.Introspectable"))
         assert "org.freedesktop.portal.Email" in exported
+        assert "org.freedesktop.portal.Account" not in exported
         # It kills Flatpak apps without a window in its compositor, such as those of the host.
         assert "org.freedesktop.portal.Background" not in exported
         assert engine.session_stop().warnings == []

@@ -291,7 +291,7 @@ def test_changelog_preserves_0_12_release_and_matching_migration() -> None:
     versions = _sections(CHANGELOG.read_text(encoding="utf-8"), 2)
     assert list(versions)[:7] == [
         "[Unreleased]",
-        "[1.0.3] - 2026-12-27",
+        "[1.0.3] - 2026-12-28",
         "[1.0.2] - 2026-12-26",
         "[1.0.1] - 2026-12-26",
         "[1.0.0] - 2026-12-26",
