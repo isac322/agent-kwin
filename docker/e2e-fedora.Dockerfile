@@ -15,7 +15,7 @@ FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada
 
 # Keep the Rust image in sync with the `checks` job in .github/workflows/rust.yml. It is Debian
 # trixie in every variant, so all of them install the same wheel.
-FROM rust:1.100.1-slim-trixie@sha256:bdf548b9314415469f081d13981d641e7720fb716ca288af2006993cdf8fd819 AS wheel-builder
+FROM rust:1.100.1-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS wheel-builder
 
 COPY --from=uv-bin /uv /usr/local/bin/uv
 WORKDIR /build
