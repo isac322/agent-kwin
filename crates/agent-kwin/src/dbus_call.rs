@@ -246,19 +246,19 @@ fn introspected_in_signatures(xml: &str, interface: &str, method: &str) -> Optio
         };
         match (depth, element.name().as_ref()) {
             (1, tag) => {
-                in_interface = tag == b"interface"
+                in_interface = tag == "interface"
                     && attribute(&element, "name")?.as_deref() == Some(interface);
                 in_method = false;
             }
             (2, tag) => {
                 in_method = in_interface
-                    && tag == b"method"
+                    && tag == "method"
                     && attribute(&element, "name")?.as_deref() == Some(method);
                 if in_method {
                     signatures.push(String::new());
                 }
             }
-            (3, b"arg") if in_method => {
+            (3, "arg") if in_method => {
                 let direction = attribute(&element, "direction")?;
                 if direction.is_none_or(|direction| direction == "in")
                     && let Some(signature) = signatures.last_mut()

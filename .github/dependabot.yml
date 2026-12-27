@@ -27,6 +27,11 @@ updates:
       rust:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+    ignore:
+      # rustyline 18 swallows SIGINT at the prompt, or loses keys with its signal-hook feature.
+      # Version 19 needs cfg_select!, which the rust-version of Cargo.toml (1.89) lacks.
+      - dependency-name: "rustyline"
+        versions: [">=18"]
 
   - package-ecosystem: "npm"
     directory: "/integrations/opencode/plugin"
