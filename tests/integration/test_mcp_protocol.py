@@ -320,6 +320,7 @@ class TestOneSession:
         """A program that reads the server's stdin would swallow requests."""
         stolen = tmp_path / "stolen"
         reader = wire.app_launch(f"sh -c {shlex.quote(f'cat > {shlex.quote(str(stolen))}')}")
+        wait_until(stolen.exists, "the reader did not start")
         own, server = os.getpid(), wire.server_pid
         transport = _pipes(server) & _pipes(own)
         assert transport

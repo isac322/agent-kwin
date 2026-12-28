@@ -182,9 +182,10 @@ EARLY_SOCKET = 'while [ "$1" != --socket ]; do shift; done; : > "$XDG_RUNTIME_DI
 class Start:
     """A ``session_start`` in the background that has to fail and to leave nothing."""
 
-    def __init__(self, engine: AutomationEngine) -> None:
+    def __init__(self, engine: AutomationEngine, desktop: int | None = None) -> None:
         self._engine = engine
-        self._before = traces()
+        self._desktop = desktop
+        self._before = traces(desktop)
         self._error: EngineError | None = None
         self._elapsed = 0.0
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -207,7 +208,7 @@ class Start:
     def failure(self) -> tuple[str, float]:
         self._thread.join(HANDSHAKE_DEADLINE_S + 30)
         # Looked at before a stop or an exit can clean up.
-        assert_nothing_left(self._before)
+        assert_nothing_left(self._before, self._desktop)
         assert not tagged("kwin-stub")
         assert self._error is not None, "the start succeeded or still runs"
         assert self._engine.session_info().session is None
@@ -290,7 +291,7 @@ def test_a_supervisor_that_hangs_fails_the_start(
 ) -> None:
     """Waits for the 60 s of the handshake. A stopped process acts on SIGKILL only."""
     with live_kwin() as live:
-        start = Start(engine)
+        start = Start(engine, live.process.pid)
         install_program(tmp_path, monkeypatch, "kwin_wayland", "exec -a kwin-stub sleep infinity\n")
         leader = start.begin()
         wait_until(lambda: tagged("kwin-stub"), "the stub did not start")

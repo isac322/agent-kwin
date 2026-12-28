@@ -109,28 +109,38 @@ _PROGRAMS = ("kwin_wayland", "dbus-daemon", "dbus-broker", "at-spi", "Xwayland")
 _PROGRAMS += ("pipewire", "wireplumber", "kcalc", "xdg-")
 
 
-def traces() -> set[str]:
-    """What sessions leave visible: their processes, sockets, displays and directories."""
-    found = {
-        f"{p.pid} {p.program}"
-        for p in processes()
+def traces(desktop: int | None = None) -> set[str]:
+    """What sessions leave visible: their processes, sockets, displays and directories.
+
+    ``desktop`` is the process group of a compositor that runs all the while. It and its bus start
+    helpers of their own at any time, which is no trace of a session. Whatever the program starts
+    is in another group.
+    """
+    found, own = set(), set()
+    for process in processes():
+        if desktop is not None and process.group == desktop:
+            own.add(f"kwin-xwayland-eis-socket.{process.pid}")
         # The program itself only in its hidden roles: a test's own server is no leftover.
-        if p.program.startswith(_PROGRAMS) or any(arg.startswith("__") for arg in p.argv[1:2])
-    }
+        elif process.program.startswith(_PROGRAMS) or any(
+            arg.startswith("__") for arg in process.argv[1:2]
+        ):
+            found.add(f"{process.pid} {process.program}")
     patterns = {
         RUNTIME: ("wayland-agent-kwin-*", "ak-*", "kwin-xwayland-eis-socket.*", "agent-kwin-a11y*"),
         Path(tempfile.gettempdir()): ("agent-kwin-*",),
         Path("/tmp"): (".X*-lock", ".X11-unix/X*"),
     }
     for directory, names in patterns.items():
-        found |= {str(path) for name in names for path in directory.glob(name)}
+        for name in names:
+            paths = directory.glob(name)
+            found |= {str(path) for path in paths if path.name.removesuffix(".lock") not in own}
     return found
 
 
-def assert_nothing_left(before: set[str]) -> None:
-    """Killed processes take a moment to go."""
+def assert_nothing_left(before: set[str], desktop: int | None = None) -> None:
+    """Compare with ``traces(desktop)`` of before. Killed processes take a moment to go."""
     deadline = time.monotonic() + 10
-    while left := traces() - before:
+    while left := traces(desktop) - before:
         assert time.monotonic() < deadline, left
         time.sleep(0.05)
 

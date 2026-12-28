@@ -239,7 +239,7 @@ def live() -> Iterator[LiveKWin]:
 
 @pytest.mark.parametrize("busy", [False, True], ids=["free", "busy"])
 def test_an_exit_leaves_the_desktop_as_it_was(busy: bool, live: LiveKWin) -> None:
-    before = traces()
+    before = traces(live.process.pid)
     with Server() as server:
         info = server.session_connect(
             live.dbus_address, live.wayland_display, enable_accessibility=True
@@ -256,7 +256,7 @@ def test_an_exit_leaves_the_desktop_as_it_was(busy: bool, live: LiveKWin) -> Non
         assert (REGISTRY if busy else SERIALIZED) in server.leave()
         assert not [pid for pid in apps if group(pid)]
         assert not accessibility_switch(live.dbus_address)
-        assert_nothing_left(before)
+        assert_nothing_left(before, live.process.pid)
     assert live.process.poll() is None and live.socket_path.is_socket()
 
 
@@ -272,11 +272,11 @@ def test_a_killed_server_leaves_its_session_to_the_user(before: set[str]) -> Non
             groups += [leader, app.pid]
             server.process.kill()
             server.process.wait()
-        left = traces() - before
+        left = traces(leader) - before
         with Server() as server:
             assert Path(server.session_start().artifacts_dir) != artifacts
             server.leave()
-        assert traces() - before == left
+        assert traces(leader) - before == left
         assert "kwin_wayland" in group(leader) and group(app.pid)
         assert Path(app.log_path).is_file()
     finally:
@@ -350,7 +350,7 @@ def test_a_signal_ends_the_prompt_and_its_session(
 
 @pytest.mark.qa("QA-CLI-005")
 def test_a_signal_during_a_stop_cannot_skip_an_app(live: LiveKWin) -> None:
-    before = traces()
+    before = traces(live.process.pid)
     with _repl() as repl:
         _type(
             repl,
@@ -368,6 +368,6 @@ def test_a_signal_during_a_stop_cannot_skip_an_app(live: LiveKWin) -> None:
                 repl.send_signal(signal.SIGTERM)
             time.sleep(0.02)
         assert repl.wait(20) == 0
-        assert_nothing_left(before)
+        assert_nothing_left(before, live.process.pid)
         assert not [p for p in processes() if "sleep 0.7" in " ".join(p.argv)]
     assert live.process.poll() is None
