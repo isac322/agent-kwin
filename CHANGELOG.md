@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - X11 apps in virtual sessions: `session_start(enable_xwayland=true)` adds Xwayland, and `app_launch` passes its display to apps. The display is reachable only with the session's own key. `session_info` reports it as `x11_display`. The option is off by default, and needs the `Xwayland` program. ([#134](https://github.com/isac322/agent-kwin/issues/134))
 
+- Capture one window: `screen_capture(window={app_id, caption, id, ...})` shows it even where other windows cover it, without raising or focusing it. The result of `screen_capture` has the new fields `window_id` and `warnings`; a warning says when the window is minimized or on another virtual desktop and its image may be old. ([#34](https://github.com/isac322/agent-kwin/issues/34))
+
 ### Changed
 
 - Apps in a virtual session no longer get the host's `SESSION_MANAGER`, with which an X11 app registered with the session manager of the host.

@@ -182,7 +182,7 @@ agent-kwin session stop
 
 On a live desktop `window close` asks on the terminal first. `--yes` answers in advance. Without a terminal and without `--yes`, the window stays open and the result says why.
 
-KWin restricts its ScreenShot2 interface on a live desktop to authorized executables; otherwise agent-kwin falls back to Spectacle. See the `screen_capture` entry in the main [Limitations](../../README.md#limitations). The executable to authorize is `agent-kwin` itself.
+KWin restricts its ScreenShot2 interface on a live desktop to authorized executables; otherwise agent-kwin falls back to Spectacle, which cannot capture a single window by its id. See the `screen_capture` entry in the main [Limitations](../../README.md#limitations). The executable to authorize is `agent-kwin` itself.
 
 ### Finding Names of kwin-mcp 0.12
 

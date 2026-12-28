@@ -28,7 +28,7 @@ use zbus::{Connection, Fd, Message, Variant};
 use crate::bus::{Bus, BusError};
 use crate::deps;
 use crate::error::{Error, Result};
-use crate::kwin::KWin;
+use crate::kwin::{KWin, KWinWindow};
 use crate::models::{Frame, ImageMapping, Point, Rect};
 use crate::process::{check_sleep, close_descriptors, os_error, temp_dir};
 use crate::progress;
@@ -49,6 +49,7 @@ const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 const SPECTACLE_VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 const CHILD_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
+const WORKSPACE_CHANGED: &str = "KWin output topology changed during capture";
 const TOPOLOGY_CHANGED: &str = "output topology changed while this frame was captured";
 
 // ── Pixels ───────────────────────────────────────────────────────────────
@@ -121,6 +122,11 @@ impl Image {
         if height != self.height {
             self = self.resample_rows(height);
         }
+        self.unpremultiply();
+        self
+    }
+
+    fn unpremultiply(&mut self) {
         for pixel in self.data.as_chunks_mut::<4>().0 {
             let alpha = u32::from(pixel[3]);
             if alpha != 0 && alpha != 255 {
@@ -129,7 +135,6 @@ impl Image {
                 }
             }
         }
-        self
     }
 
     fn resample_columns(&self, width: usize) -> Self {
@@ -297,6 +302,7 @@ fn x11_state(dbus_address: &str, display: &str) -> Result<(WorkspaceTopology, Ve
 fn capture_with_state<S: PartialEq, R>(
     mut state: impl FnMut() -> Result<S>,
     mut capture: impl FnMut(&S) -> Result<R>,
+    changed: &str,
 ) -> Result<(S, R)> {
     for _ in 0..2 {
         let before = state()?;
@@ -305,9 +311,7 @@ fn capture_with_state<S: PartialEq, R>(
             return Ok((before, result));
         }
     }
-    Err(Error::runtime(
-        "KWin output topology changed during capture; coordinate mapping cannot be proven",
-    ))
+    Err(unproven(changed.to_owned()))
 }
 
 /// Capture one burst frame and the state it provably belongs to, or why there is none.
@@ -509,6 +513,71 @@ pub fn capture_screenshot(
             || capture_spectacle(target, path),
         )
     })
+}
+
+/// Why a window may not redraw, so that KWin still holds an old image of it.
+fn hidden_reason(window: &KWinWindow) -> Option<&'static str> {
+    let elsewhere = !window.on_all_desktops
+        && window.current_desktop.as_ref().is_some_and(|id| !window.desktops.contains(id));
+    if window.minimized {
+        Some("The window is minimized")
+    } else if elsewhere {
+        Some("The window is on another virtual desktop")
+    } else if !window.on_current_activity {
+        Some("The window is on another activity")
+    } else {
+        None
+    }
+}
+
+/// Capture the frame of one window, also where other windows cover it.
+///
+/// The image has logical pixels like a workspace capture. Only ScreenShot2 can do this, so
+/// there is no fallback. The last value is a warning when the image may be out of date.
+pub fn capture_window(
+    info: &RunningInfo,
+    include_cursor: bool,
+    id: &str,
+) -> Result<(PathBuf, FrameMapping, Option<String>)> {
+    let target = Target::new(info, include_cursor);
+    let kwin = KWin::new(target.dbus_address);
+    let state = || {
+        let windows = kwin.windows()?;
+        let window = windows.iter().find(|window| window.id == id);
+        let window = window.ok_or_else(|| Error::runtime(format!("window {id} has closed")))?;
+        Ok((window.frame, hidden_reason(window)))
+    };
+    let mut hidden = None;
+    let stem = format!("window_{}", timestamp()?);
+    let captured = publish_capture(&info.screenshot_dir, &stem, |path| {
+        let bus = connect(target)?;
+        let ((frame, reason), raw) = capture_with_state(
+            state,
+            |_| capture_raw_frame(&bus, Some(id), include_cursor),
+            "the window moved, resized or changed its visibility during the capture",
+        )?;
+        hidden = reason;
+        let (image, mapping) = raw.into_window(id, frame)?;
+        save_png(path, &image)?;
+        Ok(mapping)
+    });
+    let (path, mapping) = captured.map_err(|error| match error {
+        Error::Unwritable(_) | Error::Aborted(_) => error,
+        error => {
+            let text = error.to_string();
+            let hint = if text.contains("NoAuthorized") {
+                "\nKWin captures a window only for programs that a .desktop file authorizes: \
+                 see screen_capture in the Limitations of the agent-kwin README."
+            } else {
+                ""
+            };
+            Error::runtime(format!("Window capture failed: {text}{hint}"))
+        }
+    })?;
+    let warning = hidden.map(|reason| {
+        format!("{reason}. Apps stop drawing there, so the image may show an old state.")
+    });
+    Ok((path, mapping, warning))
 }
 
 /// Capture logical-space screenshots at delays (ms, measured from this call) after an action.
@@ -798,13 +867,41 @@ impl RawFrame {
         Ok(FrameMapping::full("screenshot2", (vx, vy, self.width, self.height)))
     }
 
+    /// The image of a window with this logical `frame`, at one pixel per logical pixel.
+    ///
+    /// KWin renders a window at the scale of its output.
+    fn into_window(self, id: &str, frame: [i64; 4]) -> Result<(Image, FrameMapping)> {
+        let [x, y, width, height] = frame;
+        let close = |actual: i64, logical: i64| {
+            (actual as f64 - logical as f64 * self.scale).abs() <= 1.0 + self.scale
+        };
+        if !close(self.width, width) || !close(self.height, height) {
+            return Err(unproven(format!(
+                "ScreenShot2 returned {}x{} at scale {} for a window of {width}x{height}",
+                self.width,
+                self.height,
+                fmt_g(self.scale)
+            )));
+        }
+        let mut image = self.into_image()?;
+        if image.size() != (width, height) {
+            image = image.resized(width as usize, height as usize);
+        }
+        let mut mapping = FrameMapping::full("screenshot2", (x, y, width, height));
+        mapping.source = format!("window {id}");
+        Ok((image, mapping))
+    }
+
     /// Convert to RGBA, reusing the frame's buffer.
     fn into_image(self) -> Result<Image> {
         // The *32 formats are little-endian integers, in memory B,G,R,A; RGBX8888 is byte-ordered.
-        let (blue_first, opaque) = match self.format {
-            4 => (true, true),      // RGB32: the fourth byte is padding
-            5 | 6 => (true, false), // ARGB32, ARGB32_Premultiplied
-            16 => (false, true),    // RGBX8888, from newer KWin's workspace capture
+        let (blue_first, opaque, premultiplied) = match self.format {
+            4 => (true, true, false),    // RGB32: the fourth byte is padding
+            5 => (true, false, false),   // ARGB32
+            6 => (true, false, true),    // ARGB32_Premultiplied
+            16 => (false, true, false),  // RGBX8888, from newer KWin's workspace capture
+            17 => (false, false, false), // RGBA8888
+            18 => (false, false, true),  // RGBA8888_Premultiplied, from newer KWin's windows
             format => {
                 return Err(Error::runtime(format!(
                     "KWin ScreenShot2 returned unsupported image format {format}"
@@ -842,7 +939,11 @@ impl RawFrame {
                 pixel[3] = 255;
             }
         }
-        Ok(Image { width, height, data })
+        let mut image = Image { width, height, data };
+        if premultiplied {
+            image.unpremultiply();
+        }
+        Ok(image)
     }
 }
 
@@ -859,7 +960,8 @@ fn capture_screenshot2(target: Target, path: &Path) -> Result<FrameMapping> {
     let bus = connect(target)?;
     let (topology, frame) = capture_with_state(
         || query_topology(target.dbus_address),
-        |_| capture_raw_frame(&bus, target.include_cursor),
+        |_| capture_raw_frame(&bus, None, target.include_cursor),
+        WORKSPACE_CHANGED,
     )?;
     // The topology was stable across the capture, so a size or scale disagreement means KWin did
     // not return the logical workspace.
@@ -875,7 +977,7 @@ fn capture_screenshot2(target: Target, path: &Path) -> Result<FrameMapping> {
 fn screenshot2_frame(bus: &Bus, target: Target, path: &Path) -> Result<FrameMapping> {
     let (frame, proof) = observe_frame(
         || query_topology(target.dbus_address),
-        |_| capture_raw_frame(bus, target.include_cursor),
+        |_| capture_raw_frame(bus, None, target.include_cursor),
         TOPOLOGY_CHANGED,
     )?;
     let proof = proof.and_then(|topology| Ok((frame.mapping(&topology)?, topology)));
@@ -891,11 +993,12 @@ fn screenshot2_frame(bus: &Bus, target: Target, path: &Path) -> Result<FrameMapp
     Ok(mapping)
 }
 
-fn capture_raw_frame(bus: &Bus, include_cursor: bool) -> Result<RawFrame> {
+/// The pixels of the window with this id, or of the workspace.
+fn capture_raw_frame(bus: &Bus, window: Option<&str>, include_cursor: bool) -> Result<RawFrame> {
     let (reply, data) = bus
         .block_on(
             CAPTURE_TIMEOUT + DRAIN_TIMEOUT,
-            exchange_raw_frame(bus.connection(), include_cursor),
+            exchange_raw_frame(bus.connection(), window, include_cursor),
         )
         .map_err(|error| Error::runtime(error.to_string()))?;
     if data.is_empty() {
@@ -935,7 +1038,7 @@ fn as_f64(value: &Variant<'_>) -> Option<f64> {
     }
 }
 
-/// Ask KWin for the workspace and collect the pixels it streams.
+/// Ask KWin for the workspace or a window and collect the pixels it streams.
 ///
 /// A frame is far larger than the pipe buffer and KWin may write it before it answers, so the
 /// pipe is drained while the call is in flight. The call has its own timeout: a compositor that
@@ -943,6 +1046,7 @@ fn as_f64(value: &Variant<'_>) -> Option<f64> {
 /// time for Spectacle.
 async fn exchange_raw_frame(
     connection: &Connection,
+    window: Option<&str>,
     include_cursor: bool,
 ) -> Result<(Message, Vec<u8>), BusError> {
     let pipe_error =
@@ -963,7 +1067,7 @@ async fn exchange_raw_frame(
             }
         }
     });
-    let reply = request_workspace(connection, include_cursor, writer).await?;
+    let reply = request_frame(connection, window, include_cursor, writer).await?;
     let drained = match tokio::time::timeout(DRAIN_TIMEOUT, &mut drain).await {
         Ok(drained) => drained,
         // Another process holds the pipe open. What arrived may still be the whole frame, which
@@ -978,26 +1082,31 @@ async fn exchange_raw_frame(
 }
 
 /// `writer` is closed on return, so that the pipe ends once KWin has closed its copy.
-async fn request_workspace(
+async fn request_frame(
     connection: &Connection,
+    window: Option<&str>,
     include_cursor: bool,
     writer: PipeWriter,
 ) -> Result<Message, BusError> {
     // Without native-resolution, CaptureWorkspace renders the virtual screen geometry at scale 1:
     // every pixel is one logical unit, origin included.
-    let options = HashMap::from([("include-cursor", Variant::from(include_cursor))]);
-    let body = (options, Fd::from(&writer));
-    let call = connection.call_method(
-        Some("org.kde.KWin"),
-        "/org/kde/KWin/ScreenShot2",
-        Some("org.kde.KWin.ScreenShot2"),
-        "CaptureWorkspace",
-        &body,
-    );
-    let reply = tokio::time::timeout(CAPTURE_TIMEOUT, call)
-        .await
-        .map_err(|_| BusError::Timeout(CAPTURE_TIMEOUT))?;
-    Ok(reply?)
+    let mut options = HashMap::from([("include-cursor", Variant::from(include_cursor))]);
+    let pipe = Fd::from(&writer);
+    let (service, path) = (Some("org.kde.KWin"), "/org/kde/KWin/ScreenShot2");
+    let interface = Some("org.kde.KWin.ScreenShot2");
+    let reply = if let Some(id) = window {
+        // Exactly the frame geometry: with the title bar, without the shadow around it.
+        options.insert("include-decoration", Variant::from(true));
+        options.insert("include-shadow", Variant::from(false));
+        let body = (id, options, pipe);
+        let call = connection.call_method(service, path, interface, "CaptureWindow", &body);
+        tokio::time::timeout(CAPTURE_TIMEOUT, call).await
+    } else {
+        let body = (options, pipe);
+        let call = connection.call_method(service, path, interface, "CaptureWorkspace", &body);
+        tokio::time::timeout(CAPTURE_TIMEOUT, call).await
+    };
+    Ok(reply.map_err(|_| BusError::Timeout(CAPTURE_TIMEOUT))??)
 }
 
 // ── Spectacle ────────────────────────────────────────────────────────────
@@ -1100,6 +1209,7 @@ fn capture_spectacle(target: Target, path: &Path) -> Result<FrameMapping> {
     let (topology, ()) = capture_with_state(
         || query_topology(target.dbus_address),
         |before| spectacle.capture(Some(before), path),
+        WORKSPACE_CHANGED,
     )?;
     normalize_spectacle(path, &topology)?.map_err(unproven)
 }
@@ -1173,6 +1283,7 @@ fn capture_x11(target: Target, display: &str, path: &Path) -> Result<FrameMappin
     let ((topology, windows), image) = capture_with_state(
         || x11_state(target.dbus_address, display),
         |_| x11::capture_root(display, target.include_cursor),
+        WORKSPACE_CHANGED,
     )?;
     let (image, mapping) = normalize_x11(&image, &topology, &windows).map_err(unproven)?;
     save_png(path, &image)?;
@@ -1497,6 +1608,31 @@ mod tests {
     }
 
     #[test]
+    fn a_window_image_has_the_logical_size_of_its_frame() {
+        // RGBA8888_Premultiplied at scale 1.5, half transparent.
+        let raw = |width: i64| RawFrame {
+            data: [100, 50, 0, 128].repeat((width * 3) as usize),
+            width,
+            height: 3,
+            stride: width * 4,
+            format: 18,
+            scale: 1.5,
+        };
+        let (image, mapping) = raw(6).into_window("{w}", [-7, 5, 4, 2]).unwrap();
+        assert_eq!(image.size(), (4, 2));
+        assert_eq!(pixel(&image, 2, 1), [199, 99, 0, 128]);
+        assert_eq!((mapping.origin, mapping.size), (Some((-7, 5)), Some((4, 2))));
+        assert_eq!(mapping.image, None);
+        assert_eq!(
+            raw(60).into_window("{w}", [0, 0, 4, 2]).err(),
+            Some(Error::runtime(
+                "ScreenShot2 returned 60x3 at scale 1.5 for a window of 4x2; \
+                 coordinate mapping cannot be proven"
+            ))
+        );
+    }
+
+    #[test]
     fn raw_frames_are_checked_before_they_are_trusted() {
         let frame = |len: usize, format: i64, scale: f64| RawFrame {
             data: vec![1; len],
@@ -1599,11 +1735,13 @@ mod tests {
                 captures += 1;
                 Ok(captures)
             },
+            WORKSPACE_CHANGED,
         );
         assert_eq!(stable, Ok((2, 2)));
 
         let mut states = 0..;
-        let unstable = capture_with_state(|| Ok(states.next().unwrap()), |_| Ok(()));
+        let unstable =
+            capture_with_state(|| Ok(states.next().unwrap()), |_| Ok(()), WORKSPACE_CHANGED);
         assert_eq!(
             unstable,
             failed(

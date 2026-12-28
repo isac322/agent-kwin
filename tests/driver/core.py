@@ -193,10 +193,12 @@ class AutomationEngine:
         region: models.Rect | None = None,
         max_edge: int | None = None,
         include_cursor: bool | None = None,
-    ) -> models.Frame:
+        window: models.WindowSelector | None = None,
+    ) -> models.ScreenCaptureResult:
         return self._call(
-            models.Frame,
+            models.ScreenCaptureResult,
             "screen_capture",
+            window=window,
             region=region,
             max_edge=max_edge,
             include_cursor=include_cursor,

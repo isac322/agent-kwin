@@ -227,7 +227,7 @@
   {
    "name": "screen_capture",
    "title": "Capture screen",
-   "description": "Capture the workspace (or a rectangle of it) as PNG via KWin ScreenShot2 (Spectacle fallback). Returns the path and the image-to-logical coordinate mapping.",
+   "description": "Capture the workspace, a rectangle of it, or one window as PNG via KWin ScreenShot2 (Spectacle fallback, not for a window). Returns the path and the image-to-logical coordinate mapping.",
    "annotations": {
     "readOnlyHint": true,
     "destructiveHint": false,
@@ -235,6 +235,12 @@
     "openWorldHint": false
    },
    "params": [
+    {
+     "name": "window",
+     "required": false,
+     "default": null,
+     "description": "Capture only this window, also where other windows cover it; not with region. Must match exactly one window. A minimized window or one on another virtual desktop may show an old state (see warnings)."
+    },
     {
      "name": "region",
      "required": false,
@@ -263,7 +269,9 @@
     "size_kb",
     "mapping",
     "coverage",
-    "coordinate_space"
+    "coordinate_space",
+    "window_id",
+    "warnings"
    ]
   },
   {

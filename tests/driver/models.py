@@ -300,6 +300,16 @@ def _frame_lines(frames: list[Frame]) -> list[str]:
 # ── Elements ─────────────────────────────────────────────────────────────
 
 
+class ScreenCaptureResult(Frame):
+    """One saved PNG of the workspace, of a region of it, or of one window."""
+
+    window_id: str | None
+    warnings: list[str]
+
+    def render(self) -> str:
+        return "\n".join([super().render(), *_warning_lines(self.warnings)])
+
+
 class UIElement(BaseModel):
     """One AT-SPI element; rect is global logical px, or null with the reason."""
 

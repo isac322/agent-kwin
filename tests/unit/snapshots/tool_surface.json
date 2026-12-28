@@ -799,9 +799,43 @@
  {
   "name": "screen_capture",
   "title": "Capture screen",
-  "description": "Capture the workspace (or a rectangle of it) as PNG via KWin ScreenShot2 (Spectacle fallback). Returns the path and the image-to-logical coordinate mapping.",
+  "description": "Capture the workspace, a rectangle of it, or one window as PNG via KWin ScreenShot2 (Spectacle fallback, not for a window). Returns the path and the image-to-logical coordinate mapping.",
   "inputSchema": {
    "properties": {
+    "window": {
+     "additionalProperties": false,
+     "description": "Capture only this window, also where other windows cover it; not with region. Must match exactly one window. A minimized window or one on another virtual desktop may show an old state (see warnings).",
+     "properties": {
+      "id": {
+       "type": "string"
+      },
+      "app_id": {
+       "type": "string"
+      },
+      "caption": {
+       "type": "string"
+      },
+      "active": {
+       "type": "boolean"
+      },
+      "kind": {
+       "items": {
+        "enum": [
+         "normal",
+         "dialog",
+         "utility",
+         "popup",
+         "shell",
+         "other"
+        ],
+        "type": "string"
+       },
+       "minItems": 1,
+       "type": "array"
+      }
+     },
+     "type": "object"
+    },
     "region": {
      "additionalProperties": false,
      "description": "Crop rectangle in global logical px; omit = whole workspace. Parts outside the workspace are dropped. Global logical px.",
@@ -844,7 +878,7 @@
    "additionalProperties": false
   },
   "outputSchema": {
-   "description": "One saved PNG of the workspace (or of a region of it).",
+   "description": "One saved PNG of the workspace, of a region of it, or of one window.",
    "properties": {
     "delay_ms": {
      "anyOf": [
@@ -918,6 +952,22 @@
     },
     "coordinate_space": {
      "type": "string"
+    },
+    "window_id": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "warnings": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
     }
    },
    "required": [
@@ -928,7 +978,9 @@
     "size_kb",
     "mapping",
     "coverage",
-    "coordinate_space"
+    "coordinate_space",
+    "window_id",
+    "warnings"
    ],
    "type": "object"
   },

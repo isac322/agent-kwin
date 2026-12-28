@@ -292,6 +292,16 @@ A screenshot of a large desktop can be too big for a model. A 7680x1440 workspac
 
 When an image was downscaled, its `Coordinate space` line keeps the logical origin and size and adds the image's pixel size and the mapping from the saved image's pixels: each image pixel maps to the logical point at its source pixel's center, for example `image 2576x483 downscaled: pixel (px, py) shows (0 + (px + 0.5) * 7680 / 2576 - 0.5, 0 + (py + 0.5) * 1440 / 483 - 0.5)`. The structured `Frame.mapping` carries the same `scale` and `origin`. Small text is unreadable in a downscaled overview of a wide desktop, so take the overview first, then a `region` around the area of interest at full resolution.
 
+### Capturing One Window
+
+`screen_capture(window={"app_id": "kate"})` captures one window without raising it, focusing it or switching the desktop. Other windows are not in the image, even where they cover this one.
+
+- The image shows the window's frame with its title bar, without the shadow. It has one pixel per logical pixel, and `mapping` leads from image pixels to global coordinates. A click there reaches the window only where no other window covers it.
+- Menus and popups are windows of their own and not in the image. Find them with `window_list`.
+- The image of a covered window on the current desktop is current. An app stops drawing in a window that is minimized or on another virtual desktop, so the image may show an old state. The result then has a warning.
+- `window` cannot be combined with `region`, and the `capture` bursts of the action tools have no `window`.
+- Only KWin ScreenShot2 can do this; there is no Spectacle fallback. On a live desktop, KWin may allow it only for authorized programs: see `screen_capture` under [Limitations](#limitations).
+
 ### Live Window Close Consent (`--live-consent`)
 
 On a live desktop, `window_close` could discard unsaved work in a real application, so agent-kwin asks the user before it closes anything:
@@ -358,7 +368,7 @@ agent-kwin registers 29 tools. Parameters are listed in schema order: a bare nam
 
 | Tool | Parameters | Description |
 |------|-----------|-------------|
-| `screen_capture` | `region?=null`, `max_edge?=null`, `include_cursor?=false` | Capture the whole workspace, or a `region` rectangle of it, as a PNG via KWin ScreenShot2 (Spectacle fallback). Returns a `Frame`: the file path, the `kwin://screenshots/{name}` URI, the image size, `size_kb`, the image-to-logical `mapping` and `coverage`, plus the `Coordinate space` text line. `max_edge` downscales (default from `--screenshot-max-edge`, `0` = full resolution); `include_cursor` draws the pointer. See [Screenshot Capture](#screenshot-capture). |
+| `screen_capture` | `window?=null`, `region?=null`, `max_edge?=null`, `include_cursor?=false` | Capture the whole workspace, a `region` rectangle of it, or one `window`, as a PNG via KWin ScreenShot2 (Spectacle fallback). Returns a `Frame`: the file path, the `kwin://screenshots/{name}` URI, the image size, `size_kb`, the image-to-logical `mapping` and `coverage`, plus the `Coordinate space` text line. `max_edge` downscales (default from `--screenshot-max-edge`, `0` = full resolution); `include_cursor` draws the pointer. `window` captures the frame of exactly one window, also where other windows cover it; the result has its `window_id`, and `warnings` when the image may be out of date. See [Capturing One Window](#capturing-one-window). See [Screenshot Capture](#screenshot-capture). |
 
 ### Accessibility Elements (2 tools)
 
@@ -445,7 +455,7 @@ Each type has one meaning everywhere it is used. Nested objects reject unknown k
 | `Rect` | `{x, y, width, height}` in global logical px; width and height positive | `screen_capture.region`, `Capture.region` |
 | `PartialRect` | `{x?, y?, width?, height?}`, at least one field; omitted fields keep their value | `window_place.frame` |
 | `Waypoint` | `{x, y, dwell_ms?=0}` | `pointer_drag.waypoints` |
-| `Capture` | `{delays_ms, region?, max_edge?, include_cursor?=false}`: frames taken `delays_ms` after the action ends (sorted; `[]` = no frames); same options as `screen_capture`; a long burst holds the tool thread | `capture` on the 15 tools that change what is on screen |
+| `Capture` | `{delays_ms, region?, max_edge?, include_cursor?=false}`: frames taken `delays_ms` after the action ends (sorted; `[]` = no frames); same options as `screen_capture`; except `window`; a long burst holds the tool thread | `capture` on the 15 tools that change what is on screen |
 | `Wait` | `{until?="present", timeout_ms?=5000, poll_interval_ms?=200}`; `timeout_ms <= 0` polls once; a timeout returns `satisfied: false` | `element_query.wait` |
 | `Retention` | `{artifacts?=false, home?=false}`: keep the artifacts directory (screenshots, frames, app logs) and/or the isolated HOME after the session ends, server exit included | `session_start.retention`, `session_connect.retention` |
 | `KeyChord` | `"+"`-joined key names, modifiers first: `"ctrl+shift+t"`, `"Return"`, `"alt+F4"`; a shifted symbol adds shift (`"?"` is `"shift+/"`), `"plus"` is `+`, and letters ignore case (`"A"` is `"a"`; write `"shift+a"` for a capital) | `keyboard_press.keys`, `keyboard_hold.keys`, `pointer_click.modifiers`, `pointer_drag.modifiers` |
@@ -767,7 +777,7 @@ The [1.0.0 entry of the CHANGELOG](CHANGELOG.md#100---2026-12-26) has the full t
 - **Element coordinates are screen-global, or unavailable** -- `element_query` reports rectangles in the same global logical coordinates every `target` takes (`@ screen (x, y, wxh)`). When the element's window cannot be matched to exactly one KWin window — an app that masks its real process id (e.g. a D-Bus proxy), several identical windows of one process, or a window set that changed mid-query — the element reports `@ unavailable (reason)` with `rect: null` rather than a position that could click the wrong window, and a `{ref}` target on it is an error naming that reason.
 - **Window name lookups can be ambiguous** -- A `WindowSelector` matches every window kind, so `{app_id: "kate"}` can match the main window and an open dialog or menu at once. Mutators need exactly one match and fail with the candidate ids and kinds; add `kind: ["normal"]` or use the `id`.
 - **Spectacle fallback can return partial screenshots or refuse a layout** -- When ScreenShot2 is unavailable and Spectacle composites several screens of one scale, Spectacle clips outputs at negative logical positions. Those regions stay transparent, and the `Coordinate space` line reports `coverage partial` with the regions that were captured. When the screens have mixed scales and one lies outside Spectacle's canvas (such as a screen at a negative position), Spectacle before 6.7.90 (including Gear-numbered releases such as 24.12) aborts inside OpenCV, so agent-kwin reports a capture error without starting it. ScreenShot2 captures the whole workspace in both cases.
-- **`screen_capture` captures the current virtual desktop's whole workspace only; no single-window capture exists** -- `screen_capture` and `capture` frames use KWin ScreenShot2 `CaptureWorkspace` (with a Spectacle fallback, or the opt-in X11 backend enabled by `AGENT_KWIN_X11_SCREENSHOT=1`): a window on another, inactive virtual desktop is not in the image, and no agent-kwin tool captures a single window by id (#34). `dbus_call` cannot reach `org.kde.KWin.ScreenShot2.CaptureWindow` either, because it cannot pass the unix file descriptor the capture methods require. In a live session, KWin also refuses ScreenShot2 calls with `org.kde.KWin.ScreenShot2.Error.NoAuthorized` unless the caller's executable (`/proc/<pid>/exe`) matches the first token of `Exec=` in a `.desktop` file that declares `X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2`. A user-level file under `~/.local/share/applications` is picked up after `kbuildsycoca6` with no KWin restart (agent-kwin's own virtual sessions disable this check):
+- **`screen_capture` of the workspace shows the current virtual desktop only, and KWin may refuse to capture one window** -- Without `window`, a window on another, inactive virtual desktop is not in the image. `screen_capture(window=...)` captures it, but only as it was last drawn, and has no Spectacle fallback. `dbus_call` cannot reach `org.kde.KWin.ScreenShot2`, because it cannot pass the unix file descriptor the capture methods require. In a live session, KWin can refuse ScreenShot2 calls with `org.kde.KWin.ScreenShot2.Error.NoAuthorized` unless the caller's executable (`/proc/<pid>/exe`) matches the first token of `Exec=` in a `.desktop` file that declares `X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2`. A user-level file under `~/.local/share/applications` is picked up after `kbuildsycoca6` with no KWin restart (agent-kwin's own virtual sessions disable this check):
 
   ```ini
   [Desktop Entry]
@@ -777,7 +787,7 @@ The [1.0.0 entry of the CHANGELOG](CHANGELOG.md#100---2026-12-26) has the full t
   X-KDE-DBUS-Restricted-Interfaces=org.kde.KWin.ScreenShot2
   ```
 
-  The grant applies to every process running that exact binary, and KWin compares canonical paths. Install with `uv tool install agent-kwin` for a stable path, and put the output of `readlink -f "$(command -v agent-kwin)"` in `Exec=`. Even with the whitelist, a window on an inactive desktop stops redrawing, so `CaptureWindow` returns the last frame drawn while it was visible, not its live state; only KWin's screencast path (`zkde_screencast_unstable_v1` `stream_window`) keeps an off-screen window rendering, gated by the same authorization mechanism under `X-KDE-Wayland-Interfaces`. KWin scripts and QML `WindowThumbnail` cannot save a window's pixels.
+  The grant applies to every process running that exact binary, and KWin compares canonical paths. Install with `uv tool install agent-kwin` for a stable path, and put the output of `readlink -f "$(command -v agent-kwin)"` in `Exec=`. Even then, a window on an inactive desktop stops redrawing, so its image is the last frame drawn while it was visible; only KWin's screencast path (`zkde_screencast_unstable_v1` `stream_window`) keeps an off-screen window rendering, gated by the same authorization mechanism under `X-KDE-Wayland-Interfaces`. KWin scripts and QML `WindowThumbnail` cannot save a window's pixels.
 
 ## End-to-End Testing
 

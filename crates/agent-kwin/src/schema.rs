@@ -100,6 +100,7 @@ params! {
         last_n_lines: i64,
     }
     ScreenCaptureParams {
+        window: Option<WindowSelector>,
         region: Option<Rect>,
         max_edge: Option<i64>,
         include_cursor: bool,
@@ -996,7 +997,7 @@ mod tests {
             (
                 "screen_capture",
                 "screenshot_after_ms",
-                "Valid arguments: region, max_edge, include_cursor.",
+                "Valid arguments: window, region, max_edge, include_cursor.",
             ),
             ("pointer_click", "x", "Use target={x,y} instead."),
             ("touch_tap", "y", "Use target={x,y} instead."),
