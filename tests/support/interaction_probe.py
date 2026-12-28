@@ -1,6 +1,6 @@
 """GTK 3 application that logs every pointer, key, scroll and touch event it gets.
 
-Each event is appended to the file named by ``KWIN_MCP_PROBE_EVENT_LOG`` before GTK dispatches
+Each event is appended to the file named by ``AGENT_KWIN_PROBE_EVENT_LOG`` before GTK dispatches
 it, as one JSON line:
 
 - ``kind``: ``motion``, ``button_press``, ``button_release``, ``gtk_double_press``,
@@ -219,7 +219,7 @@ class ProbeWindow(Gtk.ApplicationWindow):
 
 class ProbeApplication(Gtk.Application):
     def __init__(self) -> None:
-        super().__init__(application_id="io.github.kwinmcp.InteractionProbe")
+        super().__init__(application_id="io.github.agentkwin.InteractionProbe")
 
     def do_activate(self) -> None:
         window = ProbeWindow(self)
@@ -231,7 +231,7 @@ class ProbeApplication(Gtk.Application):
 
 def main() -> int:
     GLib.set_application_name(APP_NAME)
-    Gdk.event_handler_set(EventLog(os.environ["KWIN_MCP_PROBE_EVENT_LOG"]).handle)
+    Gdk.event_handler_set(EventLog(os.environ["AGENT_KWIN_PROBE_EVENT_LOG"]).handle)
     style = Gtk.CssProvider()
     style.load_from_data(_CSS)
     screen = Gdk.Screen.get_default()

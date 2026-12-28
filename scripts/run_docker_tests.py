@@ -140,8 +140,8 @@ def main() -> int:
     claims = Path(tempfile.mkdtemp(prefix="agent-kwin-claims-"))
     claims.chmod(0o777)
     environ = {
-        "KWIN_MCP_E2E_STRICT_SKIPS": os.environ.get("KWIN_MCP_E2E_STRICT_SKIPS", "1"),
-        "KWIN_MCP_E2E_REQUIRE": ",".join(capabilities),
+        "AGENT_KWIN_TEST_STRICT_SKIPS": "1",
+        "AGENT_KWIN_TEST_REQUIRE": ",".join(capabilities),
     }
     command = ["--init", *devices, *(f"--env={name}={value}" for name, value in environ.items())]
     command.append(f"--volume={claims}:/claims")

@@ -60,7 +60,7 @@ def probe_env(log_path: Path) -> dict[str, str]:
         "GTK_MODULES": "gail:atk-bridge",
         "NO_AT_BRIDGE": "0",
         "XDG_SESSION_TYPE": "wayland",
-        "KWIN_MCP_PROBE_EVENT_LOG": str(log_path),
+        "AGENT_KWIN_PROBE_EVENT_LOG": str(log_path),
     }
 
 

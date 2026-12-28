@@ -1,6 +1,6 @@
 """``snapshots/tool_surface.json`` is the ``tools/list`` result of a server without flags.
 
-``KWIN_MCP_UPDATE_SNAPSHOT=1`` rewrites it after an intended change.
+``AGENT_KWIN_UPDATE_SNAPSHOT=1`` rewrites it after an intended change.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ SNAPSHOT = Path(__file__).parent / "snapshots" / "tool_surface.json"
 @pytest.mark.qa("QA-SURF-017")
 def test_listing_equals_committed_snapshot() -> None:
     current = json.dumps(published(), indent=1, ensure_ascii=False) + "\n"
-    if os.environ.get("KWIN_MCP_UPDATE_SNAPSHOT") == "1":
+    if os.environ.get("AGENT_KWIN_UPDATE_SNAPSHOT") == "1":
         SNAPSHOT.write_text(current, encoding="utf-8")
     committed = SNAPSHOT.read_text(encoding="utf-8")
     diff = "".join(
@@ -33,7 +33,7 @@ def test_listing_equals_committed_snapshot() -> None:
         )
     )
     assert current == committed, (
-        "tools/list changed; review the diff and rerun with KWIN_MCP_UPDATE_SNAPSHOT=1:\n" + diff
+        "tools/list changed; review the diff and rerun with AGENT_KWIN_UPDATE_SNAPSHOT=1:\n" + diff
     )
 
 

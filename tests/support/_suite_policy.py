@@ -14,8 +14,8 @@ import pytest
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-STRICT_SKIPS_ENV: Final = "KWIN_MCP_E2E_STRICT_SKIPS"
-REQUIRE_ENV: Final = "KWIN_MCP_E2E_REQUIRE"
+STRICT_SKIPS_ENV: Final = "AGENT_KWIN_TEST_STRICT_SKIPS"
+REQUIRE_ENV: Final = "AGENT_KWIN_TEST_REQUIRE"
 
 # A container without /dev/fuse and SYS_ADMIN; CI requires the "fuse" capability.
 HOST_FUSE_SKIP_PREFIX: Final = "the container cannot mount FUSE filesystems"
@@ -25,7 +25,7 @@ CAPTURE_SKIP_PREFIX: Final = "known KWin limit: no screen capture of a virtual s
 NESTED_X11_SKIP_PREFIX: Final = "known KWin limit: no X11 windowed outputs without DRI3"
 SCREENCAST_SKIP_PREFIX: Final = "known KWin limit: no screencast without OpenGL"
 
-# The only skip reasons allowed when KWIN_MCP_E2E_STRICT_SKIPS=1. A skip reason
+# The only skip reasons allowed when AGENT_KWIN_TEST_STRICT_SKIPS=1. A skip reason
 # must start with one of these verbatim; any other skip (including
 # ``pytest.importorskip``) fails the run as ``unregistered skip: <reason>``.
 KNOWN_LIMIT_PREFIXES: Final[tuple[str, ...]] = (
@@ -33,10 +33,8 @@ KNOWN_LIMIT_PREFIXES: Final[tuple[str, ...]] = (
     HOST_FUSE_SKIP_PREFIX,
     NESTED_X11_SKIP_PREFIX,
     SCREENCAST_SKIP_PREFIX,
-    # Directory-permission cases cannot fail as root.
-    "root ignores directory permissions",
     # window_zoo could not create a layer-shell surface (GtkLayerShell missing or
-    # unsupported). CI sets KWIN_MCP_E2E_REQUIRE=layer-shell, so it fails there.
+    # unsupported). run_docker_tests.py sets AGENT_KWIN_TEST_REQUIRE=layer-shell, so it fails there.
     "known KWin limit: layer-shell surface unavailable",
     # A mount in the isolated home needs a container with SYS_ADMIN.
     "container limit: no mount namespace",
@@ -72,12 +70,12 @@ def is_known_limit(reason: str) -> bool:
 
 
 def strict_skips_enabled(environ: Mapping[str, str]) -> bool:
-    """Whether unregistered skips fail the run (``KWIN_MCP_E2E_STRICT_SKIPS=1``)."""
+    """Whether unregistered skips fail the run (``AGENT_KWIN_TEST_STRICT_SKIPS=1``)."""
     return environ.get(STRICT_SKIPS_ENV, "") == "1"
 
 
 def required_capabilities(environ: Mapping[str, str]) -> frozenset[str]:
-    """Capabilities whose absence fails instead of skipping (``KWIN_MCP_E2E_REQUIRE``)."""
+    """Capabilities whose absence fails instead of skipping (``AGENT_KWIN_TEST_REQUIRE``)."""
     raw = environ.get(REQUIRE_ENV, "")
     return frozenset(part.strip() for part in raw.split(",") if part.strip())
 

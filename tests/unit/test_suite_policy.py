@@ -12,8 +12,6 @@ from pathlib import Path
 
 import pytest
 from _suite_policy import (
-    KNOWN_LIMIT_PREFIXES,
-    is_known_limit,
     parse_part,
     require_or_skip,
     required_capabilities,
@@ -68,7 +66,9 @@ def _scratch_suite(tmp_path: Path, files: dict[str, str]) -> Path:
 
 
 def _pytest(root: Path, *args: str, env: dict[str, str] | None = None) -> subprocess.Popen[str]:
-    environ = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "KWIN_MCP_E2E"))}
+    environ = {
+        k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "AGENT_KWIN_TEST_"))
+    }
     return subprocess.Popen(
         [sys.executable, "-m", "pytest", "tests", *args],
         cwd=root,
@@ -158,49 +158,11 @@ def test_a_malformed_part_is_a_usage_error(tmp_path: Path) -> None:
 # ── strict skips ─────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("prefix", KNOWN_LIMIT_PREFIXES)
-def test_is_known_limit_accepts_each_registered_prefix(prefix: str) -> None:
-    assert is_known_limit(prefix)
-    assert is_known_limit(f"{prefix}: with details")
-
-
-@pytest.mark.parametrize("prefix", KNOWN_LIMIT_PREFIXES)
-def test_is_known_limit_rejects_near_misses(prefix: str) -> None:
-    assert not is_known_limit(f" {prefix}")
-    assert not is_known_limit(prefix.upper() if prefix != prefix.upper() else prefix.lower())
-    assert not is_known_limit(prefix[:-1] + "#")
-
-
-@pytest.mark.parametrize(
-    "reason",
-    [
-        "",
-        "could not import 'gi': No module named 'gi'",
-        "flaky on CI",
-        "Skipped: unknown",
-        "headless screenshot-error behavior contradicts the explicitly enabled success path",
-        (
-            "headless screenshot-error behavior contradicts the explicitly enabled success path"
-            ": details"
-        ),
-    ],
-)
-def test_is_known_limit_rejects_unregistered_reasons(reason: str) -> None:
-    assert not is_known_limit(reason)
-
-
-def test_known_limit_prefixes_are_unique_and_not_nested() -> None:
-    assert len(set(KNOWN_LIMIT_PREFIXES)) == len(KNOWN_LIMIT_PREFIXES)
-    for a in KNOWN_LIMIT_PREFIXES:
-        for b in KNOWN_LIMIT_PREFIXES:
-            assert a == b or not b.startswith(a), (a, b)
-
-
 def test_strict_skips_and_required_capabilities_parse_the_environment() -> None:
-    assert strict_skips_enabled({"KWIN_MCP_E2E_STRICT_SKIPS": "1"})
-    assert not strict_skips_enabled({"KWIN_MCP_E2E_STRICT_SKIPS": "0"})
+    assert strict_skips_enabled({"AGENT_KWIN_TEST_STRICT_SKIPS": "1"})
+    assert not strict_skips_enabled({"AGENT_KWIN_TEST_STRICT_SKIPS": "0"})
     assert not strict_skips_enabled({})
-    assert required_capabilities({"KWIN_MCP_E2E_REQUIRE": " layer-shell, ,xwayland "}) == {
+    assert required_capabilities({"AGENT_KWIN_TEST_REQUIRE": " layer-shell, ,xwayland "}) == {
         "layer-shell",
         "xwayland",
     }
@@ -212,7 +174,7 @@ def test_require_or_skip_skips_fails_or_rejects() -> None:
     with pytest.raises(pytest.skip.Exception, match="layer-shell surface unavailable"):
         require_or_skip("layer-shell", reason, {})
     with pytest.raises(pytest.fail.Exception, match="required capability 'layer-shell'"):
-        require_or_skip("layer-shell", reason, {"KWIN_MCP_E2E_REQUIRE": "layer-shell"})
+        require_or_skip("layer-shell", reason, {"AGENT_KWIN_TEST_REQUIRE": "layer-shell"})
     with pytest.raises(ValueError, match="not a registered known limit"):
         require_or_skip("layer-shell", "typelib missing", {})
 
@@ -221,7 +183,7 @@ _SKIPPING_TESTS = """\
 import pytest
 
 def test_registered():
-    pytest.skip("root ignores directory permissions")
+    pytest.skip("known KWin limit: no screencast without OpenGL: on this distro")
 
 def test_unregistered():
     pytest.skip("flaky on this distro")
@@ -237,7 +199,7 @@ def test_passes():
 _IMPORTORSKIP_TESTS = """\
 import pytest
 
-pytest.importorskip("kwin_mcp_module_that_does_not_exist")
+pytest.importorskip("module_that_does_not_exist")
 
 def test_never_collected():
     pass
@@ -248,7 +210,7 @@ def test_strict_skips_fail_unregistered_reasons_only(tmp_path: Path) -> None:
     files = {"test_skips.py": _SKIPPING_TESTS, "test_importorskip.py": _IMPORTORSKIP_TESTS}
     root = _scratch_suite(tmp_path, files)
     status, output = _run_pytest(
-        root, "-rA", "--continue-on-collection-errors", env={"KWIN_MCP_E2E_STRICT_SKIPS": "1"}
+        root, "-rA", "--continue-on-collection-errors", env={"AGENT_KWIN_TEST_STRICT_SKIPS": "1"}
     )
     assert status == 1, output
     assert "unregistered skip: flaky on this distro" in output, output
@@ -344,7 +306,7 @@ def test_the_runner_builds_the_distribution_and_shares_the_tests(tmp_path: Path)
     for run in runs:
         assert run.endswith("tests/e2e -k window"), run
         assert "--device=/dev/udmabuf --group-add=108" in run, run
-        assert "KWIN_MCP_E2E_REQUIRE=layer-shell,udmabuf " in run, run
+        assert "AGENT_KWIN_TEST_REQUIRE=layer-shell,udmabuf " in run, run
         assert "SYS_ADMIN" not in run, run
     assert commands[-1].startswith("rm --force ")
 

@@ -26,8 +26,6 @@ if TYPE_CHECKING:
 
     from driver.core import AutomationEngine
 
-not_as_root = pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
-
 
 @pytest.mark.qa("QA-SES-002")
 @pytest.mark.qa("QA-SES-017")
@@ -78,7 +76,6 @@ def test_a_connection_keeps_its_artifacts_if_told_to(engine: AutomationEngine) -
         shutil.rmtree(log.parent)
 
 
-@not_as_root
 def test_what_cannot_be_deleted_is_named_and_tried_again(tmp_path: Path) -> None:
     before = traces()
     try:

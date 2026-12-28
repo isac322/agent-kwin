@@ -10,7 +10,7 @@ def published_tools(
     argv: Sequence[str] = (), command: Sequence[str] = (BINARY, "mcp")
 ) -> list[dict[str, Any]]:
     """The ``tools/list`` result of a fresh server process."""
-    client = {"name": "kwin-mcp-e2e", "version": "1"}
+    client = {"name": "agent-kwin-tests", "version": "1"}
     hello = {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": client}
     messages = (
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": hello},

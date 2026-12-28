@@ -1,4 +1,4 @@
-"""The installed ``kwin-mcp`` server, driven over stdio by the client of the MCP SDK."""
+"""The server as an MCP client of the SDK sees it, over stdio."""
 
 from __future__ import annotations
 
@@ -206,7 +206,7 @@ async def running_client(
     parameters = StdioServerParameters(
         command="kwin-mcp", args=list(extra_args), env={**os.environ, **(env or {})}
     )
-    with tempfile.TemporaryDirectory(prefix="kwin-mcp-e2e-") as directory:
+    with tempfile.TemporaryDirectory(prefix="mcp-client-") as directory:
         stderr_path = Path(directory) / "stderr"
         try:
             with stderr_path.open("w") as file:
@@ -230,5 +230,5 @@ async def running_client(
                         assert client.protocol_version == era, client.protocol_version
                         yield McpTestClient(client)
         except BaseException as error:
-            error.add_note(f"kwin-mcp stderr:\n{stderr_path.read_text(errors='replace')[-8000:]}")
+            error.add_note(f"server stderr:\n{stderr_path.read_text(errors='replace')[-8000:]}")
             raise

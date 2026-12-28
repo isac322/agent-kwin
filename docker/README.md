@@ -12,7 +12,7 @@ scripts/run_docker_tests.py --no-build --live tests/integration # the working tr
 
 It starts several containers, by default two per CPU, because most tests wait more than they compute. The containers share the tests: each takes the next class, or the next test outside of a class, that no other has taken. So the tests of a class can share a session, and a test can count and kill processes without disturbing the tests that run at the same time.
 
-The logs and `junit.xml` of every container, the evidence of the visual tests, and `environment.json` with the versions of KWin and the packages are in `artifacts/<time>-<distro>/`.
+The logs and `junit.xml` of every container and `environment.json` with the versions of KWin and the packages are in `artifacts/<time>-<distro>/`.
 
 ## Stages
 
@@ -36,7 +36,7 @@ KWin renders with Mesa's llvmpipe; no GPU is needed. The runner passes two devic
 - `/dev/udmabuf`: KWin 6.8 and later need it to render. Without it, this KWin crashes on a capture or a three-finger swipe ([#240](https://github.com/isac322/agent-kwin/issues/240)) and never resizes a window, so the capture tests are skipped and a few integration tests fail. Older versions cannot capture a virtual session without a GPU, so the visual tests capture a KWin inside Xvfb there.
 - `/dev/fuse`, with `SYS_ADMIN` and without an AppArmor profile: for the tests of the portals' FUSE mounts.
 
-A test that needs a missing device is skipped. When the runner finds a device, it requires the tests that need it to run (`KWIN_MCP_E2E_REQUIRE`), and any skip whose reason is not in `tests/support/_suite_policy.py` fails.
+A test that needs a missing device is skipped. When the runner finds a device, it requires the tests that need it to run (`AGENT_KWIN_TEST_REQUIRE`), and any skip whose reason is not in `tests/support/_suite_policy.py` fails.
 
 ## CI
 

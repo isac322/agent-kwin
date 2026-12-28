@@ -49,8 +49,8 @@ flags = (
 )
 conn = Gio.DBusConnection.new_for_address_sync(address, flags, None, None)
 token = uuid.uuid4().hex[:12]
-name = f"org.kwinmcp.TestOracle.p{os.getpid()}x{token}"
-object_path = "/org/kwinmcp/TestOracle"
+name = f"org.agentkwin.TestOracle.p{os.getpid()}x{token}"
+object_path = "/org/agentkwin/TestOracle"
 owned = conn.call_sync(
     "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
     "RequestName", GLib.Variant("(su)", (name, 4)), GLib.VariantType.new("(u)"),
@@ -92,10 +92,10 @@ script = (
     "}\n"
     "})();\n"
 )
-directory = Path(tempfile.mkdtemp(prefix="kwin-mcp-oracle-"))
+directory = Path(tempfile.mkdtemp(prefix="kwin-oracle-"))
 script_path = directory / "oracle.js"
 script_path.write_text(script, encoding="utf-8")
-plugin = f"kwin-mcp-test-oracle-{token}"
+plugin = f"kwin-oracle-{token}"
 
 
 def scripting(method, params, reply):

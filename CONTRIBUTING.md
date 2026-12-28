@@ -145,7 +145,7 @@ scripts/run_docker_tests.py
 
 The second command runs `tests/e2e` on Debian. Add `--distro fedora`, `--distro opensuse` or `--distro archlinux` when a change touches what a distribution provides. Any other argument goes to pytest. While you work on tests, `--no-build --live` runs the ones of the working tree in the image built last.
 
-A failure prints the log of its container. All logs, `junit.xml`, `environment.json` and the screenshots of the visual tests are in the directory that the last line names.
+A failure prints the log of its container. All logs, `junit.xml` and `environment.json` are in the directory that the last line names.
 
 The expected values come from oracles in `tests/support` that do not use the program: `kwin_oracle.py` reads KWin through its own scripts, `atspi_oracle.py` reads AT-SPI2, and the probe applications record the events they receive.
 
