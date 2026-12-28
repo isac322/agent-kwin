@@ -1,9 +1,9 @@
 name: Nightly
 
-# Runs all tests, including the slow ones, on every distribution with the program as published and
-# the packages of the day. When a row passes, its image becomes the one that pull requests use, so
-# an update of a distribution that breaks the program turns this workflow red and not theirs.
-# Before a release, start it by hand on the release commit.
+# Runs the integration and E2E tests, including the slow ones, on every distribution with the
+# program as published and the packages of the day. When a row passes, its image becomes the one
+# that pull requests use, so an update of a distribution that breaks the program turns this
+# workflow red and not theirs. Before a release, start it by hand on the release commit.
 on:
   schedule:
     - cron: "0 18 * * *"

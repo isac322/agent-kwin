@@ -104,18 +104,27 @@ class HostSound:
             if socket is not None:
                 wait_until((RUNTIME / socket).exists, f"the host's {program} did not start")
         self.pactl("load-module", "module-null-sink", "sink_name=speakers")
-        self.pactl("set-default-sink", "speakers")
-        wait_until(lambda: self.pactl("get-default-sink") == "speakers", "no host sink")
+        wait_until(lambda: self._makes_default("speakers"), "no host sink")
 
     def pactl(self, *args: str) -> str:
         return pactl(f"unix:{RUNTIME}/pulse/native", *args)
 
+    def _makes_default(self, sink: str) -> bool:
+        """PipeWire refuses a default until WirePlumber manages the sinks."""
+        try:
+            self.pactl("set-default-sink", sink)
+        except subprocess.CalledProcessError:
+            return False
+        return self.pactl("get-default-sink") == sink
+
     def streams(self) -> str:
         return self.pactl("list", "short", "sink-inputs")
 
-    def saved(self) -> str:
+    def players(self) -> list[str]:
+        """What WirePlumber saved about apps that have played here; it saves its sinks too."""
         path = self.state / "wireplumber/stream-properties"
-        return path.read_text() if path.exists() else ""
+        lines = path.read_text().splitlines() if path.exists() else []
+        return [line for line in lines if line.startswith("Output/Audio:")]
 
     def close(self) -> None:
         for process in reversed(self._processes):

@@ -75,4 +75,4 @@ Other directories:
 
 ## Release Gate
 
-Before tagging a release, start the `Nightly` workflow on the release commit and wait until it passes. It runs all tests, including the slow ones, on every distribution with the program as published.
+Before tagging a release, start the `Nightly` workflow on the release commit and wait until it passes. It runs the integration and E2E tests, including the slow ones, on every distribution with the program as published.

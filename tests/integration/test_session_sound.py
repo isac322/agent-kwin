@@ -105,7 +105,7 @@ def test_without_pipewire_apps_fail_instead_of_playing_on_the_host(
     assert _servers(engine) == set()
     for player in ("pw-play", "paplay", "aplay"):
         assert not _plays(engine, player, silence), player
-    assert host.saved() == "", "an app played on the host"
+    assert host.players() == [], "an app played on the host"
 
 
 def test_without_pipewire_pulse_the_rest_works(

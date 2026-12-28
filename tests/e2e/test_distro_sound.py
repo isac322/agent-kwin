@@ -19,10 +19,11 @@ from typing import TYPE_CHECKING
 import pytest
 import screencast_probe
 from _asserts import wait_until
-from _suite_policy import SCREENCAST_SKIP_PREFIX, require_or_skip
+from _suite_policy import SCREENCAST_SKIP_PREFIX
 from host_desktop import RUNTIME, HostSound, pactl, service_dir
 from session_harness import session_of, virtual_session
 from session_support import exit_code, group, supervisor
+from visual_harness import captures_virtual_outputs
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -124,8 +125,10 @@ class TestSound:
         client = session.app_launch(shlex.join([*script, "client"]))
         code = exit_code(session, client)
         logs = [*session.app_log(client.pid).lines, *session.app_log(backend.pid).lines]
-        if code and any(text in line for text in screencast_probe.NO_OPENGL for line in logs):
-            require_or_skip("screencast", SCREENCAST_SKIP_PREFIX, os.environ)
+        no_opengl = any(text in line for text in screencast_probe.NO_OPENGL for line in logs)
+        # A KWin that can render without a GPU has to stream too.
+        if code and no_opengl and not captures_virtual_outputs():
+            pytest.skip(SCREENCAST_SKIP_PREFIX)
         assert code == 0, "\n".join(logs)
         assert "frame received" in logs
 

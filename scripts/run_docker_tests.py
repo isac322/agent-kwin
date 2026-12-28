@@ -31,8 +31,8 @@ DISTROS = ("debian", "fedora", "opensuse", "archlinux")
 PYTHON = "/opt/kwin-mcp-venv/bin/python"
 
 
-def docker(*args: str) -> str:
-    return subprocess.run(["docker", *args], capture_output=True, text=True, check=False).stdout
+def docker(*args: str, check: bool = True) -> str:
+    return subprocess.run(["docker", *args], stdout=subprocess.PIPE, text=True, check=check).stdout
 
 
 def build(args: argparse.Namespace, image: str) -> None:
@@ -47,15 +47,18 @@ def device_args(image: str) -> tuple[list[str], list[str]]:
 
     The host can be another machine, so a container looks for them.
     """
-    look = ["stat", "--format=%n %g", "/host-dev/udmabuf", "/host-dev/fuse"]
-    listing = docker("run", "--rm", "--volume=/dev:/host-dev:ro", image, *look)
+    look = """
+        cd /host-dev
+        for name in udmabuf fuse; do ! test -c $name || stat --format='%n %g' $name; done
+    """
+    listing = docker("run", "--rm", "--volume=/dev:/host-dev:ro", image, "sh", "-ec", look)
     groups = dict(line.split() for line in listing.splitlines())
     run_args, capabilities = [], ["layer-shell"]
-    if group := groups.get("/host-dev/udmabuf"):
+    if group := groups.get("udmabuf"):
         # What KWin needs from version 6.8 on to render without a GPU.
         run_args += ["--device=/dev/udmabuf", f"--group-add={group}"]
         capabilities.append("udmabuf")
-    if "/host-dev/fuse" in groups:
+    if "fuse" in groups:
         # What the setuid fusermount3 needs to mount: Docker's AppArmor profile denies mount(2).
         # The tests themselves run unprivileged.
         run_args += ["--device=/dev/fuse", "--cap-add=SYS_ADMIN"]
@@ -80,6 +83,8 @@ def parse_args() -> tuple[argparse.Namespace, list[str]]:
     add("--live", action="store_true", help="use the working tree's tests, not the image's")
     add("--timeout", type=float, default=1800, metavar="SECONDS", help="for all tests together")
     args, pytest_args = parser.parse_known_args()
+    if args.workers is not None and args.workers < 1:
+        parser.error("--workers must be at least 1")
     paths = [arg.partition("::")[0] for arg in pytest_args if not arg.startswith("-")]
     if not any((REPO / path).exists() for path in paths):
         pytest_args.insert(0, "tests/e2e")
@@ -116,7 +121,7 @@ def run(command: list[str], artifacts: Path, names: list[str], timeout: float) -
     for name, (_, log_path) in running.items():
         failed.append(name)
         print(f"{name}: still running after {timeout:.0f} s", flush=True)
-        print(docker("top", name, "-eo", "pid,ppid,stat,etime,args"))
+        print(docker("top", name, "-eo", "pid,ppid,stat,etime,args", check=False))
         print(log_path.read_text(errors="replace"), flush=True)
     return failed
 
@@ -129,7 +134,7 @@ def main() -> int:
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     artifacts = (args.artifacts or REPO / "artifacts" / f"{stamp}-{args.distro}").resolve()
     artifacts.mkdir(parents=True, exist_ok=True)
-    workers = args.workers or 2 * int(docker("info", "--format={{.NCPU}}") or 1)
+    workers = args.workers or 2 * int(docker("info", "--format={{.NCPU}}"))
     names = [f"agent-kwin-tests-{os.getpid()}-{number}" for number in range(1, workers + 1)]
     devices, capabilities = device_args(image)
     claims = Path(tempfile.mkdtemp(prefix="agent-kwin-claims-"))
@@ -150,7 +155,7 @@ def main() -> int:
         environment = docker("run", "--rm", image, PYTHON, "docker/e2e-environment.py")
         (artifacts / "environment.json").write_text(environment)
     finally:
-        docker("rm", "--force", *names)
+        docker("rm", "--force", *names, check=False)
         shutil.rmtree(claims, ignore_errors=True)
     print(
         f"{workers - len(failed)} of {workers} containers passed in "

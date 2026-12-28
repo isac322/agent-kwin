@@ -44,6 +44,6 @@ A test that needs a missing device is skipped. When the runner finds a device, i
 |---|---|---|
 | `ci.yml` | Pull requests, `main`, tags | Rust, unit and integration tests, lint, packages |
 | `e2e.yml` | Pull requests, `main` | `tests/e2e` on seven combinations of distribution and architecture |
-| `nightly.yml` | Every night, by hand, and when `main` changes the image | Everything, including `slow`, on the same seven, with the `release` profile and the packages of the day |
+| `nightly.yml` | Every night, by hand, and when `main` changes the image | `tests/integration` and `tests/e2e`, including `slow`, on the same seven, with the `release` profile and the packages of the day |
 
 Pull requests take `dependencies` and `environment` from the registry (`ghcr.io/isac322/agent-kwin/test-cache`) and compile only the program. `nightly.yml` publishes a stage after its tests pass on `main`. An update of Fedora or openSUSE that breaks the program therefore fails the nightly run, not unrelated pull requests. A pull request that changes what a stage is built from builds that stage itself and takes some minutes longer.
