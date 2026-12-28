@@ -33,7 +33,7 @@ Arch Linux has no official arm64 image. On an arm64 host, set `DOCKER_DEFAULT_PL
 
 KWin renders with Mesa's llvmpipe; no GPU is needed. The runner passes two devices to the containers if the Docker host has them:
 
-- `/dev/udmabuf`: KWin 6.8 and later need it to capture a virtual session. Older versions cannot capture one without a GPU, so the visual tests capture a KWin inside Xvfb there.
+- `/dev/udmabuf`: KWin 6.8 and later need it for a capture, and also for gestures and some window animations. Without it, the capture tests are skipped there and a few integration tests fail, because this KWin crashes. Older versions cannot capture a virtual session without a GPU, so the visual tests capture a KWin inside Xvfb there.
 - `/dev/fuse`, with `SYS_ADMIN` and without an AppArmor profile: for the tests of the portals' FUSE mounts.
 
 A test that needs a missing device is skipped. When the runner finds a device, it requires the tests that need it to run (`KWIN_MCP_E2E_REQUIRE`), and any skip whose reason is not in `tests/support/_suite_policy.py` fails.

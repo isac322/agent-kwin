@@ -76,13 +76,13 @@ socket=$1
 shift
 printf 'DBUS_SESSION_BUS_ADDRESS=%s\\n' "$DBUS_SESSION_BUS_ADDRESS"
 cleanup() {
-    kill "$KWIN_PID" "$AT_SPI_PID" 2>/dev/null || true
-    wait "$KWIN_PID" "$AT_SPI_PID" 2>/dev/null || true
+    kill "$KWIN_PID" 2>/dev/null || true
+    wait "$KWIN_PID" 2>/dev/null || true
 }
 trap cleanup EXIT TERM INT HUP
-/usr/libexec/at-spi-bus-launcher --launch-immediately &
-AT_SPI_PID=$!
-sleep 0.2
+# Asking for its address starts the bus itself, from the path of this distribution.
+dbus-send --session --print-reply --dest=org.a11y.Bus /org/a11y/bus \\
+    org.a11y.Bus.GetAddress >/dev/null
 dbus-update-activation-environment \\
     WAYLAND_DISPLAY="$socket" QT_QPA_PLATFORM=wayland ${DISPLAY:+DISPLAY="$DISPLAY"}
 env -u QT_QPA_PLATFORM -u KDE_FULL_SESSION -u KDE_SESSION_VERSION \\
