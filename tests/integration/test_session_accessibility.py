@@ -287,12 +287,13 @@ def test_a_virtual_session_leaves_the_users_switch_alone(engine: AutomationEngin
     assert not _fresh_bus_switch()
 
 
-class TestLiveSwitch:
-    @pytest.fixture(scope="class")
-    def live(self) -> Iterator[LiveKWin]:
-        with live_kwin() as live, switch_off_after(live.dbus_address):
-            yield live
+@pytest.fixture(scope="class")
+def live() -> Iterator[LiveKWin]:
+    with live_kwin() as live, switch_off_after(live.dbus_address):
+        yield live
 
+
+class TestLiveSwitch:
     @staticmethod
     def _connect(engine: AutomationEngine, live: LiveKWin, enable: bool) -> SessionInfo:
         return engine.session_connect(

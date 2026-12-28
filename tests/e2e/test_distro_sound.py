@@ -47,36 +47,38 @@ def _loudness(samples: array[int], frequency: int) -> float:
     return 2 * abs(sum(s * cmath.exp(step * n) for n, s in enumerate(samples))) / len(samples)
 
 
-class TestSound:
-    @pytest.fixture(scope="class")
-    def host(self, tmp_path_factory: pytest.TempPathFactory) -> Iterator[HostSound]:
-        """The user's sound server, to which every variable of the environment leads."""
-        directory = tmp_path_factory.mktemp("host")
-        (directory / "asound.conf").write_text(HOST_ALSA % (directory / "played"))
-        (directory / "probe.portal").write_text(screencast_probe.PORTAL_FILE)
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setenv("PULSE_SERVER", f"unix:{RUNTIME}/pulse/native")
-            patch.setenv("PULSE_SINK", "speakers")
-            patch.setenv("PIPEWIRE_REMOTE", str(RUNTIME / "pipewire-0"))
-            patch.setenv("ALSA_CONFIG_PATH", str(directory / "asound.conf"))
-            patch.setenv("ALSA_CARD", "0")
-            patch.setenv("XDG_DESKTOP_PORTAL_DIR", str(directory))
-            sound = HostSound(directory / "state")
-            try:
-                yield sound
-            finally:
-                sound.close()
-
-    @pytest.fixture(scope="class")
-    def session(self, host: HostSound) -> Iterator[AutomationEngine]:
-        engine = AutomationEngine()
+@pytest.fixture(scope="class")
+def host(tmp_path_factory: pytest.TempPathFactory) -> Iterator[HostSound]:
+    """The user's sound server, to which every variable of the environment leads."""
+    directory = tmp_path_factory.mktemp("host")
+    (directory / "asound.conf").write_text(HOST_ALSA % (directory / "played"))
+    (directory / "probe.portal").write_text(screencast_probe.PORTAL_FILE)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("PULSE_SERVER", f"unix:{RUNTIME}/pulse/native")
+        patch.setenv("PULSE_SINK", "speakers")
+        patch.setenv("PIPEWIRE_REMOTE", str(RUNTIME / "pipewire-0"))
+        patch.setenv("ALSA_CONFIG_PATH", str(directory / "asound.conf"))
+        patch.setenv("ALSA_CARD", "0")
+        patch.setenv("XDG_DESKTOP_PORTAL_DIR", str(directory))
+        sound = HostSound(directory / "state")
         try:
-            assert engine.session_start().warnings == []
-            yield engine
+            yield sound
         finally:
-            engine.session_stop()
-            engine.close()
+            sound.close()
 
+
+@pytest.fixture(scope="class")
+def session(host: HostSound) -> Iterator[AutomationEngine]:
+    engine = AutomationEngine()
+    try:
+        assert engine.session_start().warnings == []
+        yield engine
+    finally:
+        engine.session_stop()
+        engine.close()
+
+
+class TestSound:
     def test_apps_play_in_the_session_only(
         self, host: HostSound, session: AutomationEngine, tmp_path: Path
     ) -> None:
