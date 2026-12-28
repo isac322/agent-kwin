@@ -159,7 +159,7 @@ MODELS: dict[str, type[BaseModel]] = {
     "session_info": models.SessionInfoResult,
     "app_launch": models.AppLaunchResult,
     "app_log": models.AppLogResult,
-    "screen_capture": models.Frame,
+    "screen_capture": models.ScreenCaptureResult,
     "element_query": models.ElementList,
     "element_act": models.ElementActResult,
     "window_list": models.WindowList,

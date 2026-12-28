@@ -3001,6 +3001,7 @@ mod tests {
             desktop: false,
             dock: false,
             notification: false,
+            minimized: false,
             active: false,
             closeable: true,
             moveable: true,

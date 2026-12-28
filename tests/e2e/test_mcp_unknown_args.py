@@ -48,7 +48,7 @@ UNKNOWN_KEY_CASES: list[tuple[str, dict[str, Any], str, str]] = [
         "screen_capture",
         {"screenshot_after_ms": [100]},
         "screenshot_after_ms",
-        "Valid arguments: region, max_edge, include_cursor.",
+        "Valid arguments: window, region, max_edge, include_cursor.",
     ),
     (
         "element_act",

@@ -71,7 +71,7 @@ for (var i = 0; i < windows.length; i++) {
         popup: w.popupWindow,
         managed: w.managed, deleted: w.deleted,
         desktop: w.desktopWindow, dock: w.dock, notification: w.notification,
-        active: w === workspace.activeWindow,
+        active: w === workspace.activeWindow, minimized: w.minimized,
         closeable: w.closeable, moveable: w.moveable, resizeable: w.resizeable,
         desktops: desktopIds, onAllDesktops: w.onAllDesktops,
         currentDesktop: currentId, onCurrentActivity: onCurrentActivity,
@@ -406,6 +406,8 @@ pub struct KWinWindow {
     pub dock: bool,
     pub notification: bool,
     pub active: bool,
+    #[serde(default)]
+    pub minimized: bool,
     pub closeable: bool,
     pub moveable: bool,
     pub resizeable: bool,

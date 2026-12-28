@@ -64,6 +64,15 @@
     },
     "max_edge": 0,
     "include_cursor": true
+   },
+   {
+    "window": {
+     "app_id": "kate",
+     "kind": [
+      "normal"
+     ]
+    },
+    "max_edge": 0
    }
   ],
   "element_query": [
@@ -421,7 +430,7 @@
     "text": "hello"
    },
    {
-    "text": "héllo wörld",
+    "text": "h\u00e9llo w\u00f6rld",
     "method": "unicode",
     "capture": {
      "delays_ms": [
@@ -702,6 +711,9 @@
    },
    {
     "max_edge": -1
+   },
+   {
+    "window": "kate"
    }
   ],
   "element_query": [

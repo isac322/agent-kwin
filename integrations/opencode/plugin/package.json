@@ -1,6 +1,6 @@
 {
   "name": "@isac322/agent-kwin-opencode",
-  "version": "1.0.3",
+  "version": "1.1.0",
   "description": "OpenCode plugin for agent-kwin \u2014 auto-registers the agent-kwin MCP server (uvx agent-kwin mcp) and ships the kwin-desktop-automation skill on backend startup.",
   "type": "module",
   "main": "./dist/index.js",

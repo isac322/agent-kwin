@@ -31,10 +31,10 @@ use crate::models::{
     InputBackendKind, KeyboardHoldPhase, KeyboardHoldResult, KeyboardPressResult,
     KeyboardTypeResult, PartialRect, PlaceApplied, PlaceBefore, Point, PointerClickResult,
     PointerDragResult, PointerHoldPhase, PointerHoldResult, PointerMoveResult, PointerScrollResult,
-    Rect, Retention, ScreenSize, ScrollAxis, ScrollUnit, SessionInfo, SessionInfoResult,
-    SessionKind, SessionStopResult, Target, ToolResult, TouchPinchResult, TouchSwipeResult,
-    TouchTapResult, TypeMethod, UIElement, Wait, WaylandGlobals, Window, WindowCloseResult,
-    WindowFocusResult, WindowList, WindowPlaceResult, WindowSelector,
+    Rect, Retention, ScreenCaptureResult, ScreenSize, ScrollAxis, ScrollUnit, SessionInfo,
+    SessionInfoResult, SessionKind, SessionStopResult, Target, ToolResult, TouchPinchResult,
+    TouchSwipeResult, TouchTapResult, TypeMethod, UIElement, Wait, WaylandGlobals, Window,
+    WindowCloseResult, WindowFocusResult, WindowList, WindowPlaceResult, WindowSelector,
 };
 use crate::process::{registry, temp_dir};
 use crate::progress;
@@ -47,7 +47,9 @@ use crate::schema::{
     TouchPinchParams, TouchSwipeParams, TouchTapParams, WaylandListParams, WindowFocusParams,
     WindowPlaceParams,
 };
-use crate::screenshot::{capture_frame_burst, capture_screenshot, reframe, to_frame};
+use crate::screenshot::{
+    capture_frame_burst, capture_screenshot, capture_window, reframe, to_frame,
+};
 use crate::session::{Session, SessionConfig, SessionEnv, Stopped, accessibility_enabled};
 use crate::wayland_globals;
 
@@ -130,7 +132,9 @@ impl Engine {
             Call::SessionInfo(_) => ToolResult::SessionInfoResult(self.session_info()),
             Call::AppLaunch(params) => ToolResult::AppLaunchResult(self.app_launch(params)?),
             Call::AppLog(params) => ToolResult::AppLogResult(self.app_log(params)?),
-            Call::ScreenCapture(params) => ToolResult::Frame(self.screen_capture(params)?),
+            Call::ScreenCapture(params) => {
+                ToolResult::ScreenCaptureResult(self.screen_capture(params)?)
+            }
             Call::ElementQuery(params) => ToolResult::ElementList(self.element_query(params)?),
             Call::ElementAct(params) => ToolResult::ElementActResult(self.element_act(params)?),
             Call::WindowList(params) => ToolResult::WindowList(self.window_list(params.filter)?),
@@ -610,20 +614,37 @@ impl Engine {
 
     // -- Screen and elements -------------------------------------------------
 
-    /// Capture the workspace, or a rectangle of it, with its coordinate mapping.
-    fn screen_capture(&mut self, params: ScreenCaptureParams) -> Result<Frame> {
-        let ScreenCaptureParams { region, max_edge, include_cursor } = params;
+    /// Capture the workspace, a rectangle of it, or one window, with its coordinate mapping.
+    fn screen_capture(&mut self, params: ScreenCaptureParams) -> Result<ScreenCaptureResult> {
+        let ScreenCaptureParams { window, region, max_edge, include_cursor } = params;
         let max_edge = max_edge.unwrap_or(self.screenshot_max_edge);
         if max_edge < 0 {
             return Err(Error::Invalid(format!("max_edge must be 0 or positive, got {max_edge}")));
         }
+        let window_id = match &window {
+            None => None,
+            Some(_) if region.is_some() => {
+                return Err(Error::invalid("Pass either window or region, not both."));
+            }
+            Some(window) => {
+                check_selector(window)?;
+                Some(select_one(list_windows(&self.kwin()?)?, window)?.id)
+            }
+        };
         let info = self.require_session()?.info();
-        let (path, captured) = capture_screenshot(info, include_cursor)?;
+        let (path, captured, warning) = match &window_id {
+            Some(id) => capture_window(info, include_cursor, id)?,
+            None => {
+                let (path, captured) = capture_screenshot(info, include_cursor)?;
+                (path, captured, None)
+            }
+        };
         let mapping = reframe(&path, &captured, region, max_edge).inspect_err(|_| {
             // The caller gets no path for this capture, so do not leave it behind.
             let _ = fs::remove_file(&path);
         })?;
-        to_frame(&path, &mapping, None)
+        let frame = to_frame(&path, &mapping, None)?;
+        Ok(ScreenCaptureResult { frame, window_id, warnings: warning.into_iter().collect() })
     }
 
     /// AT-SPI2 elements matching the locator, in pre-order; with `wait`, poll first.
