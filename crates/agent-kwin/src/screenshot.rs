@@ -575,7 +575,7 @@ pub fn capture_window(
         }
     })?;
     let warning = hidden.map(|reason| {
-        format!("{reason}. Apps stop drawing there, so the image may show an old state.")
+        format!("{reason}. Most apps stop drawing there, so the image may show an old state.")
     });
     Ok((path, mapping, warning))
 }

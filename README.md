@@ -298,7 +298,7 @@ When an image was downscaled, its `Coordinate space` line keeps the logical orig
 
 - The image shows the window's frame with its title bar, without the shadow. It has one pixel per logical pixel, and `mapping` leads from image pixels to global coordinates. A click there reaches the window only where no other window covers it.
 - Menus and popups are windows of their own and not in the image. Find them with `window_list`.
-- The image of a covered window on the current desktop is current. An app stops drawing in a window that is minimized or on another virtual desktop, so the image may show an old state. The result then has a warning.
+- The image of a covered window on the current desktop is current. Most apps stop drawing in a window that is minimized or on another virtual desktop, so the image may show an old state. The result then has a warning.
 - `window` cannot be combined with `region`, and the `capture` bursts of the action tools have no `window`.
 - Only KWin ScreenShot2 can do this; there is no Spectacle fallback. On a live desktop, KWin may allow it only for authorized programs: see `screen_capture` under [Limitations](#limitations).
 

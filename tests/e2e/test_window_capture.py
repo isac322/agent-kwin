@@ -168,7 +168,7 @@ def test_a_window_that_stopped_drawing_is_captured_with_a_warning(
     age, frame = age_seconds(desktop)
     assert frame.warnings == [
         "The window is on another virtual desktop. "
-        "Apps stop drawing there, so the image may show an old state."
+        "Most apps stop drawing there, so the image may show an old state."
     ]
     assert 1 <= age < 60, "the warning is needed only while such windows do stop drawing"
     assert not next(d for d in desktop.desktop_list().desktops if d.id == second.id).current
