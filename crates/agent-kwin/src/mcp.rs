@@ -1711,4 +1711,31 @@ mod tests {
             assert_eq!(plain, live);
         }
     }
+
+    #[test]
+    fn work_queued_when_shutdown_begins_never_runs() {
+        let engine = EngineThread::spawn(0).unwrap();
+        let ran = Arc::new(Mutex::new(Vec::new()));
+        let (running, has_started) = sync_mpsc::channel();
+        let (finish, may_finish) = sync_mpsc::channel::<()>();
+        let in_flight = engine.run({
+            let ran = Arc::clone(&ran);
+            move |_| {
+                running.send(()).expect("the test waits");
+                may_finish.recv().expect("the test lets it finish");
+                lock(&ran).push("in flight");
+            }
+        });
+        has_started.recv().expect("the first call runs");
+        let queued = engine.run({
+            let ran = Arc::clone(&ran);
+            move |_| lock(&ran).push("queued")
+        });
+        engine.stopping.store(true, Ordering::SeqCst);
+        finish.send(()).expect("the first call waits");
+        let runtime = Builder::new_current_thread().build().expect("a runtime");
+        assert_eq!(runtime.block_on(in_flight), Ok(()));
+        assert_eq!(runtime.block_on(queued).unwrap_err().to_string(), SHUTDOWN_TEXT);
+        assert_eq!(*lock(&ran), ["in flight"]);
+    }
 }

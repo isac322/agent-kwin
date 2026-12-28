@@ -118,6 +118,7 @@ def _refusal(server: Server, tool: str, arguments: dict[str, Any]) -> str | None
     return text if refused else None
 
 
+@pytest.mark.qa("QA-GATE-010")
 @pytest.mark.qa("QA-SURF-015")
 def test_server_and_published_schemas_accept_the_same_corpus() -> None:
     assert set(SAMPLES["valid"]) == set(TOOL_NAMES)

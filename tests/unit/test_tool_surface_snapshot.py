@@ -37,6 +37,7 @@ def listing() -> dict[str, dict[str, Any]]:
     return {tool["name"]: tool for tool in published()}
 
 
+@pytest.mark.qa("QA-SURF-017")
 def test_listing_equals_committed_snapshot() -> None:
     current = _serialize(published())
     if os.environ.get("KWIN_MCP_UPDATE_SNAPSHOT") == "1":
