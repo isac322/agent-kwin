@@ -1,0 +1,56 @@
+name: Run tests in Docker
+description: Builds the test image of a distribution and runs tests in containers of it.
+
+inputs:
+  distro:
+    description: debian, fedora, opensuse or archlinux
+    required: true
+  arguments:
+    description: Arguments for scripts/run_docker_tests.py and pytest
+    default: ""
+  artifact:
+    description: Name of the uploaded logs and evidence
+    required: true
+  cached:
+    description: Whether to take the slow stages of the image from the registry
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    # KWin renders without a GPU from version 6.8 on, but then needs the host's udmabuf allocator.
+    # The portal and mount tests need FUSE and user namespaces. Ubuntu's AppArmor also confines
+    # programs in an unconfined container: it denies user namespaces to unprivileged programs, and
+    # its fusermount3 profile applies by path and allows mounts only below a few directories.
+    - name: Let containers capture screens and mount
+      shell: bash
+      run: |
+        sudo modprobe --all udmabuf fuse
+        sudo udevadm settle --timeout=10
+        test -c /dev/udmabuf && test -c /dev/fuse
+        sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
+        if [[ -f /etc/apparmor.d/fusermount3 ]]; then
+          sudo apparmor_parser --remove /etc/apparmor.d/fusermount3
+        fi
+
+    - name: Run the tests
+      shell: bash
+      env:
+        CACHE: type=registry,ref=ghcr.io/${{ github.repository }}/test-cache
+      run: |
+        sources=()
+        if [[ "${{ inputs.cached }}" == true ]]; then
+          for stage in "${{ inputs.distro }}" program; do
+            sources+=("--cache-from=$CACHE:$stage-${{ runner.arch }}")
+          done
+        fi
+        scripts/run_docker_tests.py --distro=${{ inputs.distro }} --artifacts=artifacts \
+          "${sources[@]}" ${{ inputs.arguments }}
+
+    - name: Upload the logs
+      if: ${{ !cancelled() }}
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.artifact }}-attempt-${{ github.run_attempt }}
+        path: artifacts/
+        if-no-files-found: warn

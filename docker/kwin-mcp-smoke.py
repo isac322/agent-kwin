@@ -1,9 +1,7 @@
-"""``kwin-mcp-smoke --live``: kwin-mcp attached to a live-desktop stand-in, for client smoke runs.
+"""``kwin-mcp-smoke.py --live``: kwin-mcp attached to a live-desktop stand-in.
 
-The e2e image's entrypoint dispatches ``/opt/kwin-mcp-venv/bin/kwin-mcp-smoke`` here
-(``docker/e2e-entrypoint.sh``). ``scripts/client_smoke.sh`` registers
-``docker run -i --rm kwin-mcp-e2e /opt/kwin-mcp-venv/bin/kwin-mcp-smoke --live`` with a
-real MCP client (QA-CLT-001/002/008), so the server must find a desktop to attach to:
+``scripts/client_smoke.sh`` registers this script, in a container of the Debian test image, with
+a real MCP client (QA-CLT-001/002/008), so the server must find a desktop to attach to:
 
 1. ``live_kwin()`` from ``tests/support/session_harness.py``: a test-owned
    ``kwin_wayland --virtual`` (1280x800) with its own session and AT-SPI buses;
@@ -40,7 +38,7 @@ SERVICE_NAME: Final = "org.kwinmcp.Smoke"
 SERVICE_PATH: Final = "/org/kwinmcp/Smoke"
 SERVICE_FLAG: Final = "--dbus-service"
 READY_TIMEOUT_S: Final = 15.0
-USAGE: Final = "usage: kwin-mcp-smoke --live [kwin-mcp flags...]"
+USAGE: Final = "usage: kwin-mcp-smoke.py --live [kwin-mcp flags...]"
 
 
 def _log(message: str) -> None:

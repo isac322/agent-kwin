@@ -1,0 +1,76 @@
+name: Nightly
+
+# Runs all tests, including the slow ones, on every distribution with the program as published and
+# the packages of the day. When a row passes, its image becomes the one that pull requests use, so
+# an update of a distribution that breaks the program turns this workflow red and not theirs.
+# Before a release, start it by hand on the release commit.
+on:
+  schedule:
+    - cron: "0 18 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    # What the cached stages of the image are built from.
+    paths:
+      - docker/e2e.Dockerfile
+      - crates/agent-kwin/Cargo.toml
+      - crates/agent-kwin/Cargo.lock
+      - pyproject.toml
+      - uv.lock
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  tests:
+    name: All tests (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { label: debian-amd64, distro: debian, runner: ubuntu-26.04 }
+          - { label: debian-arm64, distro: debian, runner: ubuntu-26.04-arm }
+          - { label: fedora-amd64, distro: fedora, runner: ubuntu-26.04 }
+          - { label: fedora-arm64, distro: fedora, runner: ubuntu-26.04-arm }
+          - { label: opensuse-amd64, distro: opensuse, runner: ubuntu-26.04 }
+          - { label: opensuse-arm64, distro: opensuse, runner: ubuntu-26.04-arm }
+          - { label: archlinux-amd64, distro: archlinux, runner: ubuntu-26.04 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      CACHE: type=registry,ref=ghcr.io/${{ github.repository }}/test-cache
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the environment with the packages of today
+        run: >-
+          docker build --file docker/e2e.Dockerfile --target environment
+          --build-arg DISTRO=${{ matrix.distro }} --no-cache .
+
+      - uses: ./.github/actions/docker-tests
+        with:
+          distro: ${{ matrix.distro }}
+          cached: false
+          arguments: tests/e2e tests/integration
+          artifact: nightly-${{ matrix.label }}
+
+      # Only main decides what pull requests use.
+      - name: Log in to the registry
+        if: github.ref == 'refs/heads/main'
+        run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+        env:
+          TOKEN: ${{ github.token }}
+
+      - name: Publish the environment for pull requests
+        if: github.ref == 'refs/heads/main'
+        run: >-
+          docker build --file docker/e2e.Dockerfile --target environment
+          --build-arg DISTRO=${{ matrix.distro }}
+          --cache-to "$CACHE:${{ matrix.distro }}-${{ runner.arch }},compression=zstd" .
+
+      - name: Publish the dependencies of the program for pull requests
+        if: github.ref == 'refs/heads/main' && matrix.distro == 'debian'
+        run: >-
+          docker build --file docker/e2e.Dockerfile --target dependencies
+          --build-arg PROFILE=dev --cache-to "$CACHE:program-${{ runner.arch }},compression=zstd" .

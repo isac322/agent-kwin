@@ -1,39 +1,44 @@
-# The end-to-end test environment of agent-kwin on Debian, Fedora, openSUSE and Arch Linux.
+# The test environment of agent-kwin on Debian, Fedora, openSUSE and Arch Linux, and its wheels.
 #
-# Build and run from the repository root (scripts/run-e2e-docker.sh does both):
+# scripts/run_docker_tests.py builds and runs it. By hand, from the repository root:
 #   docker build -f docker/e2e.Dockerfile --build-arg DISTRO=fedora -t kwin-mcp-e2e-fedora .
-#   docker run --rm kwin-mcp-e2e-fedora
+#   docker run --rm --init kwin-mcp-e2e-fedora
 #
-# The slow stages, `packages-*` and `dependencies`, do not depend on the sources of the program or
-# the tests. CI keeps them in a registry cache, so that a pull request only compiles the program.
+# The slow stages, `dependencies` and `environment`, do not depend on the sources of the program or
+# the tests. CI takes them from a registry cache (.github/workflows/nightly.yml fills it), so that
+# a pull request only has to compile the program.
 
 ARG DISTRO=debian
+# The profile of the program: `release`, as published, or `dev`, which compiles much faster.
+ARG PROFILE=release
 
 FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
 # ── The program ─────────────────────────────────────────────────────────────────────────────────
 # Debian trixie has the oldest glibc of the distributions, so that one build runs on all of them.
-# Keep the Rust image in sync with .github/workflows/rust.yml.
+# Keep the Rust image in sync with .github/workflows/ci.yml.
 FROM rust:1.100.1-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS dependencies
-
 COPY --from=uv /uv /usr/local/bin/uv
 RUN uv tool install --managed-python maturin@1.17.1
+# Optimized dependencies cost a `dev` build nothing, because they are compiled only once.
+RUN printf '%s\n' '[profile.dev]' 'debug = false' '[profile.dev.package."*"]' 'opt-level = 3' \
+    > "$CARGO_HOME/config.toml"
 WORKDIR /build/crates/agent-kwin
 COPY crates/agent-kwin/Cargo.toml crates/agent-kwin/Cargo.lock ./
-# An empty program with the same dependencies. `cargo clean -p` removes only the program again,
-# because cargo compares times and could take it for a build of the real sources.
+ARG PROFILE
+# An empty program with the same dependencies. `cargo clean -p` removes only the program again:
+# cargo compares times and could take it for a build of the real sources.
 RUN mkdir -p src/bin \
     && echo 'fn main() {}' | tee src/main.rs > src/bin/kwin-mcp.rs \
     && touch src/lib.rs \
-    && cargo build --release --locked --all-features \
-    && cargo clean --release --package agent-kwin \
+    && cargo build --profile "$PROFILE" --locked --all-features \
+    && cargo clean --profile "$PROFILE" --package agent-kwin \
     && rm -r src
 
 FROM dependencies AS program
 COPY crates/agent-kwin/ ./
-RUN cargo build --release --locked --all-features \
-    && install -D -t /program target/release/agent-kwin target/release/kwin-mcp \
-        target/release/kwin-mcp-cli
+RUN cargo build --profile "$PROFILE" --locked --all-features \
+    && install -D -t /program target/*/agent-kwin target/*/kwin-mcp target/*/kwin-mcp-cli
 
 FROM dependencies AS wheel-builder
 WORKDIR /build
@@ -41,17 +46,17 @@ COPY pyproject.toml README.md LICENSE THIRD-PARTY-LICENSES.txt ./
 COPY crates/agent-kwin/ ./crates/agent-kwin/
 COPY packaging/ ./packaging/
 RUN for package in . packaging/agent-kwin; do \
-        (cd "$package" && /root/.local/bin/maturin build \
-            --release --locked --compatibility pypi --out /build/dist) || exit 1; \
+        (cd "$package" && /root/.local/bin/maturin build --profile "$PROFILE" --locked \
+            --compatibility pypi --out /build/dist) || exit 1; \
     done
 
 FROM scratch AS wheel
 COPY --from=wheel-builder /build/dist/ /
 
 # ── The distributions ───────────────────────────────────────────────────────────────────────────
-# docker/e2e-environment.py records the installed version of every package in
-# KWIN_MCP_SYSTEM_PACKAGES. Debian and Arch Linux come from an archive of one day. Fedora and
-# openSUSE have no such archive: their packages are the ones of the day this stage was built.
+# docker/e2e-environment.py reports the versions of SYSTEM_PACKAGES. Debian and Arch Linux come from
+# an archive of one day. Fedora and openSUSE have none: their packages are those of the day on which
+# this stage was built, which CI does every night.
 
 FROM debian:trixie-slim@sha256:a99cfc517144bc59b1978475ec53b46ecabec7e43635402ee5b77cc54cd1b20a AS packages-debian
 ARG DEBIAN_SNAPSHOT=20260926T000000Z
@@ -74,8 +79,8 @@ RUN printf '%s\n' \
         'Acquire::http::Timeout "120";' \
         'Acquire::http::Pipeline-Depth "0";' \
         > /etc/apt/apt.conf.d/99debian-snapshot
-ENV KWIN_MCP_BASE_SNAPSHOT="debian-snapshot:${DEBIAN_SNAPSHOT}"
-ENV KWIN_MCP_SYSTEM_PACKAGES="\
+ENV PACKAGE_SOURCE="debian-snapshot:${DEBIAN_SNAPSHOT}"
+ENV SYSTEM_PACKAGES="\
         alsa-utils \
         at-spi2-core \
         breeze-cursor-theme \
@@ -133,12 +138,12 @@ ENV KWIN_MCP_SYSTEM_PACKAGES="\
         xwayland"
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        $KWIN_MCP_SYSTEM_PACKAGES \
+        $SYSTEM_PACKAGES \
     && rm -rf /var/lib/apt/lists/*
 
 FROM fedora:44@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80 AS packages-fedora
-ENV KWIN_MCP_BASE_SNAPSHOT="fedora and updates repositories at image build time"
-ENV KWIN_MCP_SYSTEM_PACKAGES="\
+ENV PACKAGE_SOURCE="fedora and updates repositories at image build time"
+ENV SYSTEM_PACKAGES="\
         alsa-utils \
         at-spi2-core \
         breeze-cursor-theme \
@@ -195,12 +200,12 @@ ENV KWIN_MCP_SYSTEM_PACKAGES="\
         xorg-x11-server-Xwayland \
         xorg-x11-xauth \
         xwininfo"
-RUN dnf -y install --setopt=install_weak_deps=False $KWIN_MCP_SYSTEM_PACKAGES \
+RUN dnf -y install --setopt=install_weak_deps=False $SYSTEM_PACKAGES \
     && dnf clean all
 
 FROM opensuse/tumbleweed:latest@sha256:8f013f32368a73422e03c4d73fff22abaf8b9131ec9b3cbff1d094540ecb7bcd AS packages-opensuse
-ENV KWIN_MCP_BASE_SNAPSHOT="Tumbleweed repositories at image build time"
-ENV KWIN_MCP_SYSTEM_PACKAGES="\
+ENV PACKAGE_SOURCE="Tumbleweed repositories at image build time"
+ENV SYSTEM_PACKAGES="\
         alsa-plugins-pulse \
         alsa-utils \
         at-spi2-core \
@@ -259,7 +264,7 @@ ENV KWIN_MCP_SYSTEM_PACKAGES="\
         xorg-x11-server-Xvfb \
         xwayland \
         xwininfo"
-RUN zypper --non-interactive install --no-recommends $KWIN_MCP_SYSTEM_PACKAGES \
+RUN zypper --non-interactive install --no-recommends $SYSTEM_PACKAGES \
     && zypper clean --all
 
 # The official image has no arm64 build, and no maintained Arch-family arm64 image has current
@@ -277,8 +282,8 @@ RUN printf 'Server = https://archive.archlinux.org/repos/%s/$repo/os/$arch\n' \
         /etc/pacman.conf \
     && pacman -Syyuu --noconfirm \
     && pacman -Scc --noconfirm
-ENV KWIN_MCP_BASE_SNAPSHOT="archlinux-archive:${ARCH_ARCHIVE_DATE}"
-ENV KWIN_MCP_SYSTEM_PACKAGES="\
+ENV PACKAGE_SOURCE="archlinux-archive:${ARCH_ARCHIVE_DATE}"
+ENV SYSTEM_PACKAGES="\
         alsa-utils \
         at-spi2-core \
         breeze \
@@ -329,7 +334,7 @@ ENV KWIN_MCP_SYSTEM_PACKAGES="\
         xorg-xdpyinfo \
         xorg-xwayland \
         xorg-xwininfo"
-RUN pacman -S --noconfirm --needed $KWIN_MCP_SYSTEM_PACKAGES \
+RUN pacman -S --noconfirm --needed $SYSTEM_PACKAGES \
     && pacman -Scc --noconfirm \
     && rm -rf /var/cache/pacman/pkg/*
 
@@ -362,12 +367,11 @@ ENV PATH="/opt/kwin-mcp-venv/bin:${PATH}" \
     LIBGL_ALWAYS_SOFTWARE=1
 WORKDIR /app
 USER tester
-ENTRYPOINT ["/app/docker/e2e-entrypoint.sh"]
-CMD ["/opt/kwin-mcp-venv/bin/python", "-m", "pytest", "tests/e2e", "-v"]
+CMD ["/opt/kwin-mcp-venv/bin/python", "-m", "pytest", "tests/e2e"]
 
 FROM environment AS runtime
+COPY docker/e2e-environment.py docker/kwin-mcp-smoke.py ./docker/
+COPY pyproject.toml ./
+COPY tests/ ./tests/
+# The last step, so that the environment is fetched while the program compiles.
 COPY --from=program /program/ /opt/kwin-mcp-venv/bin/
-COPY --chown=1000:1000 --chmod=0755 \
-    docker/e2e-entrypoint.sh docker/e2e-environment.py docker/kwin-mcp-smoke.py ./docker/
-COPY --chown=1000:1000 pyproject.toml ./
-COPY --chown=1000:1000 tests/ ./tests/

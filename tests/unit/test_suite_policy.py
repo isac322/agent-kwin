@@ -303,7 +303,7 @@ _DOCKER_STUB = """\
 printf '%s\\n' "$*" >> "$DOCKER_LOG"
 case "$*" in
     info*) echo 2 ;;
-    *--entrypoint=stat*) echo "/host-dev/udmabuf 108" ;;
+    */host-dev/udmabuf*) echo "/host-dev/udmabuf 108" ;;
     *--name=*-"$FAILING"\\ *) echo "one test failed"; exit 1 ;;
     *) echo "all passed" ;;
 esac
@@ -339,7 +339,7 @@ def test_the_runner_builds_the_distribution_and_shares_the_tests(tmp_path: Path)
     status, output, commands = _run_docker_tests(tmp_path, "--distro=fedora", "-k", "window")
     assert status == 0, output
     (build,) = [command for command in commands if command.startswith("build ")]
-    assert "--build-arg DISTRO=fedora" in build
+    assert "--build-arg=DISTRO=fedora" in build
     runs = [command for command in commands if "--claims=/claims" in command]
     assert len(runs) == 4, commands  # Twice the CPUs of Docker.
     for run in runs:

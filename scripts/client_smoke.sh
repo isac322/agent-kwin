@@ -8,8 +8,8 @@
 #
 # The server is the e2e image's live mode, registered behind the stdio tee:
 #   python3 scripts/mcp_tee.py run --out <dir> -- \
-#       docker run -i --rm kwin-mcp-e2e /opt/kwin-mcp-venv/bin/kwin-mcp-smoke --live [...]
-# kwin-mcp-smoke starts a test-owned live KWin, window_zoo ("Zoo", "Zoo Utility") and the
+#       docker run -i --rm kwin-mcp-e2e-debian python docker/kwin-mcp-smoke.py --live [...]
+# kwin-mcp-smoke.py starts a test-owned live KWin, window_zoo ("Zoo", "Zoo Utility") and the
 # org.kwinmcp.Smoke D-Bus service, then runs kwin-mcp on the container's stdio
 # (docker/kwin-mcp-smoke.py). The client gets a fixed prompt of literal calls; the oracle
 # is the tee's server-side call log (server-calls.jsonl), checked by
@@ -27,10 +27,10 @@
 # client-stderr.log, transcript.jsonl / server-calls.jsonl / server-stderr.log (tee),
 # versions.txt, check.json and result.txt.
 #
-# --dev mounts this working tree's tests/ and the docker/ smoke files into
-# the image, so an image built before them works (default image then: kwin-mcp-e2e:s).
+# --dev mounts this working tree's tests/ and docker/kwin-mcp-smoke.py into the image, so an
+# image built before them works.
 #
-# Environment: KWIN_MCP_SMOKE_IMAGE (default kwin-mcp-e2e, or kwin-mcp-e2e:s with --dev),
+# Environment: KWIN_MCP_SMOKE_IMAGE (default kwin-mcp-e2e-debian),
 # KWIN_MCP_SMOKE_TIMEOUT (schema leg guard in seconds, default 900),
 # KWIN_MCP_SMOKE_HANG_TIMEOUT (default 120). Local only: needs the maintainer's model
 # auth (claude: `claude auth status`; codex: ~/.codex/auth.json or CODEX_API_KEY).
@@ -70,16 +70,12 @@ case "$mode" in
     *) usage ;;
 esac
 
-if [ "$dev" -eq 1 ]; then
-    image=${KWIN_MCP_SMOKE_IMAGE:-kwin-mcp-e2e:s}
-else
-    image=${KWIN_MCP_SMOKE_IMAGE:-kwin-mcp-e2e}
-fi
+image=${KWIN_MCP_SMOKE_IMAGE:-kwin-mcp-e2e-debian}
 
 command -v "$client" >/dev/null || { echo "error: $client is not installed" >&2; exit 69; }
 command -v docker >/dev/null || { echo "error: docker is not installed" >&2; exit 69; }
 docker image inspect "$image" >/dev/null 2>&1 || {
-    echo "error: image $image not found; build it (scripts/run-e2e-docker.sh) or set KWIN_MCP_SMOKE_IMAGE" >&2
+    echo "error: image $image not found; build it (scripts/run_docker_tests.py) or set KWIN_MCP_SMOKE_IMAGE" >&2
     exit 69
 }
 
@@ -91,11 +87,10 @@ docker_args=(docker run -i --rm)
 if [ "$dev" -eq 1 ]; then
     docker_args+=(
         --volume "$REPO/tests:/app/tests:ro"
-        --volume "$REPO/docker/e2e-entrypoint.sh:/app/docker/e2e-entrypoint.sh:ro"
         --volume "$REPO/docker/kwin-mcp-smoke.py:/app/docker/kwin-mcp-smoke.py:ro"
     )
 fi
-docker_args+=("$image" /opt/kwin-mcp-venv/bin/kwin-mcp-smoke --live "--live-consent=$consent")
+docker_args+=("$image" /opt/kwin-mcp-venv/bin/python docker/kwin-mcp-smoke.py --live "--live-consent=$consent")
 server_cmd=(python3 "$REPO/scripts/mcp_tee.py" run --out "$out" -- "${docker_args[@]}")
 
 json_array() {

@@ -2,8 +2,8 @@
 """Stdio tee between an MCP client and kwin-mcp, plus the client-smoke call-log checker.
 
 ``mcp_tee.py run --out DIR -- COMMAND [ARGS...]``
-    Start ``COMMAND`` (the MCP server, e.g. ``docker run -i --rm kwin-mcp-e2e
-    /opt/kwin-mcp-venv/bin/kwin-mcp-smoke --live``) and relay newline-delimited
+    Start ``COMMAND`` (the MCP server, e.g. ``docker run -i --rm
+    kwin-mcp-e2e-debian python docker/kwin-mcp-smoke.py --live``) and relay newline-delimited
     JSON-RPC between this process's stdio (the client) and the server's stdio,
     byte for byte. Nothing in the product is hooked: the log is what crossed the
     pipe. Writes, in ``DIR``:
