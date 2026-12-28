@@ -121,23 +121,11 @@ jobs:
           path: dist/*.whl
           if-no-files-found: error
 
-  # The published artifact without a desktop: listing, flags, package contents, repository gates.
-  unit:
-    needs: wheel
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.2
-      - uses: actions/download-artifact@v8
-        with:
-          name: wheel-amd64
-          path: dist/
-      - run: uv sync --locked --only-group test
-      - run: uv pip install --no-deps dist/kwin_mcp-*.whl
-      - run: uv run --no-sync pytest tests/unit -q
-
   # Also builds wheels from the source distributions, as pip does on a platform without a wheel.
+  # One of them is the installed package of the unit tests, which need no desktop. `package` checks
+  # the published wheels.
   sdist:
+    name: Source distributions and unit tests
     runs-on: ubuntu-26.04
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/crates/agent-kwin/target
@@ -154,6 +142,9 @@ jobs:
       - run: uv build --out-dir sdist
       - run: uv build packaging/agent-kwin --out-dir sdist
       - run: uvx twine check sdist/*.tar.gz
+      - run: uv sync --locked --only-group test
+      - run: uv pip install --no-deps sdist/kwin_mcp-*.whl
+      - run: uv run --no-sync pytest tests/unit -q
       - uses: actions/upload-artifact@v7
         with:
           name: sdist
@@ -223,7 +214,7 @@ jobs:
 
   # A required check, which stands for the jobs that are not. A skipped job would count as passed.
   build:
-    needs: [rust, integration, wheel, unit, sdist, package, opencode-plugin]
+    needs: [rust, integration, wheel, sdist, package, opencode-plugin]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     steps:
