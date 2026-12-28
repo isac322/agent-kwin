@@ -16,6 +16,7 @@ struct Program {
 const PROGRAMS: &[Program] = &[
     Program { name: "kwin_wayland", arch: "kwin", debian: "kwin-wayland" },
     Program { name: "dbus-daemon", arch: "dbus", debian: "dbus-daemon" },
+    Program { name: "Xwayland", arch: "xorg-xwayland", debian: "xwayland" },
     Program { name: "spectacle", arch: "spectacle", debian: "kde-spectacle" },
     Program { name: "libxkbcommon", arch: "libxkbcommon", debian: "libxkbcommon0" },
 ];

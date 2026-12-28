@@ -365,6 +365,7 @@ impl Engine {
             home,
             retention,
             output_count,
+            enable_xwayland,
         } = params;
         let config = SessionConfig {
             screen_width,
@@ -373,6 +374,7 @@ impl Engine {
             home,
             retention,
             output_count,
+            enable_xwayland,
             ..SessionConfig::default()
         };
         // Nothing after this step can fail, so a failed start leaves no session behind.
@@ -488,6 +490,7 @@ impl Engine {
         let wayland_socket = info.wayland_socket.clone();
         let dbus_address = info.dbus_address.clone();
         let home_dir = info.home_dir.as_deref().map(path_text);
+        let x11_display = info.x11_display.clone();
         let artifacts_dir = path_text(&info.screenshot_dir);
         let loss = session.loss();
         let mut warnings = self.session_warnings.clone();
@@ -499,6 +502,7 @@ impl Engine {
             dbus_address,
             screen: self.screen,
             home_dir,
+            x11_display,
             retention: self.retention,
             artifacts_dir,
             input_backend: has_input.then_some(InputBackendKind::Eis),
@@ -1817,6 +1821,7 @@ mod tests {
             home: HomeMode::Host,
             retention: Retention::default(),
             output_count: 1,
+            enable_xwayland: false,
         };
         assert_eq!(check_session_start(&valid), Ok(()));
         for (params, expected) in [

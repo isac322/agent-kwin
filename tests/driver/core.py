@@ -138,6 +138,7 @@ class AutomationEngine:
         home: models.HomeMode | None = None,
         retention: models.Retention | None = None,
         output_count: int | None = None,
+        enable_xwayland: bool | None = None,
     ) -> models.SessionInfo:
         return self._call(
             models.SessionInfo,
@@ -148,6 +149,7 @@ class AutomationEngine:
             home=home,
             retention=retention,
             output_count=output_count,
+            enable_xwayland=enable_xwayland,
         )
 
     def session_connect(

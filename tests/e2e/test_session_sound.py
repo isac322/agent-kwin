@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 import pytest
 import screencast_probe
 from _suite_policy import SCREENCAST_SKIP_PREFIX, require_or_skip
-from host_desktop import RUNTIME, HostSound, is_gone, pactl, service_dir, wait_until
+from host_desktop import RUNTIME, HostSound, is_gone, pactl, program, service_dir, wait_until
 from test_exit_cleanup_virtual import _session_pgid
 from test_session_processes import _group_pids
 
@@ -62,7 +62,7 @@ def _servers(engine: AutomationEngine) -> dict[str, int]:
     assert leader is not None
     names = {}
     for pid in _group_pids(leader):
-        names[Path(f"/proc/{pid}/comm").read_text().strip()] = pid
+        names[program(pid)] = pid
     return {name: names[name] for name in SERVERS if name in names}
 
 
@@ -501,11 +501,7 @@ def test_the_kernel_may_not_kill_kwin_for_realtime_use(
     assert server is not None
     pgid = _session_pgid(server.pid)
     assert pgid is not None
-    (kwin,) = (
-        pid
-        for pid in _group_pids(pgid)
-        if Path(f"/proc/{pid}/comm").read_text().strip() == "kwin_wayland"
-    )
+    (kwin,) = (pid for pid in _group_pids(pgid) if program(pid) == "kwin_wayland")
     # PipeWire asks the portal first, so the limit comes a moment after the start.
     deadline = time.monotonic() + 3
     while time.monotonic() < deadline:

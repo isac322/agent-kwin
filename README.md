@@ -342,7 +342,7 @@ agent-kwin registers 29 tools. Parameters are listed in schema order: a bare nam
 
 | Tool | Parameters | Description |
 |------|-----------|-------------|
-| `session_start` | `screen_width?=1920`, `screen_height?=1080`, `enable_clipboard?=false`, `home?="host"`, `retention?={"artifacts":false,"home":false}`, `output_count?=1` | Start an isolated virtual KWin Wayland session (one at a time) with its own D-Bus daemon, `kwin_wayland --virtual` compositor, AT-SPI2 bus and EIS input. `screen_width`/`screen_height` size each output in logical pixels and must be positive integers. `output_count` creates that many outputs (positive integer, default `1`, no application upper bound); KWin controls the initial layout. With multiple outputs, `session.screen` reports the KWin workspace union, or `null` if unavailable (a failed query adds a warning). The single-output default still reports the requested size. Large counts consume more compositor resources; this option does not set per-output positions or scales. `enable_clipboard=true` serves the clipboard tools (off by default). `home="isolated"` gives launched apps a temporary HOME with isolated XDG directories (not a security sandbox; see [Isolation scope](#isolation-scope)). `retention={artifacts, home}` decides now what survives the session end: the artifacts directory (screenshots, frames, app logs) and the isolated HOME; `home=true` requires `home="isolated"`. Startup is deadline-bounded and atomic: a failed step stops the partly started session and reports the captured session stderr. Then launch apps with `app_launch`. |
+| `session_start` | `screen_width?=1920`, `screen_height?=1080`, `enable_clipboard?=false`, `home?="host"`, `retention?={"artifacts":false,"home":false}`, `output_count?=1`, `enable_xwayland?=false` | Start an isolated virtual KWin Wayland session (one at a time) with its own D-Bus daemon, `kwin_wayland --virtual` compositor, AT-SPI2 bus and EIS input. `screen_width`/`screen_height` size each output in logical pixels and must be positive integers. `output_count` creates that many outputs (positive integer, default `1`, no application upper bound); KWin controls the initial layout. With multiple outputs, `session.screen` reports the KWin workspace union, or `null` if unavailable (a failed query adds a warning). The single-output default still reports the requested size. Large counts consume more compositor resources; this option does not set per-output positions or scales. `enable_clipboard=true` serves the clipboard tools (off by default). `home="isolated"` gives launched apps a temporary HOME with isolated XDG directories (not a security sandbox; see [Isolation scope](#isolation-scope)). `retention={artifacts, home}` decides now what survives the session end: the artifacts directory (screenshots, frames, app logs) and the isolated HOME; `home=true` requires `home="isolated"`. Startup is deadline-bounded and atomic: a failed step stops the partly started session and reports the captured session stderr. Then launch apps with `app_launch`. |
 | `session_connect` | `dbus_address?=""`, `wayland_display?=""`, `enable_accessibility?=false`, `retention?={"artifacts":false,"home":false}` | Attach to an already running KWin session: the real desktop or a KWin inside a container. Empty values default to `$DBUS_SESSION_BUS_ADDRESS` and `$WAYLAND_DISPLAY` (a socket name is resolved under `$XDG_RUNTIME_DIR`). Clipboard is always enabled. Actions affect real applications, and `window_close` asks the user first (see [Live Window Close Consent](#live-window-close-consent---live-consent)). `enable_accessibility=true` turns on the desktop's `org.a11y.Status.IsEnabled` switch until `session_stop` (see [Accessibility Tree](#accessibility-tree)). `retention.home` is an error here; live sessions use the host HOME. |
 | `session_stop` | _(none)_ | End the current session. Virtual: terminate the whole session process group (`SIGTERM`, then `SIGKILL` for members that remain), KWin, launched apps and the bus. Live: detach, kill only apps launched through agent-kwin, restore the accessibility switch. Releases all held input and reports it. Idempotent: with no session it returns `stopped: false` and `No session running.` |
 | `session_info` | _(none)_ | Report the current session (or `null`): its kind, Wayland socket, bus address, screen size, enabled backends (input, clipboard, accessibility), retention and artifacts directory, every app launched through agent-kwin, and the held input. Works without a session. |
@@ -516,10 +516,18 @@ agent-kwin mcp                 agent-kwin <group> <verb>      agent-kwin repl
 agent-kwin provides four layers of isolation from the host desktop, and an optional fifth:
 
 1. **D-Bus isolation** -- A `dbus-daemon` of its own gives the session a private bus. The isolated session's services (KWin, AT-SPI2, portals) are invisible to the host. The services this bus activates (portals, the permission store, gvfs, the accessibility bus) get a runtime directory of their own, and with `home="host"` a data directory of their own, so they neither take over the host's Flatpak document mount nor change its saved permissions.
-2. **Display isolation** -- `kwin_wayland --virtual` creates its own Wayland compositor with a virtual framebuffer. No windows appear on the host display.
+2. **Display isolation** -- `kwin_wayland --virtual` creates its own Wayland compositor with a virtual framebuffer. No windows appear on the host display. X11 apps cannot open one either: they need `session_start(enable_xwayland=true)`, which gives the session an X server of its own (see [X11 apps](#x11-apps)).
 3. **Input isolation** -- Input events are injected through KWin's EIS interface into the isolated compositor only. The host desktop receives no input from agent-kwin.
 4. **Sound isolation** -- The session runs its own PipeWire, WirePlumber and pipewire-pulse with one silent output (`agent-kwin`). Apps that use PipeWire, PulseAudio or ALSA's library (libasound) play in real time without being heard, and do not change the host's volumes or listen to its sound or microphone. What they play can be recorded: PulseAudio programs use the `agent-kwin.monitor` source (`parecord -d agent-kwin.monitor`), PipeWire programs capture the sink (`pw-record -P stream.capture.sink=true --target agent-kwin`). See [Isolation scope](#isolation-scope).
 5. **Home directory isolation** (optional) -- `session_start(home="isolated")` creates a temporary HOME directory with isolated XDG directories (`XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME`, `XDG_STATE_HOME`). Apps that follow the XDG base directories read and write these instead of host user settings (e.g. `~/.config/kdeglobals`), improving test reproducibility. KWin and launched apps keep the host's `XDG_RUNTIME_DIR`: the Wayland socket resides there, and so do sockets that apps may need (`systemctl --user`, keyrings).
+
+#### X11 apps
+
+`session_start(enable_xwayland=true)` adds Xwayland to the virtual session, and `session_info` reports its display. `app_launch` passes `DISPLAY` and `XAUTHORITY` to every app, and all tools work on X11 windows as on Wayland ones. Apps that support both prefer Wayland. To test their X11 side, launch them with `env={"QT_QPA_PLATFORM": "xcb"}` (Qt) or `env={"GDK_BACKEND": "x11"}` (GTK).
+
+The display accepts only clients with the key in `XAUTHORITY`. Its files in `/tmp` are removed at the end, also when KWin crashed. KWin starts the X server when the first X11 app connects.
+
+Without the option, X11 apps fail to start instead of opening on your desktop.
 
 #### Isolation scope
 
@@ -621,6 +629,7 @@ A full Plasma desktop already has most of these packages; a minimal system or co
 ```bash
 sudo apt install kwin-wayland kwin-common qt6-wayland dbus-daemon at-spi2-core
 sudo apt install kde-spectacle  # optional
+sudo apt install xwayland  # optional, X11 apps in virtual sessions
 sudo apt install pipewire wireplumber pipewire-pulse pipewire-alsa  # optional, sound in virtual sessions
 ```
 
@@ -632,6 +641,7 @@ sudo apt install pipewire wireplumber pipewire-pulse pipewire-alsa  # optional, 
 ```bash
 sudo pacman -S kwin qt6-wayland dbus at-spi2-core
 sudo pacman -S spectacle  # optional
+sudo pacman -S xorg-xwayland  # optional, X11 apps in virtual sessions
 sudo pacman -S pipewire pipewire-audio wireplumber pipewire-pulse pipewire-alsa  # optional, sound in virtual sessions
 ```
 
@@ -643,6 +653,7 @@ sudo pacman -S pipewire pipewire-audio wireplumber pipewire-pulse pipewire-alsa 
 ```bash
 sudo dnf install kwin qt6-qtwayland dbus-daemon at-spi2-core
 sudo dnf install spectacle  # optional
+sudo dnf install xorg-x11-server-Xwayland  # optional, X11 apps in virtual sessions
 sudo dnf install pipewire wireplumber pipewire-pulseaudio pipewire-alsa  # optional, sound in virtual sessions
 ```
 
@@ -654,6 +665,7 @@ sudo dnf install pipewire wireplumber pipewire-pulseaudio pipewire-alsa  # optio
 ```bash
 sudo zypper install kwin6 qt6-wayland dbus-1-daemon at-spi2-core
 sudo zypper install spectacle  # optional
+sudo zypper install xwayland  # optional, X11 apps in virtual sessions
 sudo zypper install pipewire wireplumber pipewire-pulseaudio pipewire-alsa  # optional, sound in virtual sessions
 ```
 

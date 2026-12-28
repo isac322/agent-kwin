@@ -1,8 +1,8 @@
 //! The leader of a virtual session: a private D-Bus daemon, the AT-SPI bus and KWin.
 //!
 //! Runs as the hidden subcommand `__supervisor` in its own process group and talks to
-//! `session.rs` through stdout lines: `DBUS_SESSION_BUS_ADDRESS=...`, any number of `WARN: ...`,
-//! then `SOUND=...` and `READY`, or `FAILED`. Everything else, including the output of its
+//! `session.rs` through stdout lines: `DBUS_SESSION_BUS_ADDRESS=...`, `X11=...` with Xwayland, any
+//! number of `WARN: ...`, then `SOUND=...` and `READY`, or `FAILED`. Everything else, including the output of its
 //! children, goes to stderr, which the session keeps in a file for diagnostics.
 
 use std::collections::BTreeMap;
@@ -35,6 +35,7 @@ use crate::session::{
     ATSPI_REGISTRY_BUS_NAME,
 };
 use crate::sound::Sound;
+use crate::xdisplay::{self, Display};
 
 /// Begins the name of the runtime directory of the session's services, which the session creates.
 /// Three characters follow. The name is that short because the paths of the sockets in it must fit
@@ -80,11 +81,12 @@ pub struct Options {
     pub atspi_direct_start: bool,
     /// Whether services get [`DATA_DIR`] instead of the data directory of the environment.
     pub private_data: bool,
+    pub xwayland: bool,
 }
 
 impl Options {
     /// The arguments [`main`] takes.
-    pub fn to_args(&self) -> [String; 7] {
+    pub fn to_args(&self) -> [String; 8] {
         [
             self.wayland_socket.to_string_lossy().into_owned(),
             self.service_dir.to_string_lossy().into_owned(),
@@ -93,12 +95,21 @@ impl Options {
             self.output_count.to_string(),
             self.atspi_direct_start.to_string(),
             self.private_data.to_string(),
+            self.xwayland.to_string(),
         ]
     }
 
     fn parse(args: &[String]) -> Option<Self> {
-        let [socket, service_dir, width, height, output_count, atspi_direct_start, private_data] =
-            args
+        let [
+            socket,
+            service_dir,
+            width,
+            height,
+            output_count,
+            atspi_direct_start,
+            private_data,
+            xwayland,
+        ] = args
         else {
             return None;
         };
@@ -110,6 +121,7 @@ impl Options {
             output_count: output_count.parse().ok()?,
             atspi_direct_start: atspi_direct_start.parse().ok()?,
             private_data: private_data.parse().ok()?,
+            xwayland: xwayland.parse().ok()?,
         })
     }
 }
@@ -209,7 +221,17 @@ async fn run(
     )
     .await;
 
-    let kwin = children.kwin.insert(start_kwin(options, &socket_name, &address)?);
+    let display = match options.xwayland {
+        true => Some(Display::create(&service_dir.join(xdisplay::AUTHORITY_FILE))?),
+        false => None,
+    };
+    if let Some(display) = &display {
+        emit(&format!("X11={}", display.name));
+    }
+    let kwin = start_kwin(options, &socket_name, &address, display.as_ref())?;
+    // KWin alone listens: clients of one that ended must not wait for an answer.
+    drop(display);
+    let kwin = children.kwin.insert(kwin);
     let sound = &mut children.sound;
     let ((), silence) = tokio::try_join!(
         wait_for_kwin(kwin, &bus, &options.wayland_socket, &socket_name),
@@ -466,7 +488,12 @@ fn start_service<'a>(
     children.last_mut()
 }
 
-fn start_kwin(options: &Options, socket_name: &str, address: &str) -> Result<Child, String> {
+fn start_kwin(
+    options: &Options,
+    socket_name: &str,
+    address: &str,
+    display: Option<&Display>,
+) -> Result<Child, String> {
     let mut command = child_command(Command::new("kwin_wayland"));
     // Without WAYLAND_DISPLAY, or KWin tries to nest in another compositor. The KDE session
     // variables make it take the full Plasma startup path (ksmserver, kded), which is absent in
@@ -482,9 +509,27 @@ fn start_kwin(options: &Options, socket_name: &str, address: &str) -> Result<Chi
         .args(["--width", &options.width.to_string()])
         .args(["--height", &options.height.to_string()])
         .args(["--output-count", &options.output_count.to_string()])
-        .args(["--socket", socket_name])
-        .spawn()
-        .map_err(|error| format!("cannot start kwin_wayland: {error}"))
+        .args(["--socket", socket_name]);
+    if let Some(display) = display {
+        let descriptors = display.sockets.each_ref().map(AsRawFd::as_raw_fd);
+        command.args(["--xwayland", "--xwayland-display", &display.name]);
+        for descriptor in descriptors {
+            command.args(["--xwayland-fd", &descriptor.to_string()]);
+        }
+        command.arg("--xwayland-xauthority");
+        command.arg(options.service_dir.join(xdisplay::AUTHORITY_FILE));
+        // After `child_command` closed them, as in `start_bus`.
+        // SAFETY: fcntl is async-signal-safe, and `display` is open until KWin was spawned.
+        unsafe {
+            command.pre_exec(move || {
+                for descriptor in descriptors {
+                    fcntl_setfd(BorrowedFd::borrow_raw(descriptor), FdFlags::empty())?;
+                }
+                Ok(())
+            });
+        }
+    }
+    command.spawn().map_err(|error| format!("cannot start kwin_wayland: {error}"))
 }
 
 /// Wait until KWin accepts Wayland clients and owns its bus name, which every D-Bus consumer
@@ -530,6 +575,12 @@ async fn shut_down(options: &Options, children: &mut Children) {
         for name in [format!("{socket}.lock"), socket] {
             let _ = fs::remove_file(options.wayland_socket.with_file_name(name));
         }
+        if options.xwayland {
+            xdisplay::remove_displays(kwin.id());
+        }
+    }
+    if options.xwayland {
+        xdisplay::remove_displays(std::process::id());
     }
     terminate(children.bus.iter_mut(), BUS_TERM_GRACE, SHUTDOWN_KILL_GRACE).await;
 }
@@ -579,6 +630,7 @@ mod tests {
             output_count: 2,
             atspi_direct_start: true,
             private_data: true,
+            xwayland: true,
         };
         assert_eq!(Options::parse(&options.to_args()), Some(options));
     }

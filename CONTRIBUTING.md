@@ -223,6 +223,7 @@ crates/agent-kwin/               # The program: MCP server, one-shot commands, R
         +-- clipboard.rs         # Native Wayland clipboard, paste helper and virtual keyboard
         +-- kwin.rs              # Windows, virtual desktops and outputs via KWin scripting
         +-- screenshot.rs        # ScreenShot2, Spectacle and X11 capture (over topology.rs, x11.rs)
+        +-- xdisplay.rs          # X display of a virtual session: number, sockets and key
         +-- dbus_call.rs         # The dbus_call tool (over dbus_args.rs)
         # Smaller modules omitted here: D-Bus client, Wayland globals, progress, text formatting
 docker/

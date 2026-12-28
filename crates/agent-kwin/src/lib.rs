@@ -35,3 +35,4 @@ pub mod supervisor;
 pub mod topology;
 pub mod wayland_globals;
 pub mod x11;
+pub mod xdisplay;

@@ -32,6 +32,7 @@ Opens an isolated session: a private D-Bus bus and a `kwin_wayland --virtual` co
 Useful arguments:
 - `output_count=2` creates two virtual outputs (default `1`, positive integer with no application limit). `screen_width` and `screen_height` size each output; `session.screen` reports the workspace union for multiple outputs, or `null` if unavailable. KWin controls their initial layout; this option does not set per-output positions or scales.
 - `enable_clipboard=true` — required for `clipboard_read` / `clipboard_write` (not for `keyboard_type(method="unicode")`). Off by default.
+- `enable_xwayland=true` - also runs X11 apps, which fail to start without it. Apps that support both prefer Wayland; force X11 with `app_launch(command=..., env={"QT_QPA_PLATFORM": "xcb"})` (Qt) or `{"GDK_BACKEND": "x11"}` (GTK).
 - `home="isolated"` — temp HOME with isolated XDG dirs; apps use fresh settings but keep normal filesystem access.
 - `retention={"artifacts": true}` - keeps the `/tmp/agent-kwin-screenshots-*` artifacts directory (screenshots, frames and launched apps' logs) after `session_stop`; `retention={"home": true}` (with `home="isolated"`) keeps the temp HOME. Delete kept directories yourself when done.
 

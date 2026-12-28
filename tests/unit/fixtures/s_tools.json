@@ -50,6 +50,12 @@
      "required": false,
      "default": 1,
      "description": "Number of virtual outputs; positive integer."
+    },
+    {
+     "name": "enable_xwayland",
+     "required": false,
+     "default": false,
+     "description": "Also run X11 apps. app_launch passes them DISPLAY; an app that prefers Wayland needs env, such as QT_QPA_PLATFORM=xcb."
     }
    ],
    "output": [
@@ -58,6 +64,7 @@
     "dbus_address",
     "screen",
     "home_dir",
+    "x11_display",
     "retention",
     "artifacts_dir",
     "input_backend",
@@ -111,6 +118,7 @@
     "dbus_address",
     "screen",
     "home_dir",
+    "x11_display",
     "retention",
     "artifacts_dir",
     "input_backend",
