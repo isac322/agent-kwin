@@ -115,6 +115,13 @@ jobs:
           --build-arg PROFILE=${{ startsWith(github.ref, 'refs/tags/') && 'release' || 'dev' }}
           --cache-from type=registry,ref=ghcr.io/${{ github.repository }}/test-cache:program-${{ runner.arch }}
           --output type=local,dest=dist .
+      - uses: astral-sh/setup-uv@v10.4.2
+      - run: uvx twine check dist/*
+      - run: python3 scripts/check_wheel.py dist/*.whl
+      # QA-PKG-003: the wheel run the way users run it serves the 1.0 listing.
+      - run: python3 scripts/check_uvx_listing.py dist/kwin_mcp-*.whl
+      - run: python3 scripts/check_uvx_listing.py dist/agent_kwin-*.whl
+      - run: python3 scripts/release_archives.py release dist/agent_kwin-*.whl
       - uses: actions/upload-artifact@v7
         with:
           name: wheel-${{ matrix.arch }}
@@ -122,7 +129,7 @@ jobs:
           if-no-files-found: error
 
   # Also builds wheels from the source distributions, as pip does on a platform without a wheel.
-  # One of them is the installed package of the unit tests, which need no desktop. `package` checks
+  # One of them is the installed package of the unit tests, which need no desktop. `wheel` checks
   # the published wheels.
   sdist:
     name: Source distributions and unit tests
@@ -149,29 +156,6 @@ jobs:
         with:
           name: sdist
           path: sdist/*.tar.gz
-          if-no-files-found: error
-
-  package:
-    needs: wheel
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.2
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: wheel-*
-          merge-multiple: true
-          path: dist/
-      - run: uvx twine check dist/*
-      - run: python3 scripts/check_wheel.py dist/*.whl
-      # QA-PKG-003: the wheel run the way users run it serves the 1.0 listing.
-      - run: python3 scripts/check_uvx_listing.py dist/kwin_mcp-*x86_64.whl
-      - run: python3 scripts/check_uvx_listing.py dist/agent_kwin-*x86_64.whl
-      - run: python3 scripts/release_archives.py release dist/agent_kwin-*.whl
-      - uses: actions/upload-artifact@v7
-        with:
-          name: release
-          path: release/
           if-no-files-found: error
 
   opencode-plugin:
@@ -214,7 +198,7 @@ jobs:
 
   # A required check, which stands for the jobs that are not. A skipped job would count as passed.
   build:
-    needs: [rust, integration, wheel, sdist, package, opencode-plugin]
+    needs: [rust, integration, wheel, sdist, opencode-plugin]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     steps:
@@ -245,10 +229,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: release
-          path: release/
+          pattern: wheel-*
+          merge-multiple: true
+          path: dist/
+      - run: python3 scripts/release_archives.py release dist/agent_kwin-*.whl
       - run: >-
           gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY"
           --draft --verify-tag --title "$GITHUB_REF_NAME" --notes "Release notes pending."
