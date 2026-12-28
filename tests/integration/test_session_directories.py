@@ -13,8 +13,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from _asserts import wait_until
 from _suite_policy import require_or_skip
-from host_desktop import wait_until
 from session_harness import live_kwin
 from session_support import Server, app_env, assert_nothing_left, traces
 

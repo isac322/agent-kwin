@@ -9,10 +9,9 @@ import sys
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Self
+from typing import Any, Self
 
-if TYPE_CHECKING:
-    from collections.abc import Callable
+from _asserts import wait_until
 
 ROOT_PATH = "/org/a11y/atspi/accessible/root"
 # AtspiRole and AtspiStateType values.
@@ -53,13 +52,6 @@ class Node:
 
 def button(name: str, *, fault: str = "", do_action: str = "true") -> Node:
     return Node(name, actions=["Press"], fault=fault, do_action=do_action)
-
-
-def wait_until(predicate: Callable[[], bool], what: str, timeout_s: float = 15.0) -> None:
-    deadline = time.monotonic() + timeout_s
-    while not predicate():
-        assert time.monotonic() < deadline, f"timed out waiting for {what}"
-        time.sleep(0.02)
 
 
 def a11y_address(session_bus: str) -> str:
@@ -112,12 +104,12 @@ class FakeApp:
         assert self._process.stdin is not None
         self._process.stdin.write(f"{seconds}\n")
         self._process.stdin.flush()
-        wait_until(lambda: f"delay {seconds}\n" in self.lines, "the new delay")
+        wait_until(lambda: f"delay {seconds}\n" in self.lines, "the new delay", 15)
         self.lines.remove(f"delay {seconds}\n")
 
     def __enter__(self) -> Self:
         try:
-            wait_until(lambda: "ready\n" in self.lines, "the fake application")
+            wait_until(lambda: "ready\n" in self.lines, "the fake application", 15)
         except BaseException:
             self.__exit__()
             raise

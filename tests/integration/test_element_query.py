@@ -7,14 +7,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 from elements_fakes import FakeApp
-from elements_support import (
-    only,
-    oracle_shape,
-    shape,
-    virtual_session,
-    wait_for,
-)
-from window_zoo import APP_ID, DEEP_BUTTON, DEEP_LABELS, MAIN_CAPTION, ZooProcess
+from elements_support import observed_session, only, oracle_shape, shape, wait_for
+from window_zoo import APP_ID, DEEP_BUTTON, DEEP_LABELS
+from windows_support import zoo_in
 
 from driver.models import Locator, Wait, WindowSelector
 
@@ -29,17 +24,13 @@ class TestDesktop:
     @classmethod
     def session(cls) -> Iterator[Session]:
         """KWin, the window zoo and an application without a name or a window."""
-        with virtual_session() as session:
-            info = session.info
-            with (
-                ZooProcess(
-                    wayland_display=info.wayland_socket, dbus_address=info.dbus_address
-                ) as zoo,
-                FakeApp(info.dbus_address, "", []),
-            ):
-                zoo.expect(f"window: {MAIN_CAPTION}")
-                wait_for(session.engine, Locator(app=APP_ID, query=DEEP_BUTTON))
-                yield session
+        with (
+            observed_session() as session,
+            zoo_in(session.engine),
+            FakeApp(session.info.dbus_address, "", []),
+        ):
+            wait_for(session.engine, Locator(app=APP_ID, query=DEEP_BUTTON))
+            yield session
 
     @pytest.mark.qa("QA-ELEM-001")
     @pytest.mark.qa("QA-ELEM-010")
@@ -64,7 +55,7 @@ class TestDesktop:
     def test_depth(self, session: Session) -> None:
         engine = session.engine
         depth_of = {node.name: node.depth for node in session.atspi.walk(APP_ID) if node.name}
-        apps = [node.name for node in session.atspi.applications()]
+        apps = [node.name for node in session.atspi.walk(max_depth=0)]
         for max_depth in (0, -3):
             roots = engine.element_query(max_depth=max_depth).elements
             assert [(e.depth, e.role, e.name) for e in roots] == [

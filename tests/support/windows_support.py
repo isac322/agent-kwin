@@ -5,40 +5,23 @@ from __future__ import annotations
 import os
 import time
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from _suite_policy import require_or_skip
 from kwin_oracle import KWinOracle
+from session_harness import session_of
 from window_zoo import MAIN_CAPTION, ZooProcess
-
-from driver.core import AutomationEngine
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
     from kwin_oracle import OracleWindow
 
-    from driver.models import SessionInfo, Window, WindowPlaceResult
+    from driver.core import AutomationEngine
+    from driver.models import Window, WindowPlaceResult
 
 STATE_TIMEOUT_S = 15.0
 POLL_S = 0.1
-
-
-@contextmanager
-def virtual_session(**options: Any) -> Generator[AutomationEngine]:
-    engine = AutomationEngine()
-    try:
-        engine.session_start(**options)
-        yield engine
-    finally:
-        engine.session_stop()
-        engine.close()
-
-
-def session_of(engine: AutomationEngine) -> SessionInfo:
-    session = engine.session_info().session
-    assert session is not None
-    return session
 
 
 def oracle_of(engine: AutomationEngine) -> KWinOracle:
@@ -72,7 +55,7 @@ def main_window(oracle: KWinOracle, zoo: ZooProcess) -> OracleWindow:
 def open_window(oracle: KWinOracle, zoo: ZooProcess, command: str, title: str) -> OracleWindow:
     """Run a zoo command and return the one window that KWin added for it."""
     if command.startswith("panel"):
-        status = zoo.layer_shell()
+        status = zoo.expect("layer-shell: ")
         if status != "layer-shell: available":
             why = status.removeprefix("layer-shell: unavailable: ")
             reason = f"known KWin limit: layer-shell surface unavailable: {why}"

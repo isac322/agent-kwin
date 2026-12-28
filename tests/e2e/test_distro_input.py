@@ -15,7 +15,6 @@ from input_support import (
     replace_keyboard,
     replace_pointer,
     set_layout,
-    wait_for_entry_text,
     write_layouts,
 )
 from kwin_oracle import Rect
@@ -26,10 +25,9 @@ from probe_session import (
     STATE_TIMEOUT_S,
     launch_probe,
     of_kind,
-    start_probe_session,
+    probe_session,
 )
 
-from driver.core import AutomationEngine
 from driver.models import ElementPoint, HeldInput, Point, Waypoint
 
 if TYPE_CHECKING:
@@ -37,6 +35,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from probe_session import Event, Probe
+
+    from driver.core import AutomationEngine
 
 CAPS_LOCK = 58
 
@@ -70,15 +70,12 @@ def probe(tmp_path_factory: pytest.TempPathFactory) -> Generator[Probe]:
     """A session, started where the user's own keyboard layout is Russian."""
     directory = tmp_path_factory.mktemp("input")
     write_layouts(directory / "config", "ru,us", "ctrl:swapcaps")
-    engine = AutomationEngine()
-    try:
-        with pytest.MonkeyPatch.context() as patched:
-            patched.setenv("XDG_CONFIG_HOME", str(directory / "config"))
-            patched.setenv("XKB_DEFAULT_LAYOUT", "ru,us")
-            patched.setenv("XKB_DEFAULT_OPTIONS", "ctrl:swapcaps")
-            yield start_probe_session(engine, directory)
-    finally:
-        engine.session_stop()
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setenv("XDG_CONFIG_HOME", str(directory / "config"))
+        patched.setenv("XKB_DEFAULT_LAYOUT", "ru,us")
+        patched.setenv("XKB_DEFAULT_OPTIONS", "ctrl:swapcaps")
+        with probe_session(directory) as probe:
+            yield probe
 
 
 class TestVirtualSession:
@@ -89,7 +86,7 @@ class TestVirtualSession:
         engine = probe.engine
         text = "Hello, World! {42}"
         engine.keyboard_type(text)
-        wait_for_entry_text(probe, text)
+        probe.wait_for_entry(text)
 
         mark = probe.mark()
         engine.keyboard_press("ctrl+shift+t")
@@ -104,7 +101,7 @@ class TestVirtualSession:
             *((release, key) for _, key in reversed(chord)),
             *held,
         ]
-        wait_for_entry_text(probe, text + "A")
+        probe.wait_for_entry(text + "A")
 
     @pytest.mark.qa("QA-INP-001")
     @pytest.mark.qa("QA-INP-002")
@@ -247,7 +244,7 @@ class TestVirtualSession:
         assert probe.oracle().cursor_pos() == cursor, "touch moved the pointer"
 
     @pytest.mark.qa("QA-INP-046")
-    def test_input_after_kwin_replaced_its_devices(self, probe: Probe, tmp_path: Path) -> None:
+    def test_input_after_kwin_replaced_its_devices(self, probe: Probe) -> None:
         """What was held goes up in the application, and nothing sticks to the input after it.
 
         The last test of the class, because the new output scale stays.
@@ -262,12 +259,12 @@ class TestVirtualSession:
         engine.keyboard_type("after")
         events = _wait_for(probe, mark, "key_release", 6)
         assert _keys(events)[:2] == [("key_press", "Shift_L"), ("key_release", "Shift_L")]
-        wait_for_entry_text(probe, text + "after")
+        probe.wait_for_entry(text + "after")
 
         mark = probe.mark()
         engine.pointer_hold("press", probe.center("Drag Target"))
         _wait_for(probe, mark, "button_press")
-        replace_pointer(engine, tmp_path)
+        replace_pointer(engine)
         engine.pointer_hold("release", probe.center("Drag Target"))
         events = _wait_for(probe, mark, "button_release")
         assert [(e["kind"], e["button"]) for e in of_kind(events, *BUTTON_KINDS)] == [
@@ -301,10 +298,10 @@ def test_desktop_with_two_layouts_and_a_moved_modifier(
         assert info.input_backend == "eis", info.render()
         probe = launch_probe(engine, tmp_path)
         engine.keyboard_type("zy/?")
-        wait_for_entry_text(probe, "zy/?")
+        probe.wait_for_entry("zy/?")
         set_layout(live, 1)
         engine.keyboard_type("zy/?@Z")
-        wait_for_entry_text(probe, "zy/?zy/?@Z")
+        probe.wait_for_entry("zy/?zy/?@Z")
 
         mark = probe.mark()
         engine.keyboard_press("ctrl+a")
@@ -313,4 +310,4 @@ def test_desktop_with_two_layouts_and_a_moved_modifier(
         assert [e["key"] for e in events] == ["Control_L", "a"]
         assert ctrl["keycode"] == CAPS_LOCK + X_KEYCODE_OFFSET
         engine.keyboard_type("all")
-        wait_for_entry_text(probe, "all")
+        probe.wait_for_entry("all")

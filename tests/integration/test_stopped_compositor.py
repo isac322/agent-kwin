@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import os
-import signal
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from typing import TYPE_CHECKING
 
-import dbus.bus
 import pytest
 from session_harness import live_kwin
+from session_support import group, stopped
 
 from driver.core import AutomationEngine
 from driver.models import WindowSelector
@@ -20,18 +18,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from session_harness import LiveKWin
-
-
-def _kwin_pid(dbus_address: str) -> int:
-    bus = dbus.bus.BusConnection(dbus_address)
-    try:
-        name = "org.freedesktop.DBus"
-        method = "GetConnectionUnixProcessID"
-        return int(
-            bus.call_blocking(name, "/org/freedesktop/DBus", name, method, "s", ("org.kde.KWin",))
-        )
-    finally:
-        bus.close()
 
 
 def _connected(live: LiveKWin, stack: ExitStack) -> AutomationEngine:
@@ -57,16 +43,12 @@ def test_stopped_kwin_times_out_every_query() -> None:
     with live_kwin() as live, ExitStack() as stack, ThreadPoolExecutor() as pool:
         lister, wayland = (_connected(live, stack) for _ in range(2))
         selector = WindowSelector(app_id="kcalc")
-        kwin = _kwin_pid(live.dbus_address)
-        os.kill(kwin, signal.SIGSTOP)
-        try:
-            calls: list[Callable[[], object]] = [
-                lambda: lister.window_list(selector),
-                wayland.wayland_list,
-            ]
+        calls: list[Callable[[], object]] = [
+            lambda: lister.window_list(selector),
+            wayland.wayland_list,
+        ]
+        with stopped(group(live.process.pid)["kwin_wayland"]):
             listed, globals_ = pool.map(failure, calls)
-        finally:
-            os.kill(kwin, signal.SIGCONT)
         assert listed[0] == "Window list unavailable: KWin query timed out after 30s"
         assert 24 <= listed[1] < 45, listed
         assert globals_[0] == "wayland-info failed: timed out after 10 seconds"

@@ -138,10 +138,6 @@ class Retention(_Input):
     home: bool = False
 
 
-# Default of session_start/session_connect.retention: nothing survives the session.
-NO_RETENTION = Retention()
-
-
 class Locator(_Input):
     """AND-ed filters; app/query/role case-insensitive, states = exact AT-SPI state names; {} = all."""  # noqa: E501
 

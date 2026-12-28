@@ -50,26 +50,7 @@ def test_atspi_wait_for_uses_a_deadline_observation(
         # completes; its result can already be stale when delivered to the poller.
         text = "ready" if ready_at_s is not None and clock[0] >= ready_at_s else "ready pending"
         clock[0] += walk_duration_s
-        return [
-            AtspiNode(
-                app=app,
-                pid=1,
-                path=(0, 0),
-                depth=1,
-                role="text",
-                name="Keyboard Target",
-                description=None,
-                states=frozenset(),
-                screen=None,
-                window=None,
-                text=text,
-                value=None,
-                value_max=None,
-                actions=(),
-                child_count=0,
-                error=None,
-            )
-        ]
+        return [AtspiNode(app=app, depth=1, role="text", name="Keyboard Target", text=text)]
 
     def has_ready_text(nodes: list[AtspiNode]) -> bool:
         observed_texts.extend(node.text for node in nodes)

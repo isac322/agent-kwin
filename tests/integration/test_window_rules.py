@@ -5,7 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from kwin_rules import WindowRule, install_rules
+from host_desktop import connect, interface
+from session_harness import session_of, virtual_session
 from window_zoo import APP_ID, MAIN_CAPTION
 from windows_support import (
     assert_nothing_closed,
@@ -15,35 +16,52 @@ from windows_support import (
     of,
     open_window,
     oracle_of,
-    session_of,
-    virtual_session,
     zoo_in,
 )
 
 from driver.models import PartialRect, WindowSelector
+
+# Force (2) a position, one size and no close button, on an exact (1) class and title.
+RULE = f"""\
+[General]
+count=1
+rules=1
+
+[1]
+Description=fixed and not closeable
+wmclass={APP_ID}
+wmclassmatch=1
+wmclasscomplete=false
+title=Zoo Undeletable
+titlematch=1
+closeable=false
+closeablerule=2
+position=60,70
+positionrule=2
+size=400,260
+sizerule=2
+minsize=400,260
+minsizerule=2
+maxsize=400,260
+maxsizerule=2
+"""
 
 
 @pytest.mark.qa("QA-WIN-001")
 @pytest.mark.qa("QA-WIN-020")
 @pytest.mark.qa("QA-WIN-033")
 def test_restrictions_are_reported_and_respected() -> None:
-    with (
-        virtual_session(screen_width=1280, screen_height=800, home="isolated") as engine,
-        zoo_in(engine) as zoo,
-    ):
+    with virtual_session(home="isolated") as engine, zoo_in(engine) as zoo:
         oracle, session = oracle_of(engine), session_of(engine)
         assert session.home_dir is not None
         open_window(oracle, zoo, "same-caption", MAIN_CAPTION)
         open_window(oracle, zoo, "undeletable", "Zoo Undeletable")
-        rule = WindowRule(
-            description="fixed and not closeable",
-            wmclass=APP_ID,
-            title="Zoo Undeletable",
-            closeable=False,
-            size=(400, 260),
-            position=(60, 70),
+        config = Path(session.home_dir) / ".config"
+        config.mkdir(exist_ok=True)
+        (config / "kwinrulesrc").write_text(RULE)
+        interface(connect(session.dbus_address), ("org.kde.KWin", "/KWin")).reconfigure(
+            dbus_interface="org.kde.KWin"
         )
-        install_rules(Path(session.home_dir) / ".config", session.dbus_address, [rule])
         windows = oracle.wait_for_windows(
             lambda ws: any(
                 not (w.closeable or w.moveable or w.resizeable)

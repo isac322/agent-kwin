@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from host_desktop import wait_until
+from _asserts import wait_until
 from kwin_oracle import KWinOracle
 from probe_session import PROBE_COMMAND, of_kind, probe_env, read_events
 from session_harness import live_kwin

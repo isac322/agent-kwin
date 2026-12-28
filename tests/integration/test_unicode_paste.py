@@ -21,33 +21,23 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from _asserts import wait_until
 from input_fakes import VirtualKeyboardCompositor, fake_kwin
 from media_support import (
     HINT_MIME,
-    SUPPORT,
     TRANSIENT_MIMES,
     WAIT_TIMEOUT_S,
     copy,
-    entry_text,
-    held,
     held_selection,
     helpers,
     offered_types,
     seed,
     selection,
-    wait_for_entry,
-    wait_until,
     wl_paste,
 )
-from probe_session import (
-    KEY_KINDS,
-    Probe,
-    of_kind,
-    spawn_probe,
-    start_probe_session,
-    stop_process,
-)
-from session_harness import live_kwin
+from probe_session import KEY_KINDS, Probe, of_kind, probe_session, spawn_probe
+from session_harness import live_kwin, session_of
+from session_support import DIRECT_START, deny_activation, stopped
 
 from driver._binary import BINARY
 from driver.core import AutomationEngine, EngineError
@@ -72,9 +62,7 @@ CALL_TIMEOUT_S = 60.0
 
 
 def _display(engine: AutomationEngine) -> str:
-    info = engine.session_info().session
-    assert info is not None
-    return info.wayland_socket
+    return session_of(engine).wayland_socket
 
 
 @contextlib.contextmanager
@@ -89,25 +77,23 @@ def _type(engine: AutomationEngine, text: str) -> None:
 
 
 def _wait_for_offer(display: str) -> None:
-    wait_until(lambda: HINT_MIME in offered_types(display), "the transient selection")
+    wait_until(lambda: HINT_MIME in offered_types(display), "the transient selection", 5)
 
 
 @pytest.fixture(scope="class")
 def session(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Probe]:
     """Without ``enable_clipboard``, which only the clipboard tools need."""
-    engine = AutomationEngine()
-    yield start_probe_session(engine, tmp_path_factory.mktemp("probe"))
-    engine.session_stop()
-    engine.close()
+    with probe_session(tmp_path_factory.mktemp("probe")) as probe:
+        yield probe
 
 
 @pytest.fixture
 def probe(session: Probe) -> Probe:
     """The probe with an empty, focused entry; the clipboard holds PRIOR."""
-    if entry_text(session):
+    if session.entry_text():
         session.engine.keyboard_press("ctrl+a")
         session.engine.keyboard_press("Delete")
-        wait_for_entry(session, "")
+        session.wait_for_entry("")
     seed(_display(session.engine), PRIOR)
     return session
 
@@ -121,10 +107,10 @@ class TestPaste:
         owners: set[int] = set()
         for count in (1, 2):
             _type(probe.engine, SECRET)
-            wait_for_entry(probe, SECRET * count)
+            probe.wait_for_entry(SECRET * count)
             assert selection(display) == prior
             # Only the last call's helper serves the prior selection.
-            wait_until(lambda: len(helpers(display, PASTER)) == 1, "one owner")
+            wait_until(lambda: len(helpers(display, PASTER)) == 1, "one owner", 5)
             [(owner, traces)] = helpers(display, PASTER).items()
             assert owner not in owners
             assert SECRET.encode() not in traces
@@ -139,23 +125,23 @@ class TestPaste:
         assert [(e["kind"], e["key"]) for e in keys] == chord * 2
 
         seed(display, "replaced")
-        wait_until(lambda: not helpers(display, PASTER), "the owner to end after a new copy")
+        wait_until(lambda: not helpers(display, PASTER), "the owner to end after a new copy", 5)
 
     def test_an_empty_clipboard_stays_empty(self, probe: Probe) -> None:
         display = _display(probe.engine)
         copy(display, "--clear")
-        wait_until(lambda: not offered_types(display), "an empty selection")
+        wait_until(lambda: not offered_types(display), "an empty selection", 5)
         _type(probe.engine, SECRET)
-        wait_for_entry(probe, SECRET)
+        probe.wait_for_entry(SECRET)
         assert offered_types(display) == set()
-        wait_until(lambda: not helpers(display, PASTER), "the helper to end")
+        wait_until(lambda: not helpers(display, PASTER), "the helper to end", 5)
 
     @pytest.mark.qa("QA-INP-064")
     def test_the_text_is_offered_as_a_secret_until_the_paste(self, probe: Probe) -> None:
         display = _display(probe.engine)
         prior = selection(display)
         with _typing(probe.engine, SECRET) as call:
-            with held(probe.pid):
+            with stopped(probe.pid):
                 _wait_for_offer(display)
                 # Reading the text would count as the paste.
                 assert offered_types(display) == TRANSIENT_MIMES
@@ -163,21 +149,21 @@ class TestPaste:
                 assert (hint.returncode, hint.stdout) == (0, b"secret")
                 assert not call.done()
             assert call.result(CALL_TIMEOUT_S).route == "paste:ctrl+v"
-        wait_for_entry(probe, SECRET)
+        probe.wait_for_entry(SECRET)
         assert selection(display) == prior
 
     def test_a_copy_during_the_paste_is_kept(self, probe: Probe) -> None:
         display = _display(probe.engine)
         with _typing(probe.engine, SECRET) as call:
-            with held(probe.pid):
+            with stopped(probe.pid):
                 _wait_for_offer(display)
                 seed(display, "the user's own")
-                wait_until(lambda: not helpers(display, PASTER), "the helper to notice")
+                wait_until(lambda: not helpers(display, PASTER), "the helper to notice", 5)
             with pytest.raises(RuntimeError) as failed:
                 call.result(CALL_TIMEOUT_S)
         assert str(failed.value) == f"Failed to type unicode: {SECRET!r}"
         assert wl_paste(display, "--no-newline").stdout == b"the user's own"
-        assert SECRET not in entry_text(probe)
+        assert SECRET not in probe.entry_text()
 
     @pytest.mark.qa("QA-INP-062")
     def test_the_limit_counts_bytes(self, probe: Probe) -> None:
@@ -191,7 +177,7 @@ class TestPaste:
         assert wl_paste(display, "--no-newline").stdout == PRIOR.encode()
 
         _type(probe.engine, "é" * (MAX_COPY_BYTES // 2))
-        wait_until(lambda: entry_text(probe).startswith("é" * 1000), "the pasted text")
+        wait_until(lambda: probe.entry_text().startswith("é" * 1000), "the pasted text", 5)
 
 
 class TestFailedPaste:
@@ -199,7 +185,7 @@ class TestFailedPaste:
         """Nothing is pasted before the prior selection is safe."""
         display = _display(probe.engine)
         with held_selection(display, {"text/plain": PRIOR.encode()}) as owner:
-            with _typing(probe.engine, "stuck") as call, held(owner.pid):
+            with _typing(probe.engine, "stuck") as call, stopped(owner.pid):
                 started = time.monotonic()
                 with pytest.raises(RuntimeError) as failed:
                     call.result(CALL_TIMEOUT_S)
@@ -207,20 +193,20 @@ class TestFailedPaste:
                 # KWin answers this without the owner.
                 assert offered_types(display) == {"text/plain"}
             assert str(failed.value) == "Failed to type unicode: 'stuck'"
-            wait_until(lambda: not helpers(display, PASTER), "the failed helper to end")
-            assert entry_text(probe) == ""
+            wait_until(lambda: not helpers(display, PASTER), "the failed helper to end", 5)
+            assert probe.entry_text() == ""
 
-            with _typing(probe.engine, SECRET) as call, held(owner.pid):
-                wait_until(lambda: bool(helpers(display, PASTER)), "the helper")
+            with _typing(probe.engine, SECRET) as call, stopped(owner.pid):
+                wait_until(lambda: helpers(display, PASTER), "the helper", 5)
                 time.sleep(SNAPSHOT_TIMEOUT_S / 2)
                 assert not call.done()
-        wait_for_entry(probe, SECRET)
+        probe.wait_for_entry(SECRET)
         assert selection(display) == {"text/plain": PRIOR.encode()}
 
     @pytest.mark.qa("QA-INP-063")
     @pytest.mark.qa("QA-INP-065")
     def test_a_paste_that_nobody_reads_fails_and_never_arrives_late(self, probe: Probe) -> None:
-        with held(probe.pid):
+        with stopped(probe.pid):
             started = time.monotonic()
             with pytest.raises(RuntimeError) as failed:
                 probe.engine.keyboard_type(SECRET, method="unicode")
@@ -229,9 +215,9 @@ class TestFailedPaste:
         assert str(failed.value) == f"Failed to type unicode: {SECRET!r}"
         assert TRANSFER_TIMEOUT_S * 0.9 <= elapsed <= TRANSFER_TIMEOUT_S * 3, elapsed
         # The app handles the chord now and gets what was restored. The next keys are untouched.
-        wait_for_entry(probe, PRIOR)
+        probe.wait_for_entry(PRIOR)
         probe.engine.keyboard_type("ok")
-        wait_for_entry(probe, PRIOR + "ok")
+        probe.wait_for_entry(PRIOR + "ok")
 
 
 # ── a helper that misbehaves ──────────────────────────────────────────────
@@ -276,21 +262,18 @@ class TestStandInHelper:
         stand_in = Path(name)
         stand_in.unlink()
         program = config.with_name("server")
-        tracer = SUPPORT / "_exec_redirect.py"
+        tracer = Path(__file__).parents[1] / "support/_exec_redirect.py"
         command = shlex.join([sys.executable, str(tracer), name, BINARY])
         program.write_text(f'#!/bin/sh\nexec {command} "$@"\n')
         program.chmod(0o755)
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr("driver.core.BINARY", str(program))
-            engine = AutomationEngine()
-            probe = start_probe_session(engine, config.parent, enable_clipboard=True)
-            # Only now, because the supervisor of the session is a helper as well.
-            script = textwrap.dedent(_STAND_IN).format(config=str(config), binary=BINARY)
-            stand_in.write_text(f"#!{sys.executable}\n{script}", encoding="utf-8")
-            stand_in.chmod(0o755)
-            yield probe
-            engine.session_stop()
-            engine.close()
+            with probe_session(config.parent, enable_clipboard=True) as probe:
+                # Only now, because the supervisor of the session is a helper as well.
+                script = textwrap.dedent(_STAND_IN).format(config=str(config), binary=BINARY)
+                stand_in.write_text(f"#!{sys.executable}\n{script}", encoding="utf-8")
+                stand_in.chmod(0o755)
+                yield probe
         stand_in.unlink()
 
     @pytest.mark.qa("QA-INP-065")
@@ -360,15 +343,11 @@ class TestSharedDesktop:
     def probe(self, live: LiveKWin, engine: AutomationEngine, tmp_path: Path) -> Iterator[Probe]:
         engine.session_connect(dbus_address=live.dbus_address, wayland_display=live.wayland_display)
         log = tmp_path / "events.jsonl"
-        app = spawn_probe(
-            dbus_address=live.dbus_address, wayland_display=live.wayland_display, log_path=log
-        )
-        try:
-            probe = Probe.attach(engine, pid=app.pid, log_path=log, dbus_address=live.dbus_address)
-            seed(live.wayland_display, PRIOR)
+        bus, display = live.dbus_address, live.wayland_display
+        with spawn_probe(dbus_address=bus, wayland_display=display, log_path=log) as app:
+            probe = Probe.attach(engine, pid=app.pid, log_path=log, dbus_address=bus)
+            seed(display, PRIOR)
             yield probe
-        finally:
-            stop_process(app)
 
     @pytest.fixture
     def other(self, live: LiveKWin) -> Iterator[AutomationEngine]:
@@ -391,7 +370,7 @@ class TestSharedDesktop:
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             first, second = pool.map(paste_all, (probe.engine, other), ("é", "ü"))
-        typed = [f"{text};" for text in entry_text(probe).split(";")[:-1]]
+        typed = [f"{text};" for text in probe.entry_text().split(";")[:-1]]
         assert [text for text in typed if text[0] == "é"] == first, typed
         assert [text for text in typed if text[0] == "ü"] == second, typed
         assert len(typed) == 2 * rounds, typed
@@ -410,7 +389,7 @@ class TestSharedDesktop:
             return any("-next" in name for name in _locks())
 
         with _typing(probe.engine, SECRET) as call:
-            with held(probe.pid):
+            with stopped(probe.pid):
                 _wait_for_offer(live.wayland_display)
                 os.kill(first, signal.SIGSTOP)
             try:
@@ -422,7 +401,7 @@ class TestSharedDesktop:
                 other._send(
                     {"jsonrpc": "2.0", "id": "gone", "method": "tools/call", "params": params}
                 )
-                wait_until(waiting, "the second client to wait")
+                wait_until(waiting, "the second client to wait", 5)
                 other._send(
                     {
                         "jsonrpc": "2.0",
@@ -436,7 +415,7 @@ class TestSharedDesktop:
                 assert not waiting()
 
                 with _typing(other, "exited-é") as unanswered:
-                    wait_until(waiting, "the second client to wait again")
+                    wait_until(waiting, "the second client to wait again", 5)
                     second.send_signal(signal.SIGTERM)
                     second.wait(timeout=WAIT_TIMEOUT_S)
                     with pytest.raises(EngineError):
@@ -444,7 +423,7 @@ class TestSharedDesktop:
             finally:
                 os.kill(first, signal.SIGCONT)
             assert call.result(CALL_TIMEOUT_S).route == "paste:ctrl+v"
-        wait_for_entry(probe, SECRET)
+        probe.wait_for_entry(SECRET)
         assert _locks() == []
 
     def test_the_restored_selection_outlives_the_connection(
@@ -453,14 +432,14 @@ class TestSharedDesktop:
         display = live.wayland_display
         prior = selection(display)
         _type(probe.engine, SECRET)
-        wait_for_entry(probe, SECRET)
+        probe.wait_for_entry(SECRET)
         probe.engine.session_stop()
         probe.engine.close()
         assert live.process.poll() is None
         assert selection(display) == prior
         assert len(helpers(display, PASTER)) == 1
         seed(display, "replaced")
-        wait_until(lambda: not helpers(display, PASTER), "the owner to end after a new copy")
+        wait_until(lambda: not helpers(display, PASTER), "the owner to end after a new copy", 5)
 
 
 # ── other routes and a replaced program ───────────────────────────────────
@@ -494,25 +473,6 @@ def test_unicode_through_a_virtual_keyboard(engine: AutomationEngine, tmp_path: 
         compositor.close()
 
 
-def _deny_accessibility_activation(directory: Path, patch: pytest.MonkeyPatch) -> None:
-    """The session bus cannot start the accessibility bus, so the program has to."""
-    services = directory / "share/dbus-1/services"
-    services.mkdir(parents=True)
-    launcher = directory / "denied"
-    launcher.write_text("#!/bin/sh\n")
-    (services / "org.a11y.Bus.service").write_text(
-        f"[D-BUS Service]\nName=org.a11y.Bus\nExec={launcher}\n"
-    )
-    daemon = shutil.which("dbus-daemon")
-    data = f"{directory / 'share'}:/usr/local/share:/usr/share"
-    wrapper = directory / "bin/dbus-daemon"
-    wrapper.parent.mkdir()
-    wrapper.write_text(f'#!/bin/sh\nXDG_DATA_DIRS={data} exec {daemon} "$@"\n')
-    wrapper.chmod(0o755)
-    patch.setenv("PATH", f"{wrapper.parent}:{os.environ['PATH']}")
-    patch.setenv("AGENT_KWIN_ATSPI_DIRECT_START", "1")
-
-
 def test_a_running_server_survives_an_upgrade_of_its_file(
     engine: AutomationEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -520,22 +480,23 @@ def test_a_running_server_survives_an_upgrade_of_its_file(
     program = tmp_path / "agent-kwin"
     shutil.copy2(BINARY, program)
     monkeypatch.setattr("driver.core.BINARY", str(program))
-    _deny_accessibility_activation(tmp_path, monkeypatch)
+    # The program has to start the accessibility bus itself.
+    deny_activation(tmp_path, monkeypatch)
+    monkeypatch.setenv(DIRECT_START, "1")
     assert engine.session_info().session is None  # The server runs now.
     program.unlink()
     program.write_text("#!/bin/sh\nexit 9\n")
     program.chmod(0o755)
 
-    probe = start_probe_session(engine, tmp_path, enable_clipboard=True)
-    session = engine.session_info().session
-    assert session is not None
-    [warning] = session.warnings
-    assert warning.endswith("started the accessibility bus and registry directly instead")
-    engine.clipboard_write("kept")
-    [owner] = helpers(session.wayland_socket, OWNER)
-    # As a program started by its path, for ps, pkill and the like.
-    assert Path(f"/proc/{owner}/comm").read_text() == "agent-kwin\n"
-    assert Path(f"/proc/{owner}/cmdline").read_bytes().split(b"\0")[0] == b"agent-kwin"
-    _type(engine, SECRET)
-    wait_for_entry(probe, SECRET)
-    assert engine.clipboard_read().text == "kept"
+    with probe_session(tmp_path, engine, enable_clipboard=True) as probe:
+        session = session_of(engine)
+        [warning] = session.warnings
+        assert warning.endswith("started the accessibility bus and registry directly instead")
+        engine.clipboard_write("kept")
+        [owner] = helpers(session.wayland_socket, OWNER)
+        # As a program started by its path, for ps, pkill and the like.
+        assert Path(f"/proc/{owner}/comm").read_text() == "agent-kwin\n"
+        assert Path(f"/proc/{owner}/cmdline").read_bytes().split(b"\0")[0] == b"agent-kwin"
+        _type(engine, SECRET)
+        probe.wait_for_entry(SECRET)
+        assert engine.clipboard_read().text == "kept"

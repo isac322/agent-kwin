@@ -15,10 +15,10 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from _asserts import CoordinateSpace, coordinate_spaces, frame_png, screenshot_path
 from mcp.types import ImageContent, TextContent
-from mcp_harness import ScriptedUser, images, render_structured, running_mcp_server, text_of
-from media_support import entry_text, wait_for_entry
+from mcp_harness import ERAS, ScriptedUser, images, render_structured, running_client, text_of
 from PIL import Image, ImageChops
-from probe_session import Probe, launch_probe, of_kind, start_probe_session
+from probe_session import Probe, launch_probe, of_kind, probe_session
+from session_harness import session_of
 from visual_harness import nested_visual_kwin, screenshot_provider_unavailable
 
 from driver.core import AutomationEngine
@@ -139,8 +139,8 @@ class TestCapture:
         assert published == set(actions)
 
         user = ScriptedUser("confirm")
-        async with running_mcp_server(
-            "--screenshot-images", env=visual.capture_env, elicitation_callback=user
+        async with running_client(
+            ERAS[0], "--screenshot-images", env=visual.capture_env, elicitation_callback=user
         ) as client:
             await client.call_structured(
                 "session_connect",
@@ -187,10 +187,12 @@ def _resources(process: int) -> tuple[int, int]:
 def test_a_failed_capture_names_each_attempt_and_keeps_the_action(
     engine: AutomationEngine, tmp_path: Path
 ) -> None:
-    probe = start_probe_session(engine, tmp_path)
-    session = engine.session_info().session
-    assert session is not None and engine._server is not None
-    with screenshot_provider_unavailable(probe.dbus_address):
+    with (
+        probe_session(tmp_path, engine) as probe,
+        screenshot_provider_unavailable(probe.dbus_address),
+    ):
+        session = session_of(engine)
+        assert engine._server is not None
         for attempt in (1, 2):
             with pytest.raises(RuntimeError) as failed:
                 engine.screen_capture()
@@ -206,14 +208,14 @@ def test_a_failed_capture_names_each_attempt_and_keeps_the_action(
                 "frame capture failed after the action: Frame burst capture failed: ScreenShot2 ("
             )
             assert f"\nWarning: {warning}" in pressed.render()
-            wait_for_entry(probe, "a" * attempt)
+            probe.wait_for_entry("a" * attempt)
             if attempt == 1:
                 threads, files = _resources(engine._server.pid)
         after = _resources(engine._server.pid)
-    # The press was sent once each time, although its frames failed.
-    assert entry_text(probe) == "aa"
-    assert after[0] <= threads and after[1] <= files, (threads, files, after)
-    assert list(Path(session.artifacts_dir).rglob("*.png")) == []
+        # The press was sent once each time, although its frames failed.
+        assert probe.entry_text() == "aa"
+        assert after[0] <= threads and after[1] <= files, (threads, files, after)
+        assert list(Path(session.artifacts_dir).rglob("*.png")) == []
 
 
 @pytest.mark.slow

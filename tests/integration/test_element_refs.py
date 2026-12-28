@@ -9,10 +9,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 from kwin_oracle import Rect
-from probe_session import PROBE_APP, Probe, center_of, of_kind, start_probe_session
+from probe_session import Probe, center_of, of_kind, probe_session
 
-from driver.core import AutomationEngine
-from driver.models import ElementPoint, Locator, Point
+from driver.models import ElementPoint, Point
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -31,12 +30,8 @@ class TestPointerTargets:
     @pytest.fixture(scope="class")
     @classmethod
     def probe(cls, tmp_path_factory: pytest.TempPathFactory) -> Iterator[Probe]:
-        engine = AutomationEngine()
-        try:
-            yield start_probe_session(engine, tmp_path_factory.mktemp("probe"))
-        finally:
-            engine.session_stop()
-            engine.close()
+        with probe_session(tmp_path_factory.mktemp("probe")) as probe:
+            yield probe
 
     @pytest.mark.qa("QA-INP-007")
     def test_offsets_count_from_the_live_centre(self, probe: Probe) -> None:
@@ -70,8 +65,8 @@ class TestPointerTargets:
 
     @pytest.mark.qa("QA-INP-008")
     def test_element_without_a_position_gets_no_input(self, probe: Probe) -> None:
-        found = probe.engine.element_query(Locator(app=PROBE_APP))
-        element = next(e for e in reversed(found.elements) if e.rect is None)
+        element = probe.element("Hidden Target")
+        assert element.rect is None and element.unavailable, element
         mark = probe.park()
         cursor = probe.oracle().cursor_pos()
         with pytest.raises(RuntimeError) as failure:

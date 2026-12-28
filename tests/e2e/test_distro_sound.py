@@ -18,14 +18,16 @@ from typing import TYPE_CHECKING
 
 import pytest
 import screencast_probe
+from _asserts import wait_until
 from _suite_policy import SCREENCAST_SKIP_PREFIX, require_or_skip
-from host_desktop import RUNTIME, HostSound, pactl, service_dir, wait_until
+from host_desktop import RUNTIME, HostSound, pactl, service_dir
+from session_harness import session_of, virtual_session
 from session_support import exit_code, group, supervisor
-
-from driver.core import AutomationEngine
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+
+    from driver.core import AutomationEngine
 
 RATE = 48000
 # A tone of its own for every player, so that a recording tells them apart.
@@ -69,21 +71,16 @@ def host(tmp_path_factory: pytest.TempPathFactory) -> Iterator[HostSound]:
 
 @pytest.fixture(scope="class")
 def session(host: HostSound) -> Iterator[AutomationEngine]:
-    engine = AutomationEngine()
-    try:
-        assert engine.session_start().warnings == []
+    with virtual_session() as engine:
+        assert session_of(engine).warnings == []
         yield engine
-    finally:
-        engine.session_stop()
-        engine.close()
 
 
 class TestSound:
     def test_apps_play_in_the_session_only(
         self, host: HostSound, session: AutomationEngine, tmp_path: Path
     ) -> None:
-        info = session.session_info().session
-        assert info is not None
+        info = session_of(session)
         server = f"unix:{service_dir(info.wayland_socket)}/pulse/native"
         apps = []
         for player, frequency in PLAYERS.items():

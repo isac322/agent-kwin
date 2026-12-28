@@ -11,18 +11,19 @@ import signal
 from typing import TYPE_CHECKING
 
 import pytest
-from elements_fakes import wait_until
+from _asserts import wait_until
 from elements_support import (
     assert_same,
+    observed_session,
     only,
     oracle_shape,
     refusal,
     shape,
-    virtual_session,
     wait_for,
 )
 from kwin_oracle import Rect
-from window_zoo import APP_ID, MAIN_CAPTION, ZooProcess
+from window_zoo import APP_ID
+from windows_support import zoo_in
 
 from driver.models import ElementPoint, Locator, RefAddr, WindowSelector
 
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
 
     from atspi_oracle import AtspiNode, AtspiOracle
     from elements_support import Session
+    from window_zoo import ZooProcess
 
 DOCUMENT_LINES = 200
 TEXT_LIMIT = 200
@@ -52,16 +54,14 @@ class TestElements:
     @pytest.fixture(scope="class")
     @classmethod
     def session(cls) -> Iterator[Session]:
-        with virtual_session() as session:
+        with observed_session() as session:
             yield session
 
     @pytest.fixture(scope="class")
     @classmethod
     def zoo(cls, session: Session) -> Iterator[ZooProcess]:
         """GTK 3."""
-        info = session.info
-        with ZooProcess(wayland_display=info.wayland_socket, dbus_address=info.dbus_address) as zoo:
-            zoo.expect(f"window: {MAIN_CAPTION}")
+        with zoo_in(session.engine) as zoo:
             wait_for(session.engine, Locator(app=APP_ID, query="Deep Button"))
             yield zoo
 
@@ -79,7 +79,7 @@ class TestElements:
         assert {"enabled", "showing", "visible"} <= set(seven.states), seven
 
         assert engine.element_act(RefAddr(ref=seven.ref), "Press").dispatch == "confirmed"
-        wait_until(lambda: bool(atspi.find(app="kcalc", name="7", role="label")), "the display")
+        wait_until(lambda: atspi.find(app="kcalc", name="7", role="label"), "the display", 15)
 
         help_menu = only(engine.element_query(Locator(app="kcalc", query="Help", match="exact")))
         # "ShowMenu" or "Show Menu".
@@ -170,7 +170,7 @@ class TestElements:
         engine.app_launch(f"kwrite {shlex.quote(str(document))}")
         wait_for(engine, Locator(app="kwrite", role="scroll bar"))
         # The range is known once the editor has laid the document out.
-        wait_until(lambda: any(map(_scrolls_down, _scroll_bars(atspi))), "the scroll range")
+        wait_until(lambda: any(map(_scrolls_down, _scroll_bars(atspi))), "the scroll range", 15)
         bars = _scroll_bars(atspi)
         elements = engine.element_query(Locator(app="kwrite", role="scroll bar")).elements
         ((element, bar),) = [

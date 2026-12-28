@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING, Literal
 import pytest
 from atspi_oracle import AtspiOracle
 from kwin_oracle import KWinOracle
+from session_harness import session_of, virtual_session
 
-from driver.core import AutomationEngine
 from driver.models import Locator, RefAddr, Wait
 
 if TYPE_CHECKING:
@@ -18,9 +18,8 @@ if TYPE_CHECKING:
 
     from atspi_oracle import AtspiNode
 
+    from driver.core import AutomationEngine
     from driver.models import ElementList, SessionInfo, StrictAddr, UIElement
-
-SCREEN = (1280, 800)
 
 
 @dataclass(frozen=True)
@@ -41,15 +40,11 @@ class Session:
 
 
 @contextlib.contextmanager
-def virtual_session() -> Generator[Session]:
-    engine = AutomationEngine()
-    try:
-        info = engine.session_start(*SCREEN)
+def observed_session() -> Generator[Session]:
+    with virtual_session() as engine:
+        info = session_of(engine)
         bus = info.dbus_address
         yield Session(engine, info, AtspiOracle(bus), KWinOracle(bus))
-    finally:
-        engine.session_stop()
-        engine.close()
 
 
 def wait_for(

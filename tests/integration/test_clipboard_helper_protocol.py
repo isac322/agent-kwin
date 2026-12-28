@@ -20,7 +20,6 @@ from typing import TYPE_CHECKING
 import pytest
 from media_support import (
     WAIT_TIMEOUT_S,
-    Compositor,
     client_env,
     held_selection,
     offered_types,
@@ -29,6 +28,7 @@ from media_support import (
     wl_paste,
 )
 from session_harness import live_kwin
+from session_support import group, stopped
 
 from driver._binary import BINARY
 
@@ -161,11 +161,11 @@ class TestPasteHelper:
             source.stdin.write(b"COUNT\n")
             helper.copy()
             assert source.stdout.readline() == b"HELD application/x-held\n"
-            with Compositor(live).stopped():
-                stopped = time.monotonic()
+            with stopped(group(live.process.pid)["kwin_wayland"]):
+                started = time.monotonic()
                 source.stdin.write(b"RELEASE\n")
                 helper.wait_for_selections(2, SET_ROUNDTRIP_S + WAIT_TIMEOUT_S)
-                assert time.monotonic() - stopped >= SET_ROUNDTRIP_S
+                assert time.monotonic() - started >= SET_ROUNDTRIP_S
                 assert helper.line(timeout_s=0) is None  # No READY.
             first = helper.line(RESTORE_ROUNDTRIP_S + WAIT_TIMEOUT_S)
             assert first is not None and first.startswith("ERR "), first
@@ -189,7 +189,7 @@ class TestPasteHelper:
         seed(live.wayland_display, "kept")
         # What follows the header looks like commands and is more than the helper ever buffers.
         frame = b"COPY %d\n" % (MAX_COPY_BYTES + 1) + b"ARM\nRESTORE\nQUIT\n" * 131072
-        with Compositor(live).stopped():
+        with stopped(group(live.process.pid)["kwin_wayland"]):
             helper = start()
             accepted = 0
             with pytest.raises(BrokenPipeError):
@@ -221,7 +221,7 @@ class TestPasteHelper:
         helper = start()
         helper.copy()
         assert helper.line() == "READY"
-        with Compositor(live).stopped():
+        with stopped(group(live.process.pid)["kwin_wayland"]):
             helper.send(b"QUIT\n")
             # The restore was sent, and KWin does not answer.
             helper.wait_for_selections(2, WAIT_TIMEOUT_S)

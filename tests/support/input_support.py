@@ -15,15 +15,16 @@ import pytest
 from dbus.lowlevel import SignalMessage
 from dbus.mainloop.glib import DBusGMainLoop
 from gi.repository import GLib
-from probe_session import POLL_S, STATE_TIMEOUT_S, Probe
-from session_harness import live_kwin
-from visual_harness import _apply_output_scale
+from probe_session import POLL_S
+from session_harness import live_kwin, session_of
+from visual_harness import set_output_scale
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterable
     from pathlib import Path
 
     from input_fakes import Event
+    from probe_session import Probe
     from session_harness import LiveKWin
 
     from driver.core import AutomationEngine
@@ -31,13 +32,6 @@ if TYPE_CHECKING:
 # An X keycode, as GDK logs it, is the evdev keycode plus this.
 X_KEYCODE_OFFSET: Final = 8
 _LAYOUT_SIGNAL_TIMEOUT_S: Final = 5.0
-
-
-def wait_for_entry_text(probe: Probe, expected: str) -> None:
-    deadline = time.monotonic() + STATE_TIMEOUT_S
-    while (actual := probe.entry_text()) != expected:
-        assert time.monotonic() < deadline, f"Keyboard Target is {actual!r}, not {expected!r}"
-        time.sleep(POLL_S)
 
 
 # -- keyboard layouts --------------------------------------------------------
@@ -136,17 +130,10 @@ def replace_keyboard(probe: Probe) -> None:
         trigger.close()
 
 
-def replace_pointer(engine: AutomationEngine, log_dir: Path) -> None:
+def replace_pointer(engine: AutomationEngine) -> None:
     """Rescale the output through KScreen: KWin replaces the absolute pointer and touch device."""
-    session = engine.session_info().session
-    assert session is not None
-    _apply_output_scale(
-        dbus_address=session.dbus_address,
-        wayland_display=session.wayland_socket,
-        scale=1.25,
-        log_path=log_dir / "kscreen-doctor.log",
-        isolated_home={},
-    )
+    session = session_of(engine)
+    set_output_scale(session.dbus_address, session.wayland_socket, 1.25)
 
 
 # -- key events to text ------------------------------------------------------

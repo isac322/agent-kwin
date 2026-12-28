@@ -21,14 +21,14 @@ from atspi_oracle import AtspiOracle
 from kwin_oracle import KWinOracle
 from mcp.types import BlobResourceContents, TextResourceContents
 from mcp_harness import (
+    LEGACY_PROTOCOL_VERSION,
     MODERN_PROTOCOL_VERSION,
-    TOOL_NAMES,
     ProgressLog,
     ScriptedUser,
     running_client,
-    running_mcp_server,
 )
 from mcp_support import HELPERS, path_without
+from tool_surface import TOOL_NAMES
 from visual_harness import nested_visual_kwin
 from window_zoo import (
     APP_ID,
@@ -41,7 +41,7 @@ from window_zoo import (
 )
 
 if TYPE_CHECKING:
-    from mcp_harness import McpTestClient, ModernMcpTestClient
+    from mcp_harness import McpTestClient
 
 pytestmark = pytest.mark.anyio
 
@@ -60,7 +60,7 @@ def anyio_backend() -> str:
 class Tour:
     """Successful tool calls; every identifier of a result must be in its text."""
 
-    def __init__(self, client: McpTestClient | ModernMcpTestClient) -> None:
+    def __init__(self, client: McpTestClient) -> None:
         self._client = client
         self.tools: set[str] = set()
         self.tokens: set[str] = set()
@@ -110,7 +110,7 @@ async def test_every_tool_of_a_virtual_session_without_helper_programs(tmp_path:
     assert server is not None
     (tmp_path / "kwin-mcp").symlink_to(server)
 
-    async with running_mcp_server(env={"PATH": path}) as client:
+    async with running_client(LEGACY_PROTOCOL_VERSION, env={"PATH": path}) as client:
         tour = Tour(client)
         assert (await tour("session_info"))["session"] is None
         assert (await tour("session_stop"))["stopped"] is False

@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from elements_fakes import FakeApp, Node, button
-from elements_support import refusal, virtual_session
+from elements_support import observed_session, refusal
 from hostile_text import (
     ACTION,
     APP,
@@ -41,7 +41,7 @@ class TestHostileText:
     @pytest.fixture(scope="class")
     @classmethod
     def session(cls) -> Iterator[Session]:
-        with virtual_session() as session:
+        with observed_session() as session:
             yield session
 
     @pytest.mark.qa("QA-ELEM-043")
