@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from driver.core import AutomationEngine
     from driver.models import SessionInfo
 
-GUI_PROBE_COMMAND = "python3 /app/tests/e2e/gui_probe.py"
+GUI_PROBE_COMMAND = "python3 /app/tests/support/gui_probe.py"
 GUI_PROBE_APP = "gui_probe.py"
 
 

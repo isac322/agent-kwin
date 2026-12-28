@@ -1,11 +1,9 @@
-"""Suite policy: sharding, the strict-skip guard and the test-tree layout."""
+"""Suite policy: parts and claims, the strict-skip guard and the test-tree layout."""
 
 from __future__ import annotations
 
 import ast
-import json
 import os
-import random
 import re
 import shutil
 import subprocess
@@ -14,124 +12,148 @@ from pathlib import Path
 
 import pytest
 from _suite_policy import (
-    FIRST_TEST,
     KNOWN_LIMIT_PREFIXES,
-    assign_shards,
-    default_weight,
     is_known_limit,
-    parse_shard,
+    parse_part,
     require_or_skip,
     required_capabilities,
     strict_skips_enabled,
-    unit_key,
+    take_part,
 )
 from tool_surface import REMOVED_TOOL_NAMES, TOOL_NAMES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TESTS = REPO_ROOT / "tests"
-DURATIONS = TESTS / "e2e" / "durations.json"
-RUN_E2E_DOCKER = REPO_ROOT / "scripts" / "run-e2e-docker.sh"
-
-
+SUPPORT = TESTS / "support"
+RUNNER = REPO_ROOT / "scripts" / "run_docker_tests.py"
 # Modules that serve as independent oracles must not share code with the product.
 ORACLE_MODULES = ("kwin_oracle.py", "atspi_oracle.py", "window_zoo.py", "kwin_rules.py")
 
 
-def _loads(owner: dict[str, int], count: int, durations: dict[str, float]) -> list[float]:
-    fallback = default_weight(durations)
-    loads = [0.0] * count
-    for unit, shard in owner.items():
-        loads[shard - 1] += durations.get(unit, fallback)
-    return loads
+# -- parts and claims -----------------------------------------------------------
 
 
-# ── assign_shards ────────────────────────────────────────────────────────
-
-
-def test_assign_shards_partitions_every_file_exactly_once() -> None:
-    durations = json.loads(DURATIONS.read_text(encoding="utf-8"))
-    files = [*sorted(durations), "tests/e2e/test_not_in_the_table.py"]
-    for count in (1, 2, 3, 5):
-        owner = assign_shards(files, durations, count)
-        assert sorted(owner) == sorted(files)
-        assert set(owner.values()) <= set(range(1, count + 1))
-        # Every shard receives work when there is enough of it.
-        assert set(owner.values()) == set(range(1, count + 1))
-
-
-def test_assign_shards_is_deterministic_and_order_independent() -> None:
-    durations = {f"tests/e2e/test_{i}.py": float(i % 7) + 0.5 for i in range(40)}
-    files = list(durations)
-    expected = assign_shards(files, durations, 3)
-    rng = random.Random(1234)
-    for _ in range(20):
-        shuffled = files[:]
-        rng.shuffle(shuffled)
-        assert assign_shards(shuffled + shuffled[:3], durations, 3) == expected
-
-
-def test_assign_shards_balances_within_the_largest_file() -> None:
-    durations = json.loads(DURATIONS.read_text(encoding="utf-8"))
-    largest = max(durations.values())
-    for count in (2, 3, 4):
-        loads = _loads(assign_shards(durations, durations, count), count, durations)
-        assert max(loads) - min(loads) <= largest, loads
-
-
-def test_assign_shards_heaviest_first_ties_to_lowest_index() -> None:
-    durations = {"a.py": 5.0, "b.py": 5.0, "c.py": 3.0, "d.py": 1.0}
-    assert assign_shards(durations, durations, 2) == {"a.py": 1, "b.py": 2, "c.py": 1, "d.py": 2}
-
-
-def test_assign_shards_unknown_files_weigh_the_median() -> None:
-    durations = {"a.py": 1.0, "b.py": 2.0, "c.py": 30.0}
-    assert default_weight(durations) == 2.0
-    assert default_weight({}) == 1.0
-    # The unknown file weighs 2.0, so it joins the lighter shard holding a.py
-    # and b.py (3.0) rather than c.py (30.0).
-    owner = assign_shards([*durations, "new.py"], durations, 2)
-    assert owner["c.py"] != owner["new.py"]
-
-
-def test_assign_shards_pins_units_to_shard_one() -> None:
-    durations = {"big.py": 100.0, "oracles.py": 1.0, "other.py": 1.0}
-    owner = assign_shards(durations, durations, 2, pinned=("oracles.py", "absent.py"))
-    assert owner["oracles.py"] == 1
-    assert owner["big.py"] == 2
-    assert "absent.py" not in owner
-
-
-def test_first_test_file_is_pinned_by_conftest_and_exists() -> None:
-    path, _, name = FIRST_TEST.partition("::")
-    source = (REPO_ROOT / path).read_text(encoding="utf-8")
-    assert re.search(rf"^(?:async )?def {re.escape(name)}\(", source, re.MULTILINE), FIRST_TEST
-
-
-def test_assign_shards_rejects_a_non_positive_count() -> None:
-    with pytest.raises(ValueError, match="at least 1"):
-        assign_shards(["a.py"], {}, 0)
-
-
-def test_unit_key_uses_class_keys_only_when_listed() -> None:
-    durations = {"tests/e2e/test_x.py::TestSlow": 50.0}
-    assert unit_key("tests/e2e/test_x.py", "TestSlow", durations) == (
-        "tests/e2e/test_x.py::TestSlow"
-    )
-    assert unit_key("tests/e2e/test_x.py", "TestOther", durations) == "tests/e2e/test_x.py"
-    assert unit_key("tests/e2e/test_x.py", None, durations) == "tests/e2e/test_x.py"
+@pytest.mark.parametrize("count", [1, 2, 3, 7, 20])
+@pytest.mark.qa("QA-PKG-015")
+def test_parts_are_disjoint_and_cover_the_units(count: int) -> None:
+    units = [f"unit {number}" for number in range(11)]
+    parts = [take_part(units, index, count) for index in range(1, count + 1)]
+    assert sorted(unit for part in parts for unit in part) == sorted(units)
+    assert max(map(len, parts)) - min(map(len, parts)) <= 1
 
 
 @pytest.mark.parametrize(
     ("text", "expected"), [("1/1", (1, 1)), ("1/2", (1, 2)), ("2/2", (2, 2)), ("3/3", (3, 3))]
 )
-def test_parse_shard_accepts_valid_values(text: str, expected: tuple[int, int]) -> None:
-    assert parse_shard(text) == expected
+def test_parse_part_accepts_valid_values(text: str, expected: tuple[int, int]) -> None:
+    assert parse_part(text) == expected
 
 
 @pytest.mark.parametrize("text", ["", "1", "0/2", "3/2", "1/0", "-1/2", "a/b", "1/2/3", " 1/2"])
-def test_parse_shard_rejects_invalid_values(text: str) -> None:
-    with pytest.raises(ValueError, match="--kwin-shard"):
-        parse_shard(text)
+def test_parse_part_rejects_invalid_values(text: str) -> None:
+    with pytest.raises(ValueError, match="--part"):
+        parse_part(text)
+
+
+def _scratch_suite(tmp_path: Path, files: dict[str, str]) -> Path:
+    """A throwaway repository holding the real suite hooks and the given test files."""
+    root = tmp_path / "repo"
+    (root / "tests").mkdir(parents=True)
+    (root / "pytest.ini").write_text(
+        f"[pytest]\naddopts = -p no:cacheprovider\npythonpath = {SUPPORT}\n", encoding="utf-8"
+    )
+    shutil.copy(TESTS / "conftest.py", root / "tests" / "conftest.py")
+    for name, source in files.items():
+        (root / "tests" / name).write_text(source, encoding="utf-8")
+    return root
+
+
+def _pytest(root: Path, *args: str, env: dict[str, str] | None = None) -> subprocess.Popen[str]:
+    environ = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "KWIN_MCP_E2E"))}
+    return subprocess.Popen(
+        [sys.executable, "-m", "pytest", "tests", *args],
+        cwd=root,
+        env=environ | (env or {}),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+
+
+def _run_pytest(root: Path, *args: str, env: dict[str, str] | None = None) -> tuple[int, str]:
+    process = _pytest(root, *args, env=env)
+    output, _ = process.communicate(timeout=60)
+    return process.returncode, output
+
+
+# The tests of the class share its fixture. Each test and each fixture leaves a line in $RECORD.
+_RECORDING_TESTS = """\
+import os
+import time
+import pytest
+
+def record(what):
+    with open(os.environ["RECORD"], "a") as file:
+        file.write(f"{os.getpid()} {what}\\n")
+
+@pytest.fixture(scope="class")
+def shared():
+    record("start")
+    yield
+    record("stop")
+
+class TestShared:
+    @pytest.mark.parametrize("number", range(3))
+    def test_in_class(self, shared, number):
+        time.sleep(0.05)
+        record(f"class {number}")
+
+@pytest.mark.parametrize("number", range(12))
+def test_alone(number):
+    time.sleep(0.05)
+    record(f"alone {number}")
+"""
+_RECORDED = sorted(
+    ["start", "stop", *(f"class {n}" for n in range(3)), *(f"alone {n}" for n in range(12))]
+)
+
+
+@pytest.mark.qa("QA-PKG-015")
+def test_processes_that_share_claims_run_every_test_once(tmp_path: Path) -> None:
+    root = _scratch_suite(tmp_path, {"test_recording.py": _RECORDING_TESTS})
+    record, claims = tmp_path / "record", tmp_path / "claims"
+    claims.mkdir()
+    processes = [_pytest(root, f"--claims={claims}", env={"RECORD": str(record)}) for _ in range(3)]
+    for process in processes:
+        output, _ = process.communicate(timeout=60)
+        assert process.returncode == 0, output
+    lines = [line.split(" ", 1) for line in record.read_text().splitlines()]
+    assert sorted(what for _, what in lines) == _RECORDED
+    assert len({pid for pid, what in lines if not what.startswith("alone")}) == 1
+
+
+@pytest.mark.qa("QA-PKG-015")
+def test_parts_keep_a_class_together(tmp_path: Path) -> None:
+    root = _scratch_suite(tmp_path, {"test_recording.py": _RECORDING_TESTS})
+    record = tmp_path / "record"
+    for part in ("1/2", "2/2"):
+        status, output = _run_pytest(root, f"--part={part}", env={"RECORD": str(record)})
+        assert status == 0, output
+    assert sorted(line.split(" ", 1)[1] for line in record.read_text().splitlines()) == _RECORDED
+
+
+@pytest.mark.qa("QA-PKG-015")
+def test_a_failure_among_claimed_tests_fails_the_process(tmp_path: Path) -> None:
+    root = _scratch_suite(tmp_path, {"test_failing.py": "def test_fails():\n    assert False\n"})
+    (claims := tmp_path / "claims").mkdir()
+    assert _run_pytest(root, f"--claims={claims}")[0] == 1
+    # The other processes find nothing left to do.
+    assert _run_pytest(root, f"--claims={claims}")[0] == 0
+
+
+def test_a_malformed_part_is_a_usage_error(tmp_path: Path) -> None:
+    status, output = _run_pytest(_scratch_suite(tmp_path, {}), "--collect-only", "--part=3/2")
+    assert status == 4 and "--part expects 1 <= I <= N" in output, output
 
 
 # ── strict skips ─────────────────────────────────────────────────────────
@@ -196,35 +218,6 @@ def test_require_or_skip_skips_fails_or_rejects() -> None:
         require_or_skip("layer-shell", "typelib missing", {})
 
 
-def _scratch_suite(tmp_path: Path, files: dict[str, str], durations: dict[str, float]) -> Path:
-    """A throwaway repository holding the real suite hooks and the given test files."""
-    root = tmp_path / "repo"
-    (root / "tests" / "e2e").mkdir(parents=True)
-    (root / "pytest.ini").write_text("[pytest]\naddopts = -p no:cacheprovider\n", encoding="utf-8")
-    shutil.copy(TESTS / "conftest.py", root / "tests" / "conftest.py")
-    shutil.copy(TESTS / "_suite_policy.py", root / "tests" / "_suite_policy.py")
-    (root / "tests" / "e2e" / "durations.json").write_text(json.dumps(durations), encoding="utf-8")
-    for name, source in files.items():
-        (root / name).write_text(source, encoding="utf-8")
-    return root
-
-
-def _run_pytest(
-    root: Path, *args: str, env: dict[str, str] | None = None
-) -> subprocess.CompletedProcess[str]:
-    environ = {k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "KWIN_MCP_E2E"))}
-    environ.update(env or {})
-    return subprocess.run(
-        [sys.executable, "-m", "pytest", "tests", *args],
-        cwd=root,
-        env=environ,
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-
-
 _SKIPPING_TESTS = """\
 import pytest
 
@@ -234,7 +227,7 @@ def test_registered():
 def test_unregistered():
     pytest.skip("flaky on this distro")
 
-@pytest.mark.skipif(True, reason="set KWIN_MCP_E2E_SCREENSHOT=1 to run: reason")
+@pytest.mark.skipif(True, reason="known KWin limit: no screencast without OpenGL")
 def test_registered_mark():
     pass
 
@@ -253,66 +246,23 @@ def test_never_collected():
 
 
 def test_strict_skips_fail_unregistered_reasons_only(tmp_path: Path) -> None:
-    root = _scratch_suite(
-        tmp_path,
-        {
-            "tests/e2e/test_skips.py": _SKIPPING_TESTS,
-            "tests/e2e/test_importorskip.py": _IMPORTORSKIP_TESTS,
-        },
-        {},
+    files = {"test_skips.py": _SKIPPING_TESTS, "test_importorskip.py": _IMPORTORSKIP_TESTS}
+    root = _scratch_suite(tmp_path, files)
+    status, output = _run_pytest(
+        root, "-rA", "--continue-on-collection-errors", env={"KWIN_MCP_E2E_STRICT_SKIPS": "1"}
     )
-    strict = _run_pytest(
-        root,
-        "-rA",
-        "--continue-on-collection-errors",
-        env={"KWIN_MCP_E2E_STRICT_SKIPS": "1"},
-    )
-    assert strict.returncode == 1, strict.stdout
-    assert "unregistered skip: flaky on this distro" in strict.stdout, strict.stdout
-    assert "unregistered skip: could not import" in strict.stdout, strict.stdout
-    assert re.search(r"\b2 skipped\b", strict.stdout), strict.stdout
-    assert re.search(r"\b1 passed\b", strict.stdout), strict.stdout
+    assert status == 1, output
+    assert "unregistered skip: flaky on this distro" in output, output
+    assert "unregistered skip: could not import" in output, output
+    assert re.search(r"\b2 skipped\b", output), output
+    assert re.search(r"\b1 passed\b", output), output
 
-    relaxed = _run_pytest(root, "-rA")
-    assert relaxed.returncode == 0, relaxed.stdout
-    assert "unregistered skip" not in relaxed.stdout, relaxed.stdout
+    status, output = _run_pytest(root, "-rA")
+    assert status == 0, output
+    assert "unregistered skip" not in output, output
 
 
-def test_kwin_shard_partitions_the_collection_and_orders_the_layer_shell_check_first(
-    tmp_path: Path,
-) -> None:
-    files = {
-        f"tests/e2e/test_m{i}.py": "".join(f"def test_{j}():\n    pass\n" for j in range(i + 1))
-        for i in range(6)
-    }
-    first_path, _, first_name = FIRST_TEST.partition("::")
-    files[first_path] = f"def test_before():\n    pass\n\ndef {first_name}():\n    pass\n"
-    durations = {f"tests/e2e/test_m{i}.py": float(10 * (i + 1)) for i in range(6)}
-    root = _scratch_suite(tmp_path, files, durations)
-
-    def collected(*args: str) -> list[str]:
-        result = _run_pytest(root, "--collect-only", "-q", *args)
-        assert result.returncode == 0, result.stdout + result.stderr
-        return [line for line in result.stdout.splitlines() if line.startswith("tests/")]
-
-    full = collected()
-    shard1 = collected("--kwin-shard=1/2")
-    shard2 = collected("--kwin-shard=2/2")
-    assert sorted(shard1 + shard2) == sorted(full)
-    assert not set(shard1) & set(shard2)
-    assert shard1[0] == FIRST_TEST
-    assert full[0] == FIRST_TEST
-    # A file never straddles two shards.
-    files1 = {node.partition("::")[0] for node in shard1}
-    files2 = {node.partition("::")[0] for node in shard2}
-    assert not files1 & files2
-
-    bad = _run_pytest(root, "--collect-only", "-q", "--kwin-shard=3/2")
-    assert bad.returncode == 4, bad.stdout + bad.stderr
-    assert "--kwin-shard expects 1 <= I <= N" in bad.stderr
-
-
-# ── tree layout ──────────────────────────────────────────────────────────
+# -- tree layout ----------------------------------------------------------------
 
 
 def test_module_basenames_are_unique_across_tests() -> None:
@@ -324,23 +274,9 @@ def test_module_basenames_are_unique_across_tests() -> None:
         seen[path.stem] = path
 
 
-def test_durations_json_is_a_sorted_flat_map_of_existing_files() -> None:
-    text = DURATIONS.read_text(encoding="utf-8")
-    durations = json.loads(text)
-    assert isinstance(durations, dict)
-    assert list(durations) == sorted(durations)
-    assert text == json.dumps(durations, indent=2) + "\n"
-    for key, seconds in durations.items():
-        path = key.partition("::")[0]
-        assert path.startswith("tests/") and path.endswith(".py"), key
-        assert (REPO_ROOT / path).is_file(), key
-        assert isinstance(seconds, int | float) and seconds >= 0, key
-        assert round(float(seconds), 1) == seconds, key
-
-
 @pytest.mark.parametrize("module", ORACLE_MODULES)
 def test_oracle_modules_share_no_code_with_the_product(module: str) -> None:
-    tree = ast.parse((TESTS / "e2e" / module).read_text(encoding="utf-8"))
+    tree = ast.parse((SUPPORT / module).read_text(encoding="utf-8"))
     imported: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -359,109 +295,67 @@ def test_tool_surface_name_sets() -> None:
     assert not set(TOOL_NAMES) & set(REMOVED_TOOL_NAMES)
 
 
-# ── runner and workflow wiring ───────────────────────────────────────────
+# -- runner ---------------------------------------------------------------------
 
+# Records its arguments. The containers whose number is in $FAILING exit with status 1.
 _DOCKER_STUB = """\
 #!/bin/sh
-n=$(ls "$DOCKER_LOG_DIR" | wc -l | tr -d ' ')
-printf '%s\\0' "$@" > "$DOCKER_LOG_DIR/$n"
-exit 0
+printf '%s\\n' "$*" >> "$DOCKER_LOG"
+case "$*" in
+    info*) echo 2 ;;
+    *--entrypoint=stat*) echo "/host-dev/udmabuf 108" ;;
+    *--name=*-"$FAILING"\\ *) echo "one test failed"; exit 1 ;;
+    *) echo "all passed" ;;
+esac
 """
 
 
-def _run_e2e_docker(
-    tmp_path: Path, *args: str, env: dict[str, str] | None = None
-) -> list[list[str]]:
-    """Run scripts/run-e2e-docker.sh against a stub docker; return each docker argv."""
-    root = tmp_path / "repo"
-    (root / "docker").mkdir(parents=True)
-    (root / "docker" / "e2e.Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
-    (root / "pyproject.toml").write_text("", encoding="utf-8")
-    (root / "tests" / "e2e").mkdir(parents=True)
-    (root / "tests" / "e2e" / "test_x.py").write_text("", encoding="utf-8")
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    stub = bin_dir / "docker"
+def _run_docker_tests(
+    tmp_path: Path, *args: str, failing: str = "none"
+) -> tuple[int, str, list[str]]:
+    """Run the runner with a stub docker; return its status, output and docker commands."""
+    stub, log = tmp_path / "bin" / "docker", tmp_path / "docker.log"
+    stub.parent.mkdir()
     stub.write_text(_DOCKER_STUB, encoding="utf-8")
     stub.chmod(0o755)
-    log_dir = tmp_path / "docker-calls"
-    log_dir.mkdir()
-    environ = {k: v for k, v in os.environ.items() if not k.startswith(("KWIN_MCP_E2E", "DOCKER_"))}
-    environ.update(
-        {"PATH": f"{bin_dir}{os.pathsep}{environ.get('PATH', '')}", "DOCKER_LOG_DIR": str(log_dir)}
-    )
-    environ.update(env or {})
+    environ = os.environ | {
+        "PATH": f"{stub.parent}{os.pathsep}{os.environ['PATH']}",
+        "DOCKER_LOG": str(log),
+        "FAILING": failing,
+    }
     result = subprocess.run(
-        ["sh", str(RUN_E2E_DOCKER), *args],
-        cwd=root,
+        [sys.executable, RUNNER, f"--artifacts={tmp_path / 'artifacts'}", *args],
         env=environ,
         capture_output=True,
         text=True,
         timeout=60,
         check=False,
     )
-    assert result.returncode == 0, result.stdout + result.stderr
-    calls = sorted(log_dir.iterdir(), key=lambda p: int(p.name))
-    return [p.read_bytes().decode().split("\0")[:-1] for p in calls]
-
-
-def _pytest_run(calls: list[list[str]]) -> list[str]:
-    runs = [argv for argv in calls if argv[:1] == ["run"] and "--name" in argv]
-    assert len(runs) == 1, calls
-    return runs[0]
+    return result.returncode, result.stdout + result.stderr, log.read_text().splitlines()
 
 
 @pytest.mark.qa("QA-PKG-014")
-def test_run_e2e_docker_forwards_paths(tmp_path: Path) -> None:
-    syntax = subprocess.run(
-        ["sh", "-n", str(RUN_E2E_DOCKER)], capture_output=True, text=True, check=False
+def test_the_runner_builds_the_distribution_and_shares_the_tests(tmp_path: Path) -> None:
+    status, output, commands = _run_docker_tests(tmp_path, "--distro=fedora", "-k", "window")
+    assert status == 0, output
+    (build,) = [command for command in commands if command.startswith("build ")]
+    assert "--build-arg DISTRO=fedora" in build
+    runs = [command for command in commands if "--claims=/claims" in command]
+    assert len(runs) == 4, commands  # Twice the CPUs of Docker.
+    for run in runs:
+        assert run.endswith("tests/e2e -k window"), run
+        assert "--device=/dev/udmabuf --group-add=108" in run, run
+        assert "KWIN_MCP_E2E_REQUIRE=layer-shell,udmabuf " in run, run
+        assert "SYS_ADMIN" not in run, run
+    assert commands[-1].startswith("rm --force ")
+
+
+@pytest.mark.qa("QA-PKG-014")
+def test_the_runner_reports_a_failed_container(tmp_path: Path) -> None:
+    path = "tests/unit/test_suite_policy.py"
+    status, output, commands = _run_docker_tests(
+        tmp_path, "--no-build", "--workers=3", path, failing="2"
     )
-    assert syntax.returncode == 0, syntax.stderr
-
-    default = _pytest_run(_run_e2e_docker(tmp_path / "default"))
-    assert default[-1] == "tests", default
-    assert "--env" in default
-    assert "KWIN_MCP_E2E_STRICT_SKIPS=1" in default
-    fuse = Path("/dev/fuse").is_char_device()
-    assert f"KWIN_MCP_E2E_REQUIRE=layer-shell{',fuse,mount-namespace' if fuse else ''}" in default
-    for option in (
-        "--device=/dev/fuse",
-        "--cap-add=SYS_ADMIN",
-        "--security-opt=apparmor=unconfined",
-    ):
-        assert (option in default) == fuse, default
-    assert "KWIN_MCP_E2E_SCREENSHOT" in default
-
-    node = "tests/e2e/test_x.py::test_y"
-    named = _pytest_run(_run_e2e_docker(tmp_path / "named", "--", node, "-x"))
-    assert named[-2:] == [node, "-x"], named
-    assert "tests" not in named, named
-
-    options = _pytest_run(
-        _run_e2e_docker(
-            tmp_path / "options",
-            "--",
-            "--deselect",
-            node,
-            "-k",
-            "tests/e2e/test_x.py",
-            "--kwin-shard=1/2",
-        )
-    )
-    assert options[-6:] == [
-        "tests",
-        "--deselect",
-        node,
-        "-k",
-        "tests/e2e/test_x.py",
-        "--kwin-shard=1/2",
-    ], options
-
-    relaxed = _pytest_run(
-        _run_e2e_docker(
-            tmp_path / "relaxed",
-            env={"KWIN_MCP_E2E_STRICT_SKIPS": "0", "KWIN_MCP_E2E_REQUIRE": "xwayland"},
-        )
-    )
-    assert "KWIN_MCP_E2E_STRICT_SKIPS=0" in relaxed
-    assert "KWIN_MCP_E2E_REQUIRE=xwayland" in relaxed
+    assert status == 1 and "one test failed" in output and "2 of 3 containers passed" in output
+    assert not any(command.startswith("build ") for command in commands)
+    assert "tests/e2e" not in "\n".join(commands)

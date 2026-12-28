@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
     from driver.core import AutomationEngine
 
-PROBE_COMMAND = "python3 /app/tests/e2e/counted_gui_probe.py"
+PROBE_COMMAND = "python3 /app/tests/support/counted_gui_probe.py"
 PROBE_APP = "counted_gui_probe.py"
 PROBE_CAPTION = "GUI Probe"
 PROBE_ENV = {

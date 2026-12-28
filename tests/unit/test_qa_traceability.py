@@ -25,9 +25,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 TESTS = REPO_ROOT / "tests"
 LEDGER = TESTS / "qa_trace.toml"
 
-AUTO_KINDS = frozenset({"unit", "e2e", "e2e-live", "e2e-mcp", "ci-gate", "manual"})
-E2E_KINDS = frozenset({"e2e", "e2e-live", "e2e-mcp"})
-CHECK_KINDS = frozenset({"pytest", "workflow-step", "checklist", "script"})
+CHECK_KINDS = frozenset({"test", "workflow-step", "checklist", "script"})
 GATING = frozenset({"P0", "P1"})
 QA_ID = re.compile(r"QA-[A-Z0-9]+-\d{3}")
 
@@ -205,7 +203,7 @@ def rust_test_exists(node: str) -> bool:
 
 def traced_nodes(item: dict[str, Any]) -> list[str]:
     """The ``file::function`` node ids that must carry the item's marker."""
-    nodes = [f"{item['file']}::{item['test']}"] if item["check"] == "pytest" else []
+    nodes = [f"{item['file']}::{item['test']}"] if item["check"] == "test" else []
     return nodes + list(item["extra_tests"])
 
 
@@ -216,13 +214,9 @@ def _tests_by_node() -> dict[str, list[MarkedTest]]:
     return index
 
 
-def _served_items() -> dict[str, set[str]]:
-    """Node id -> the ledger ids whose traced nodes name it."""
-    served: dict[str, set[str]] = {}
-    for qa_id, item in ledger().items():
-        for node in traced_nodes(item):
-            served.setdefault(node, set()).add(qa_id)
-    return served
+def is_manual(item: dict[str, Any]) -> bool:
+    """Whether a person checks the item before a release."""
+    return item.get("evidence") == "release-checklist"
 
 
 def test_ledger_entries_are_well_formed() -> None:
@@ -232,17 +226,10 @@ def test_ledger_entries_are_well_formed() -> None:
             problems.append(f"{qa_id}: malformed id")
         if item["priority"] not in {"P0", "P1", "P2"}:
             problems.append(f"{qa_id}: priority {item['priority']!r}")
-        if item["auto"] not in AUTO_KINDS:
-            problems.append(f"{qa_id}: auto {item['auto']!r}")
         if item["check"] not in CHECK_KINDS:
             problems.append(f"{qa_id}: check {item['check']!r}")
-        if (item["auto"] == "manual") != (item.get("evidence") == "release-checklist"):
-            problems.append(f"{qa_id}: manual items (only) need evidence = 'release-checklist'")
-        if item["check"] == "pytest" and item["auto"] == "manual":
-            problems.append(f"{qa_id}: a pytest check cannot be manual")
-        expected_slow = item["priority"] == "P2" and item["auto"] in E2E_KINDS
-        if item["slow"] != expected_slow:
-            problems.append(f"{qa_id}: slow must be set exactly on P2 e2e items")
+        if item["check"] == "test" and is_manual(item):
+            problems.append(f"{qa_id}: an automated test is not on the release checklist")
         for node in traced_nodes(item):
             if is_rust(node):
                 continue
@@ -263,9 +250,9 @@ def test_every_p0_p1_automated_item_has_a_test() -> None:
     by_node = _tests_by_node()
     missing: list[str] = []
     for qa_id, item in sorted(ledger().items()):
-        if item["priority"] not in GATING or item["auto"] == "manual":
+        if item["priority"] not in GATING or is_manual(item):
             continue
-        if item["check"] != "pytest" and not (REPO_ROOT / item["file"]).is_file():
+        if item["check"] != "test" and not (REPO_ROOT / item["file"]).is_file():
             missing.append(f"{qa_id}: {item['check']} file {item['file']} does not exist")
         for node in traced_nodes(item):
             path = node.partition("::")[0]
@@ -292,17 +279,17 @@ def test_every_marker_id_is_in_the_ledger() -> None:
     assert unknown == [], "marker ids missing from tests/qa_trace.toml:\n" + "\n".join(unknown)
 
 
-def test_slow_marks_exactly_the_p2_e2e_tests() -> None:
-    items = ledger()
-    served = _served_items()
-    wrong: list[str] = []
-    for test in scan().tests:
-        ids = served.get(test.node, set())
-        # A test that also serves a P0/P1 item runs in every PR shard, so it is never slow.
-        expected = (
-            test.path.startswith("tests/e2e/") and bool(ids) and all(items[i]["slow"] for i in ids)
+def test_every_p0_item_is_checked_on_pull_requests() -> None:
+    """The nightly run is too late for them."""
+    by_node = _tests_by_node()
+    late = [
+        qa_id
+        for qa_id, item in ledger().items()
+        if item["priority"] == "P0"
+        and item["check"] == "test"
+        and all(
+            not is_rust(node) and all(test.slow for test in by_node.get(node, []))
+            for node in traced_nodes(item)
         )
-        if test.slow != expected:
-            verb = "needs" if expected else "must not carry"
-            wrong.append(f"{test.path}:{test.line}: {test.name} {verb} @pytest.mark.slow")
-    assert wrong == [], "\n".join(wrong)
+    ]
+    assert late == [], "only @pytest.mark.slow tests check " + ", ".join(late)

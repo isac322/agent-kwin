@@ -57,7 +57,7 @@ SERVER_MAX_EDGE = 640
 SCREEN_SIZE = (1280, 800)
 APP_WAIT = Wait(timeout_ms=15_000)
 QT_ACCESSIBILITY_ENV = {"QT_ACCESSIBILITY": "1", "QT_LINUX_ACCESSIBILITY_ALWAYS_ON": "1"}
-PROBE_COMMAND = f"{sys.executable} /app/tests/e2e/interaction_probe.py"
+PROBE_COMMAND = f"{sys.executable} /app/tests/support/interaction_probe.py"
 PROBE_APP = "interaction_probe.py"
 PROBE_ENV = {
     "GDK_BACKEND": "wayland",

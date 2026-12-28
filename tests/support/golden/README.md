@@ -98,13 +98,13 @@ Coordinates are probe-local. "Gaps" lists the minimum `mono` intervals in ms.
 
 ### How it was captured
 
-The capture used the installed `kwin-mcp` entry point inside the same image, driven through `tests/e2e/mcp_harness.py::running_mcp_server` as of `7a5d781`, in this order:
+The capture used the installed `kwin-mcp` entry point inside the same image, driven through `tests/support/mcp_harness.py::running_mcp_server` as of `7a5d781`, in this order:
 
 1. Every session-bound tool without a session.
 2. A virtual session with KCalc and the clipboard enabled: every tool, including bad arguments and error paths, plus KWrite through `launch_app`.
 3. Two more virtual sessions: one with retention flags and one without an app.
-4. A test-owned live KWin (`tests/e2e/session_harness.py::live_kwin`) for `session_connect`, including the live `window_close` refusal.
-5. The nested Xvfb/X11 KWin (`tests/e2e/visual_harness.py::nested_visual_kwin`) with `KWIN_MCP_X11_SCREENSHOT=1`, for successful `screenshot` and frame-burst texts. The virtual session in this container has no ScreenShot2, so its `screenshot` calls record the 0.11 failure text.
+4. A test-owned live KWin (`tests/support/session_harness.py::live_kwin`) for `session_connect`, including the live `window_close` refusal.
+5. The nested Xvfb/X11 KWin (`tests/support/visual_harness.py::nested_visual_kwin`) with `KWIN_MCP_X11_SCREENSHOT=1`, for successful `screenshot` and frame-burst texts. The virtual session in this container has no ScreenShot2, so its `screenshot` calls record the 0.11 failure text.
 
 Each entry has these fields: `label`, `tool`, `arguments`, `is_error`, `content_types`, `text` (all `TextContent` joined with `\n`) and `structured` (the raw `structuredContent`; 0.11 wraps plain-text tools as `{"result": text}`).
 

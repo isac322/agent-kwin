@@ -251,7 +251,7 @@ def test_ready_timeout_restores_prior_selection_and_keeps_serving(
     for mime, data in prior.items():
         source_args += [mime, data.hex()]
     # Run as a script, the file has only its own directory on sys.path, not the driver's.
-    source = _Proc(source_args, env | {"PYTHONPATH": str(Path(__file__).parents[1])})
+    source = _Proc(source_args, env | {"PYTHONPATH": str(Path(__file__).parents[1] / "support")})
     helpers.append(source)
     assert source.read_line() == "OWNED", source.stderr.decode(errors="replace")
 

@@ -2,7 +2,7 @@
 
 The probe's raw event log (``probe_session``) is the oracle; the 0.11 manual drag
 (``mouse_button_down -> mouse_move -> mouse_button_up``) is the golden
-``tests/e2e/golden/down_move_up.json`` (amendment A14).
+``tests/support/golden/down_move_up.json`` (amendment A14).
 """
 
 from __future__ import annotations

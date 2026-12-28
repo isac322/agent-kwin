@@ -73,15 +73,19 @@ features = ["kwin-mcp-package"]
 strip = true
 
 [dependency-groups]
-dev = [
-    "ruff>=0.17.8",
-    "ty>=1.5.0",
+# What the E2E images install. PyGObject, dbus-python and Pillow are the distribution's there.
+test = [
     "pytest>=9.2.0",
     "pytest-timeout>=2.4.0",
     "jsonschema>=4.26",
-    # The test client, and the applications and D-Bus services of the E2E suite.
     "mcp>=2.4.1,<3",
     "pydantic>=2.14.4",
+]
+dev = [
+    { include-group = "test" },
+    "ruff>=0.17.8",
+    "ty>=1.5.0",
+    # The applications and D-Bus services of the E2E suite.
     "PyGObject>=3.58.2",
     "dbus-python>=1.5.1",
     "Pillow>=13.0.0",
@@ -89,7 +93,8 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# tests/e2e drives a real KWin session; keep failures readable.
+pythonpath = ["tests/support"]
+# Most tests drive a real KWin session; keep failures readable.
 addopts = "-ra --strict-markers"
 markers = [
     "visual: tests that require the visual QA environment",
@@ -128,27 +133,28 @@ indent-style = "space"
 
 [tool.ty.environment]
 python-version = "3.13"
+root = [".", "tests/support"]
 
 # gi.repository and dbus.bus are dynamic modules that cannot be resolved statically
 [[tool.ty.overrides]]
 include = [
-    "tests/e2e/elements_fakes.py",
-    "tests/e2e/gui_probe.py",
-    "tests/e2e/hostile_text.py",
-    "tests/e2e/input_fakes.py",
-    "tests/e2e/interaction_probe.py",
-    "tests/e2e/screencast_probe.py",
-    "tests/e2e/test_capture_native.py",
-    "tests/e2e/test_dbus_call.py",
-    "tests/e2e/test_eis_device_replacement.py",
-    "tests/e2e/transient_probe.py",
-    "tests/e2e/window_zoo.py",
+    "tests/support/elements_fakes.py",
+    "tests/support/gui_probe.py",
+    "tests/support/hostile_text.py",
+    "tests/support/input_fakes.py",
+    "tests/support/interaction_probe.py",
+    "tests/support/screencast_probe.py",
+    "tests/integration/test_capture_native.py",
+    "tests/integration/test_dbus_call.py",
+    "tests/integration/test_eis_device_replacement.py",
+    "tests/support/transient_probe.py",
+    "tests/support/window_zoo.py",
 ]
 [tool.ty.overrides.rules]
 import-not-found = "ignore"
 missing-module-member = "ignore"
 
 [[tool.ty.overrides]]
-include = ["tests/e2e/visual_harness.py"]
+include = ["tests/support/visual_harness.py"]
 [tool.ty.overrides.rules]
 possibly-missing-attribute = "ignore"

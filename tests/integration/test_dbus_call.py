@@ -244,7 +244,7 @@ def _spawn_service(
         **os.environ,
         "DBUS_SESSION_BUS_ADDRESS": dbus_address,
         # Run as a script, the file has only its own directory on sys.path, not the driver's.
-        "PYTHONPATH": str(Path(__file__).parents[1]),
+        "PYTHONPATH": str(Path(__file__).parents[1] / "support"),
     }
     child = subprocess.Popen(
         [

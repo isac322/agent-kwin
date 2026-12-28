@@ -49,8 +49,8 @@ if TYPE_CHECKING:
 
     from driver.core import AutomationEngine
 
-E2E_DIR = Path(__file__).resolve().parent
-PROBE_SCRIPT = E2E_DIR / "interaction_probe.py"
+SUPPORT = Path(__file__).resolve().parents[1] / "support"
+PROBE_SCRIPT = SUPPORT / "interaction_probe.py"
 PROBE_APP_ID = "interaction_probe.py"
 SCREEN = (1280, 800)
 LAYER_SHELL_LIMIT = "known KWin limit: layer-shell surface unavailable"
@@ -545,7 +545,7 @@ def test_interaction_probe_logs_a_known_injected_sequence(
     assert drag, events
 
     # The key chord's core fields equal the 0.11 golden captured from the same call.
-    golden_path = E2E_DIR / "golden" / "key_chord_ctrl_shift_t.json"
+    golden_path = SUPPORT / "golden" / "key_chord_ctrl_shift_t.json"
     golden = json.loads(golden_path.read_text(encoding="utf-8"))
     keys = [e for e in events if e["kind"] in {"key_press", "key_release"}]
     assert len(keys) == len(golden["sequence"]), keys

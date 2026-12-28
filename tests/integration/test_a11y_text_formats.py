@@ -38,9 +38,9 @@ if TYPE_CHECKING:
 
     from mcp_harness import McpTestClient
 
-E2E_DIR = Path(__file__).resolve().parent
-GUI_PROBE = E2E_DIR / "gui_probe.py"
-GOLDEN = E2E_DIR / "golden" / "tool_text_0_11.json"
+SUPPORT = Path(__file__).resolve().parents[1] / "support"
+GUI_PROBE = SUPPORT / "gui_probe.py"
+GOLDEN = SUPPORT / "golden" / "tool_text_0_11.json"
 SCREEN = {"screen_width": 1280, "screen_height": 800}
 GTK_ENV = {
     "GDK_BACKEND": "wayland",

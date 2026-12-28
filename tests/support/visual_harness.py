@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import os
 import re
@@ -18,6 +19,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
 from xml.etree import ElementTree
+
+import pytest
+from _suite_policy import required_capabilities
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -171,6 +175,21 @@ def requires_native_capture() -> bool:
     if result.returncode != 0 or match is None:
         raise _StartupError(f"could not parse installed KWin version: {version_text.strip()}")
     return tuple(int(part) for part in match.groups()) >= (6, 8)
+
+
+@functools.cache
+def captures_virtual_outputs() -> bool:
+    """Whether this KWin can capture a virtual session here.
+
+    KWin before 6.8 never answers ScreenShot2 without a GPU. Later ones do with ``/dev/udmabuf``.
+    """
+    if not requires_native_capture():
+        return False
+    if os.access("/dev/udmabuf", os.R_OK | os.W_OK):
+        return True
+    if "udmabuf" in required_capabilities(os.environ):
+        pytest.fail("required capability 'udmabuf' is unavailable: /dev/udmabuf is not writable")
+    return False
 
 
 def _require_native_udmabuf() -> None:

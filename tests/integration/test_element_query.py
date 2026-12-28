@@ -69,8 +69,8 @@ if TYPE_CHECKING:
     from driver.core import AutomationEngine
     from driver.models import AppLaunchResult, ElementList, SessionInfo, UIElement
 
-E2E_DIR = Path(__file__).resolve().parent
-GUI_PROBE = E2E_DIR / "gui_probe.py"
+SUPPORT = Path(__file__).resolve().parents[1] / "support"
+GUI_PROBE = SUPPORT / "gui_probe.py"
 GTK_ENV = {
     "GDK_BACKEND": "wayland",
     "GTK_MODULES": "gail:atk-bridge",

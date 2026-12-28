@@ -50,7 +50,7 @@ MISSING_ELEMENT = "kwin-mcp-e2e-element-that-never-exists"
 WAIT_TIMEOUT_MS = 1500
 FRAME_DELAYS = [0, 100]
 PROGRESS_METHOD = "notifications/progress"
-PROBE_COMMAND = "python3 /app/tests/e2e/interaction_probe.py"
+PROBE_COMMAND = "python3 /app/tests/support/interaction_probe.py"
 PROBE_APP = "interaction_probe.py"
 PROBE_ENV = {
     "GDK_BACKEND": "wayland",

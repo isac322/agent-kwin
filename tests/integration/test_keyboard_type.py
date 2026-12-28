@@ -45,7 +45,7 @@ if TYPE_CHECKING:
         TypeMethod,
     )
 
-E2E_DIR = Path(__file__).resolve().parent
+SUPPORT = Path(__file__).resolve().parents[1] / "support"
 WAIT_TIMEOUT_SECONDS = 5.0
 POLL_INTERVAL_SECONDS = 0.1
 SENTINEL = "SENTINEL-keyboard-type"
@@ -248,12 +248,12 @@ def test_unicode_restores_clipboard_all_formats(engine: AutomationEngine, tmp_pa
     owner = subprocess.Popen(
         [
             sys.executable,
-            str(E2E_DIR / "test_clipboard_helper_protocol.py"),
+            str(Path(__file__).with_name("test_clipboard_helper_protocol.py")),
             "--held-source",
             *args,
         ],
-        env=_env(socket) | {"PYTHONPATH": str(E2E_DIR.parent)},
-        cwd=E2E_DIR,
+        env=_env(socket) | {"PYTHONPATH": str(SUPPORT)},
+        cwd=SUPPORT,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,

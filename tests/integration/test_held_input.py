@@ -606,7 +606,7 @@ async def test_invalid_input_arguments_are_tool_errors_before_any_input(tmp_path
             await client.call_structured(
                 "app_launch",
                 {
-                    "command": "python3 /app/tests/e2e/interaction_probe.py",
+                    "command": "python3 /app/tests/support/interaction_probe.py",
                     "env": probe_env(log_path),
                 },
             )

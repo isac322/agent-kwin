@@ -41,12 +41,12 @@ if TYPE_CHECKING:
 
     from driver.core import AutomationEngine
 
-E2E_DIR = Path(__file__).resolve().parent
+SUPPORT = Path(__file__).resolve().parents[1] / "support"
 SCREEN_SIZE = (1280, 800)
 POLL_INTERVAL_SECONDS = 0.1
 STATE_TIMEOUT_SECONDS = 5.0
 APP_WAIT_TIMEOUT_MS = 15_000
-GUI_PROBE_COMMAND = f"python3 {E2E_DIR / 'gui_probe.py'}"
+GUI_PROBE_COMMAND = f"python3 {SUPPORT / 'gui_probe.py'}"
 GUI_PROBE_APP = "gui_probe.py"
 # gui_probe.py paints its Animation Target button #1f5f9f, TARGET_WIDTH/HEIGHT
 # are set_size_request minima: the homogeneous grid stretches the rendered

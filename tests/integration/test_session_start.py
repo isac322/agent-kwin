@@ -22,6 +22,7 @@ from _asserts import frame_png
 from host_desktop import service_dir
 from session_harness import live_kwin
 from test_screen_capture_visual import kwin_screens
+from visual_harness import captures_virtual_outputs
 
 from driver.core import SESSION_RUNNING_TEXT, AutomationEngine
 from driver.models import NO_RETENTION, Locator, Retention, ScreenSize, SessionInfo, Wait
@@ -31,7 +32,6 @@ if TYPE_CHECKING:
 
 A11Y_BUS_NAME = "org.a11y.Bus"
 PROCESS_TIMEOUT_S = 10.0
-SCREENSHOT_OPT_IN = "KWIN_MCP_E2E_SCREENSHOT"
 # Every process a virtual session's startup can spawn (matched on argv[0]'s basename,
 # since /proc/<pid>/comm truncates names to 15 bytes).
 SESSION_PROCESS_NAMES = frozenset(
@@ -211,13 +211,8 @@ def _a11y_bus_has_owner(engine: AutomationEngine) -> bool:
 
 
 def _assert_frame_size(engine: AutomationEngine, max_edge: int | None, size: ScreenSize) -> None:
-    """A full-workspace frame at the session size, or the container's known ScreenShot2 limit.
-
-    KWin's virtual backend never answers ScreenShot2 in a headless container, so
-    without the GPU-backed opt-in the capture must fail as a clean error and leave
-    the session running (the established behaviour of the 0.11 suite).
-    """
-    if os.environ.get(SCREENSHOT_OPT_IN) == "1":
+    """A full-workspace frame at the session size, or a clean error that leaves the session."""
+    if captures_virtual_outputs():
         frame = engine.screen_capture(max_edge=max_edge)
         assert (frame.width, frame.height) == (size.width, size.height), frame
         assert frame.coverage == "full", frame

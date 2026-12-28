@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from pydantic import BaseModel
 
 SCREEN_SIZE = (1280, 800)
-GUI_PROBE_COMMAND = "python3 /app/tests/e2e/gui_probe.py"
+GUI_PROBE_COMMAND = "python3 /app/tests/support/gui_probe.py"
 GUI_PROBE_ACCESSIBILITY_SELECTOR = "gui_probe.py"
 GUI_PROBE_WINDOW_SELECTOR = "gui_probe.py"
 GUI_PROBE_VISIBLE_NAME = "GUI Probe"

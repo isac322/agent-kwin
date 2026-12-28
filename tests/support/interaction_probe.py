@@ -61,7 +61,7 @@ _MODIFIERS: Final = (
     (Gdk.ModifierType.HYPER_MASK, "hyper"),
 )
 _MODIFIER_ORDER: Final = tuple(name for _, name in _MODIFIERS)
-# The modifiers the 0.11 goldens record in ``mods`` (tests/e2e/golden/README.md).
+# The modifiers the 0.11 goldens record in ``mods`` (tests/support/golden/README.md).
 _GOLDEN_MODIFIERS: Final = frozenset({"shift", "ctrl", "alt", "super", "meta"})
 # Width cap (characters) of the raw-event labels; shorter than any of their texts.
 _RAW_LABEL_CHARS: Final = 20
@@ -287,7 +287,7 @@ class RawEventRecorder:
         return slot
 
     def _record(self, event: Gdk.Event) -> None:
-        """Log one event in the schema of tests/e2e/golden/README.md plus timing extras.
+        """Log one event in the schema of tests/support/golden/README.md plus timing extras.
 
         Core fields per kind match the 0.11 goldens: ``kind``, ``button``/``key``,
         probe-local rounded ``x``/``y``, ``mods`` (modifiers held before the

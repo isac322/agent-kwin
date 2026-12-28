@@ -2,7 +2,7 @@
 
 The oracle for every injected-input test is ``interaction_probe.py``: it logs every
 raw pointer, key, scroll and touch event to ``KWIN_MCP_PROBE_EVENT_LOG`` (one JSON
-line per event, see ``tests/e2e/golden/README.md``) before GTK dispatches it, and
+line per event, see ``tests/support/golden/README.md``) before GTK dispatches it, and
 publishes ``hold_status:``/``key_log:``/``raw_events:``/``click_status:``/
 ``drag_status:``/``zoom_status:``/``horizontal_scroll:`` status labels over AT-SPI.
 
@@ -42,6 +42,7 @@ API (all coordinates are global logical px unless named ``local``):
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
@@ -63,9 +64,9 @@ if TYPE_CHECKING:
     from driver.core import AutomationEngine
     from driver.models import UIElement
 
-E2E_DIR: Final = Path(__file__).resolve().parent
-GOLDEN_DIR: Final = E2E_DIR / "golden"
-PROBE_SCRIPT: Final = E2E_DIR / "interaction_probe.py"
+SUPPORT: Final = Path(__file__).resolve().parent
+GOLDEN_DIR: Final = SUPPORT / "golden"
+PROBE_SCRIPT: Final = SUPPORT / "interaction_probe.py"
 PROBE_COMMAND: Final = f"python3 {PROBE_SCRIPT}"
 PROBE_APP: Final = "interaction_probe.py"
 PROBE_ENV: Final[dict[str, str]] = {
@@ -259,7 +260,8 @@ class Probe:
     log_path: Path
     dbus_address: str
     window_id: str = ""
-    origin: tuple[int, int] = (0, 0)
+    # KWin centres a window of an odd size on half a pixel.
+    origin: tuple[float, float] = (0, 0)
     _oracle: KWinOracle | None = dc_field(default=None, repr=False)
 
     @classmethod
@@ -288,18 +290,18 @@ class Probe:
             self._oracle = KWinOracle(self.dbus_address)
         return self._oracle
 
-    def refresh_origin(self) -> tuple[int, int]:
+    def refresh_origin(self) -> tuple[float, float]:
         window = self.oracle().window(self.window_id)
         assert window is not None and window.client is not None, window
-        x, y, _, _ = window.client.as_ints()
-        self.origin = (x, y)
+        self.origin = (window.client.x, window.client.y)
         return self.origin
 
     def to_global(self, lx: int, ly: int) -> Point:
-        return Point(x=self.origin[0] + lx, y=self.origin[1] + ly)
+        """The point that the probe logs as ``(lx, ly)``: it cuts off fractions."""
+        return Point(x=math.ceil(self.origin[0] + lx), y=math.ceil(self.origin[1] + ly))
 
     def to_local(self, x: int, y: int) -> tuple[int, int]:
-        return x - self.origin[0], y - self.origin[1]
+        return math.floor(x - self.origin[0]), math.floor(y - self.origin[1])
 
     # events
 

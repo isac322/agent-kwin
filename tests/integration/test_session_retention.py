@@ -35,6 +35,7 @@ from test_exit_cleanup_virtual import (
     _stdout,
     _structured,
 )
+from visual_harness import captures_virtual_outputs
 
 from driver.models import Retention
 
@@ -46,7 +47,6 @@ if TYPE_CHECKING:
     from driver.models import AppLaunchResult, SessionInfo
 
 PROCESS_EXIT_TIMEOUT_SECONDS = 5.0
-SCREENSHOT_OPT_IN = "KWIN_MCP_E2E_SCREENSHOT"
 XDG_HOME_DIRECTORIES = (
     Path(".config"),
     Path(".local/share"),
@@ -60,11 +60,6 @@ HOST_HOME_RETENTION_ERROR = (
 SERIALIZED_OUTCOME = (
     "agent-kwin: exit cleanup: serialized session_stop path (completed on the tool thread)"
 )
-
-
-def _capture_enabled() -> bool:
-    """Whether frame capture is expected to work (KWin's virtual backend never answers)."""
-    return os.environ.get(SCREENSHOT_OPT_IN) == "1"
 
 
 def _wait_for_app_log(engine: AutomationEngine, pid: int, expected: list[str]) -> list[str]:
@@ -285,7 +280,7 @@ def test_retention_matrix_on_stop(
         launched = launch("printf matrix-payload")
         assert _wait_for_app_log(engine, launched.pid, ["matrix-payload"]) == ["matrix-payload"]
         artifacts = [Path(launched.log_path)]
-        if _capture_enabled():
+        if captures_virtual_outputs():
             frame = engine.screen_capture()
             assert Path(frame.path).parent == artifacts_dir, frame
             artifacts.append(Path(frame.path))
@@ -372,7 +367,7 @@ def test_live_artifacts_retention(engine: AutomationEngine) -> None:
             launched = engine.app_launch("printf live-retained")
             assert _wait_for_app_log(engine, launched.pid, ["live-retained"]) == ["live-retained"]
             artifacts = [Path(launched.log_path)]
-            if _capture_enabled():
+            if captures_virtual_outputs():
                 frame = engine.screen_capture()
                 frame_path = Path(frame.path)
                 assert frame_path.parent == artifacts_dir, frame

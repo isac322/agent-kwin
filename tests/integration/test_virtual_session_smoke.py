@@ -16,9 +16,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 from _asserts import CoordinateSpace, coordinate_spaces, frame_png
-from _suite_policy import VIRTUAL_SCREENSHOT_SKIP_PREFIX
+from _suite_policy import CAPTURE_SKIP_PREFIX
 from PIL import Image, ImageChops
-from visual_harness import nested_visual_kwin, requires_native_capture, spectacle_oracle
+from visual_harness import (
+    captures_virtual_outputs,
+    nested_visual_kwin,
+    requires_native_capture,
+    spectacle_oracle,
+)
 
 from driver.models import Locator, Wait
 
@@ -27,7 +32,6 @@ if TYPE_CHECKING:
 
 MIN_SCREENSHOT_BYTES = 10_000
 SCREENSHOT_SERVICE = "org.kde.KWin.ScreenShot2"
-SCREENSHOT_OPT_IN = "KWIN_MCP_E2E_SCREENSHOT"
 KEY_SEND_ATTEMPTS = 5
 
 
@@ -103,15 +107,13 @@ def test_visual_session_accessibility_ignores_inherited_display(
             engine.session_stop()
 
 
-@pytest.mark.skipif(
-    os.environ.get(SCREENSHOT_OPT_IN) != "1",
-    reason=f"{VIRTUAL_SCREENSHOT_SKIP_PREFIX}: exercise real virtual ScreenShot2 PNG capture",
-)
 def test_screen_capture_exact_virtual_backend(
     kcalc_session: AutomationEngine,
     screen_size: tuple[int, int],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    if not captures_virtual_outputs():
+        pytest.skip(CAPTURE_SKIP_PREFIX)
     monkeypatch.setenv("DISPLAY", "")
     monkeypatch.setenv("AGENT_KWIN_X11_SCREENSHOT", "0")
     bus_names = kcalc_session.dbus_call(
