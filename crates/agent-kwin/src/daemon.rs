@@ -775,4 +775,53 @@ mod tests {
             assert_eq!(serde_json::from_str::<Reply>(&line).unwrap(), reply);
         }
     }
+
+    /// Every completed call renews the timeout, a refused second start too, which replaces nothing.
+    #[tokio::test]
+    async fn a_used_session_keeps_its_first_idle_timeout() {
+        let dir = tempfile::tempdir().unwrap();
+        let unused = |activity: &Mutex<Activity>| {
+            lock(activity).last_call = Instant::now().checked_sub(Duration::from_secs(60)).unwrap();
+        };
+        let mut activity = Activity::new();
+        let idle_timeout = Some(Duration::from_secs(60));
+        activity.session = Some(Held { kind: Kind::Live, since: activity.born, idle_timeout });
+        let daemon = Arc::new(Daemon {
+            engine: EngineThread::spawn(0).unwrap(),
+            paths: paths_in(dir.path()),
+            socket: None,
+            activity: Arc::new(Mutex::new(activity)),
+            retired: AtomicBool::new(false),
+        });
+        let connect = |engine: &mut Engine| {
+            *engine = Engine::in_live_session("unix:path=/nonexistent");
+        };
+        daemon.engine.run(connect).await.unwrap();
+
+        for (tool, renews, answer) in [
+            (STATUS_REQUEST, false, r#""idle_s":60"#),
+            ("session_info", true, r#""ok":true"#),
+            ("session_start", true, "Session already running"),
+            ("app_log", true, r#""ok":false"#),
+        ] {
+            unused(&daemon.activity);
+            assert!(lock(&daemon.activity).expired(), "{tool}");
+            let request = Request {
+                tool: tool.into(),
+                arguments: Map::new(),
+                consent: Consent::Unsupported,
+                idle_timeout_s: Some(5),
+            };
+            let (mut client, server) = tokio::net::UnixStream::pair().unwrap();
+            client.write_all(encode(&request).as_bytes()).await.unwrap();
+            assert!(!serve_client(Arc::clone(&daemon), server).await, "{tool} ended the session");
+            let mut reply = String::new();
+            tokio::io::BufReader::new(client).read_line(&mut reply).await.unwrap();
+            assert!(reply.contains(answer), "{tool}: {reply}");
+
+            let activity = lock(&daemon.activity);
+            assert_eq!(activity.expired(), !renews, "{tool}");
+            assert_eq!(activity.status().idle_timeout_s, Some(60), "{tool}");
+        }
+    }
 }

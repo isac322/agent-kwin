@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 import shlex
 import signal
 import subprocess
@@ -14,6 +15,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import _syscall_trace
 import pytest
 from _asserts import wait_until
 from host_desktop import connect, interface, owner_pid
@@ -35,6 +37,7 @@ from session_support import (
     write_service,
 )
 
+from driver._binary import BINARY
 from driver.core import AutomationEngine, EngineError
 
 if TYPE_CHECKING:
@@ -66,8 +69,8 @@ class Services:
     """Service files whose programs record their start and then behave as told."""
 
     def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        self._directory = tmp_path / "services"
-        prepend_data_dir(monkeypatch, self._directory)
+        self.data_dir = tmp_path / "services"
+        prepend_data_dir(monkeypatch, self.data_dir)
         for role in SERVICES:
             self.write(role, 'exec "$@"')
 
@@ -78,16 +81,16 @@ class Services:
         command = next(
             line.removeprefix("Exec=") for line in real.splitlines() if line.startswith("Exec=")
         )
-        self._directory.mkdir(exist_ok=True)
-        program = self._directory / role
+        self.data_dir.mkdir(exist_ok=True)
+        program = self.data_dir / role
         started = f'echo "$$ ${{DBUS_STARTER_ADDRESS:+activated}}" >> {program}.started'
         program.write_text(f"#!/bin/bash\n{started}\n{then}\n")
         program.chmod(0o755)
-        write_service(self._directory, role, f"{program} {command}")
+        write_service(self.data_dir, role, f"{program} {command}")
 
     def starts(self, role: str) -> list[tuple[int, bool]]:
         """The pid of every start, and whether it was D-Bus that activated the service."""
-        record = self._directory / f"{role}.started"
+        record = self.data_dir / f"{role}.started"
         lines = record.read_text().splitlines() if record.exists() else []
         return [(int(line.split()[0]), "activated" in line) for line in lines]
 
@@ -191,6 +194,54 @@ def test_a_failed_direct_start_leaves_no_process(
     ((pid, _),) = services.starts(role)
     assert not Path(f"/proc/{pid}").exists()
     _assert_without_accessibility(engine, info)
+
+
+@pytest.mark.qa("QA-SES-028")
+def test_a_direct_start_reads_the_registry_file_after_the_launcher_started(
+    engine: AutomationEngine,
+    services: Services,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The command that was valid before must not run, and the launcher may not stay alone."""
+    registry = services.data_dir / "dbus-1" / SERVICES["registry"]
+    invalid = f"[D-BUS Service]\nName={registry.stem}\nExec=/bin/x unclosed'\n"
+    replace = f"printf %s {shlex.quote(invalid)} > {shlex.quote(str(registry))}"
+    services.write("launcher", f'{replace}\nexec "$@"')
+    monkeypatch.setenv(DIRECT_START, "1")
+    deny_activation(tmp_path, monkeypatch)
+    info = engine.session_start()
+    assert info.warnings == [f"{UNAVAILABLE}{DENIED}"]
+    # It ran, so both files were valid before.
+    ((launcher, _),) = services.starts("launcher")
+    assert registry.read_text() == invalid
+    assert services.starts("registry") == []
+    assert not Path(f"/proc/{launcher}").exists()
+    _assert_without_accessibility(engine, info)
+
+
+@pytest.mark.parametrize("denied", [False, True], ids=["activated", "started-directly"])
+def test_the_server_itself_never_touches_the_data_directories(
+    denied: bool, services: Services, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One on a dead network mount hangs whoever does. Its children have a time limit."""
+    monkeypatch.setenv(DIRECT_START, "1")
+    if denied:
+        deny_activation(tmp_path, monkeypatch)
+    # The server makes its directories here, which shows that the trace sees what it touches.
+    temporary, report = tmp_path / "server-tmp", tmp_path / "report.json"
+    temporary.mkdir()
+    monkeypatch.setenv("TMPDIR", str(temporary))
+    trace = (sys.executable, _syscall_trace.__file__, str(report), str(tmp_path), "-", "none")
+    with Server(*trace, BINARY, "mcp") as server:
+        info = server.session_start()
+        assert info.warnings == ([STARTED_DIRECTLY] if denied else [])
+        ((_, activated),) = services.starts("launcher")
+        assert activated != denied
+        server.leave()
+    accesses = [Path(path) for path in json.loads(report.read_text())["accesses"]]
+    assert Path(info.artifacts_dir) in accesses
+    assert not [path for path in accesses if path.is_relative_to(services.data_dir)]
 
 
 def test_a_working_activation_needs_no_direct_start(

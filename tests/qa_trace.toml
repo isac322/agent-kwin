@@ -3086,6 +3086,7 @@ file = "crates/agent-kwin/src/service_file.rs"
 test = "a_service_is_executed_without_a_shell"
 extra_tests = [
     "tests/integration/test_session_accessibility.py::test_the_exit_ends_a_stalled_direct_start",
+    "tests/integration/test_session_accessibility.py::test_a_direct_start_reads_the_registry_file_after_the_launcher_started",
 ]
 
 [items."QA-ELEM-045"]
