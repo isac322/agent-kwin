@@ -155,6 +155,7 @@ ENV SYSTEM_PACKAGES="\
         kwin \
         kwrite \
         libcap \
+        libglvnd-gles \
         libkscreen \
         mesa-dri-drivers \
         mesa-libEGL \
