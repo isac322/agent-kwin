@@ -205,8 +205,10 @@ def run(tracer: _Tracer, argv: list[str]) -> int:
             # Otherwise the SIGSTOP every new thread begins with.
             known.add(pid)
             _ptrace(_SYSCALL, pid, 0, deliver)
-        except (ProcessLookupError, FileNotFoundError):
-            continue  # Killed by another thread's exit; its wait status follows.
+        except (ProcessLookupError, FileNotFoundError, PermissionError):
+            # Killed by another thread's exit; its wait status follows. Until then, newer kernels
+            # deny access to its files.
+            continue
 
 
 def main() -> int:

@@ -161,6 +161,9 @@ class TestPasteHelper:
             source.stdin.write(b"COUNT\n")
             helper.copy()
             assert source.stdout.readline() == b"HELD application/x-held\n"
+            # Once KWin answers another client, it has closed its own end of the held pipe. A stopped
+            # KWin that still has it would keep the snapshot from ending.
+            assert offered_types(display) == set(prior)
             with stopped(group(live.process.pid)["kwin_wayland"]):
                 started = time.monotonic()
                 source.stdin.write(b"RELEASE\n")
