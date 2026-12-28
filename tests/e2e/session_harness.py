@@ -62,6 +62,33 @@ class LiveKWin:
         return self.oracle().wait_for_windows(predicate, timeout_s=timeout_s, interval_s=interval_s)
 
 
+def report_kwin_ready(wayland_display: str) -> str:
+    """Bash lines that print READY once ``$KWIN_PID`` can be used, or FAILED and exit.
+
+    KWin creates its socket first and takes ``org.kde.KWin`` later. The name is
+    enough for its other D-Bus objects, such as EIS: Qt holds calls back until
+    KWin's event loop runs, and KWin has exported them all by then.
+    """
+    return f"""\
+kwin_ready() {{
+    [ -S "$XDG_RUNTIME_DIR/{wayland_display}" ] &&
+        dbus-send --session --print-reply --dest=org.freedesktop.DBus \\
+            /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner \\
+            string:org.kde.KWin | grep -q 'boolean true'
+}}
+for _ in $(seq 1 300); do
+    kwin_ready && break
+    kill -0 "$KWIN_PID" 2>/dev/null || break
+    sleep 0.1
+done
+if ! kwin_ready; then
+    echo FAILED
+    exit 1
+fi
+echo READY
+"""
+
+
 def _stderr_excerpt(stderr_file: IO[bytes]) -> str:
     stderr_file.flush()
     stderr_file.seek(0)
@@ -112,17 +139,7 @@ env -u WAYLAND_DISPLAY -u QT_QPA_PLATFORM -u KDE_FULL_SESSION -u KDE_SESSION_VER
     kwin_wayland --virtual --no-lockscreen --width 1280 --height 800 \\
     --output-count {output_count} --socket {wayland_display} &
 KWIN_PID=$!
-for _ in $(seq 1 300); do
-    [ -S "$XDG_RUNTIME_DIR/{wayland_display}" ] && break
-    kill -0 "$KWIN_PID" 2>/dev/null || break
-    sleep 0.1
-done
-if [ ! -S "$XDG_RUNTIME_DIR/{wayland_display}" ]; then
-    echo FAILED
-    exit 1
-fi
-sleep 0.3
-echo READY
+{report_kwin_ready(wayland_display)}\
 wait "$KWIN_PID"
 """
     env = {

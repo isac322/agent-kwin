@@ -30,6 +30,7 @@ from session_harness import (
     _stderr_excerpt,
     _terminate_process_group,
     live_kwin,
+    report_kwin_ready,
 )
 
 from driver.core import AutomationEngine
@@ -154,17 +155,7 @@ env -u WAYLAND_DISPLAY -u QT_QPA_PLATFORM \\
 KWIN_PID=$!
 trap 'kill "$KWIN_PID" 2>/dev/null || true; wait "$KWIN_PID" 2>/dev/null || true' \\
     EXIT TERM INT HUP
-for _ in $(seq 1 300); do
-    [ -S "$XDG_RUNTIME_DIR/{wayland_display}" ] && break
-    kill -0 "$KWIN_PID" 2>/dev/null || break
-    sleep 0.1
-done
-if [ ! -S "$XDG_RUNTIME_DIR/{wayland_display}" ]; then
-    echo FAILED
-    exit 1
-fi
-sleep 0.3
-echo READY
+{report_kwin_ready(wayland_display)}\
 wait "$KWIN_PID"
 """
     env = {**os.environ, "XDG_SESSION_TYPE": "wayland"}

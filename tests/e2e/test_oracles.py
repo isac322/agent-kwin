@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -566,3 +567,56 @@ def test_interaction_probe_logs_a_known_injected_sequence(
     now_ns = time.clock_gettime_ns(time.CLOCK_REALTIME)
     for event in events:
         assert 0 < now_ns - int(str(event["real_ns"])) < 600 * 10**9, event
+
+
+# ── live_kwin ────────────────────────────────────────────────────────────
+
+
+def _early_socket_kwin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, then: str) -> None:
+    """Put a ``kwin_wayland`` first on PATH that creates its socket, then runs ``then``."""
+    stub = tmp_path / "kwin_wayland"
+    stub.write_text(
+        f"#!{sys.executable}\n"
+        "import os, socket, sys, time\n"
+        "name = sys.argv[sys.argv.index('--socket') + 1]\n"
+        "path = os.path.join(os.environ['XDG_RUNTIME_DIR'], name)\n"
+        "socket.socket(socket.AF_UNIX).bind(path)\n"
+        f"{then}\n"
+    )
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+
+
+def test_live_kwin_waits_for_the_bus_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """KWin takes org.kde.KWin after its socket exists; a test must not start in between (#242)."""
+    kwin = shutil.which("kwin_wayland")
+    assert kwin is not None
+    late_start = f"time.sleep(1)\nos.unlink(path)\nos.execv({kwin!r}, [{kwin!r}, *sys.argv[1:]])"
+    _early_socket_kwin(tmp_path, monkeypatch, late_start)
+    with live_kwin() as live:
+        reply = subprocess.run(
+            [
+                "dbus-send",
+                f"--bus={live.dbus_address}",
+                "--print-reply",
+                "--dest=org.freedesktop.DBus",
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus.NameHasOwner",
+                "string:org.kde.KWin",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        assert "boolean true" in reply
+
+
+def test_live_kwin_reports_a_kwin_that_dies_without_the_bus_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _early_socket_kwin(tmp_path, monkeypatch, "sys.exit('died after the socket')")
+    with (
+        pytest.raises(RuntimeError, match=r"ready=False, stderr=(?s:.*)died after the socket"),
+        live_kwin(),
+    ):
+        pass
