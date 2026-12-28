@@ -150,7 +150,7 @@ def test_remedy_table_and_difflib(server: Server) -> None:
             "screen_capture",
             {"screenshot_after_ms": [100]},
             "Unknown argument 'screenshot_after_ms' for screen_capture.\n"
-            "Valid arguments: region, max_edge, include_cursor.",
+            "Valid arguments: window, region, max_edge, include_cursor.",
         ),
         (
             "element_act",
