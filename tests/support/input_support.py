@@ -16,7 +16,7 @@ from dbus.lowlevel import SignalMessage
 from dbus.mainloop.glib import DBusGMainLoop
 from gi.repository import GLib
 from probe_session import POLL_S
-from session_harness import live_kwin, session_of
+from session_harness import live_kwin
 from visual_harness import set_output_scale
 
 if TYPE_CHECKING:
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from probe_session import Probe
     from session_harness import LiveKWin
 
-    from driver.core import AutomationEngine
+    from driver.models import SessionInfo
 
 # An X keycode, as GDK logs it, is the evdev keycode plus this.
 X_KEYCODE_OFFSET: Final = 8
@@ -39,7 +39,7 @@ _LAYOUT_SIGNAL_TIMEOUT_S: Final = 5.0
 
 def write_layouts(config: Path, layouts: str, options: str = "") -> None:
     """Make ``config`` an ``XDG_CONFIG_HOME`` whose Plasma keyboard settings are these."""
-    config.mkdir()
+    config.mkdir(exist_ok=True)
     (config / "kxkbrc").write_text(
         f"[Layout]\nLayoutList={layouts}\nUse=true\nOptions={options}\nResetOldOptions=true\n"
     )
@@ -130,10 +130,9 @@ def replace_keyboard(probe: Probe) -> None:
         trigger.close()
 
 
-def replace_pointer(engine: AutomationEngine) -> None:
+def replace_pointer(session: SessionInfo, scale: float) -> None:
     """Rescale the output through KScreen: KWin replaces the absolute pointer and touch device."""
-    session = session_of(engine)
-    set_output_scale(session.dbus_address, session.wayland_socket, 1.25)
+    set_output_scale(session.dbus_address, session.wayland_socket, scale)
 
 
 # -- key events to text ------------------------------------------------------
