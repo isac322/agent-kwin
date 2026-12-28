@@ -487,71 +487,74 @@ title = "Empty locator = full lenient pre-order walk with tree header"
 priority = "P1"
 check = "test"
 file = "tests/integration/test_element_query.py"
-test = "test_empty_locator_is_full_tree_with_tree_header"
-extra_tests = []
+test = "test_empty_locator_is_the_whole_tree"
+extra_tests = ["crates/agent-kwin/src/a11y.rs::a_walk_is_one_filtered_pre_order_walk"]
 
 [items."QA-ELEM-002"]
 title = "max_depth: default 64 with query/role/states, else 15; <=0 = app nodes only; 1 = top-levels"
 priority = "P1"
 check = "test"
 file = "tests/integration/test_element_query.py"
-test = "test_max_depth_zero_returns_application_nodes_only"
-extra_tests = []
+test = "test_depth"
+extra_tests = ["crates/agent-kwin/src/a11y.rs::a_walk_counts_the_subtrees_below_its_depth"]
 
 [items."QA-ELEM-003"]
 title = "Locator.app case-insensitive substring of AT-SPI app name"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_element_query.py"
-test = "test_app_query_role_case_insensitive_states_exact_case_sensitive"
-extra_tests = []
+file = "crates/agent-kwin/src/a11y.rs"
+test = "locator_matching_rules"
+extra_tests = ["crates/agent-kwin/src/a11y.rs::a_walk_is_one_filtered_pre_order_walk"]
 
 [items."QA-ELEM-004"]
 title = "Locator.role exact (case-insensitive); non-matching nodes traversed"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_element_query.py"
-test = "test_role_exact_not_substring"
-extra_tests = []
+file = "crates/agent-kwin/src/a11y.rs"
+test = "locator_matching_rules"
+extra_tests = ["crates/agent-kwin/src/a11y.rs::a_walk_is_one_filtered_pre_order_walk"]
 
 [items."QA-ELEM-005"]
 title = "Locator.query ci substring of name/role/description; '' matches all"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_element_query.py"
-test = "test_query_substring_name_role_description"
+file = "crates/agent-kwin/src/a11y.rs"
+test = "locator_matching_rules"
 extra_tests = []
 
 [items."QA-ELEM-006"]
 title = "Locator.states all-must-hold, exact case-sensitive nicks; fields AND-ed"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_element_query.py"
-test = "test_states_exact_case_sensitive_and_fields_anded"
-extra_tests = []
+file = "crates/agent-kwin/src/a11y.rs"
+test = "locator_matching_rules"
+extra_tests = ["crates/agent-kwin/src/a11y.rs::unknown_states_are_refused_before_anything_is_read"]
 
 [items."QA-ELEM-007"]
 title = "Global rects; offscreen/unmapped -> rect null with unavailable reason"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_element_query.py"
-test = "test_global_rects_and_unavailable_reasons"
-extra_tests = []
+file = "tests/e2e/test_distro_elements.py"
+test = "test_gtk_application"
+extra_tests = [
+    "tests/e2e/test_distro_elements.py::test_window_on_another_desktop",
+    "crates/agent-kwin/src/a11y.rs::queries_and_old_refs_share_the_click_geometry_policy",
+]
 
 [items."QA-ELEM-008"]
 title = "text <=200 chars + '...', value/value_max, actions[]"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_element_query.py"
-test = "test_scrollbar_value_and_value_max"
-extra_tests = []
+file = "tests/e2e/test_distro_elements.py"
+test = "test_kde_text_editor"
+extra_tests = ["crates/agent-kwin/src/a11y.rs::text_is_cut_and_values_are_read_with_their_maximum"]
 
 [items."QA-ELEM-009"]
 title = "Element extras: ref, window_id, child_count, app"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_element_query.py"
-test = "test_elements_carry_window_id_matching_window_list"
+file = "tests/e2e/test_distro_elements.py"
+test = "test_qt_application"
 extra_tests = []
 
 # stale-name-scan: allow-begin
@@ -560,84 +563,83 @@ title = "max_depth=1 replaces list_windows: childless apps included, placeholder
 priority = "P1"
 check = "test"
 file = "tests/integration/test_element_query.py"
-test = "test_childless_apps_appear_with_child_count_zero"
-extra_tests = ["tests/integration/test_element_query.py::test_list_windows_superset_at_max_depth_one"]
+test = "test_empty_locator_is_the_whole_tree"
+extra_tests = ["crates/agent-kwin/src/models.rs::elements_render_and_serialize_like_pydantic"]
 # stale-name-scan: allow-end
 
 [items."QA-ELEM-011"]
 title = "Empty results: [] with 0.11 texts"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_element_query.py"
-test = "test_empty_results_texts"
+file = "crates/agent-kwin/src/models.rs"
+test = "elements_render_and_serialize_like_pydantic"
 extra_tests = []
 
 [items."QA-ELEM-012"]
 title = "ElementList header follows the call's own inputs; body always tree format (lossless superset)"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_a11y_text_formats.py"
-test = "test_tree_header_for_empty_locator"
-extra_tests = [
-    "tests/integration/test_a11y_text_formats.py::test_found_header_for_nonempty_locator_with_tree_body",
-    "tests/integration/test_a11y_text_formats.py::test_not_satisfied_first_line",
-]
+file = "crates/agent-kwin/src/models.rs"
+test = "element_headers_name_the_set_locator_fields"
+extra_tests = ["crates/agent-kwin/src/models.rs::elements_render_and_serialize_like_pydantic"]
 
 [items."QA-ELEM-013"]
 title = "wait present: satisfied after the app appears"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_element_query.py"
-test = "test_wait_present_satisfied"
-extra_tests = []
+file = "tests/e2e/test_distro_elements.py"
+test = "test_qt_application"
+extra_tests = ["crates/agent-kwin/src/a11y.rs::waits_report_presence_absence_and_timeouts_as_data"]
 
 [items."QA-ELEM-014"]
 title = "wait timeout is data: NOT SATISFIED prefix; elements = full-Locator matches at last poll"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_element_query.py"
-test = "test_wait_timeout_is_not_satisfied_data_not_error"
-extra_tests = []
+file = "crates/agent-kwin/src/a11y.rs"
+test = "waits_report_presence_absence_and_timeouts_as_data"
+extra_tests = ["crates/agent-kwin/src/models.rs::elements_render_and_serialize_like_pydantic"]
 
 [items."QA-ELEM-015"]
 title = "wait defaults 5000/200 ms"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_element_query.py"
-test = "test_wait_defaults"
-extra_tests = []
+file = "crates/agent-kwin/src/schema.rs"
+test = "omitted_arguments_take_the_published_defaults"
+extra_tests = ["crates/agent-kwin/src/a11y.rs::a_wait_pauses_between_its_polls"]
 
 [items."QA-ELEM-016"]
 title = "wait absent: satisfied when element disappears or is already absent"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_element_query.py"
-test = "test_wait_absent_after_window_closes"
-extra_tests = []
+file = "tests/e2e/test_distro_elements.py"
+test = "test_qt_application"
+extra_tests = ["crates/agent-kwin/src/a11y.rs::waits_report_presence_absence_and_timeouts_as_data"]
 
 [items."QA-ELEM-017"]
 title = "timeout_ms<=0 = poll once; negative timeout/poll interval accepted and clamped"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_elements_native.py"
-test = "test_wait_without_time_polls_exactly_once"
-extra_tests = ["tests/integration/test_elements_native.py::test_negative_poll_interval_does_not_spin"]
+file = "crates/agent-kwin/src/a11y.rs"
+test = "every_poll_snapshots_the_windows_before_and_after_its_walk"
+extra_tests = ["crates/agent-kwin/src/a11y.rs::a_wait_pauses_between_its_polls"]
 
 [items."QA-ELEM-018"]
 title = "Windows-changed re-poll within 1 s regardless of poll_interval"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_element_query.py"
-test = "test_windows_changed_repoll"
+file = "crates/agent-kwin/src/a11y.rs"
+test = "a_window_change_during_the_walk_is_repolled_until_mapped"
 extra_tests = []
 
 [items."QA-ELEM-019"]
 title = "Worker deadline timeout+30 s; hung worker abandoned and respawned"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_elements_native.py"
-test = "test_query_that_never_ends_fails_at_its_deadline"
-extra_tests = []
+file = "crates/agent-kwin/src/a11y.rs"
+test = "a_request_past_its_limit_leaves_its_connection"
+extra_tests = [
+    "tests/integration/test_element_connection.py::test_query_that_never_ends_fails_at_its_deadline",
+]
 
 [items."QA-ELEM-020"]
 title = "Wait progress heartbeat only when wait is set (0.25 s, 'Waiting for <query>')"
@@ -651,32 +653,32 @@ extra_tests = []
 title = "AT-SPI request retried once after 0.5 s"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_elements_native.py"
-test = "test_query_that_does_not_end_is_retried_on_a_new_connection"
+file = "crates/agent-kwin/src/a11y.rs"
+test = "a_request_past_its_limit_leaves_its_connection"
 extra_tests = ["crates/agent-kwin/src/a11y.rs::a_request_that_keeps_failing_is_retried_once"]
 
 [items."QA-ELEM-022"]
 title = "Worker respawn on a11y bus change bumps ref generation; old refs stale"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_elements_native.py"
-test = "test_accessibility_recovers_when_the_a11y_bus_restarts"
-extra_tests = []
+file = "tests/integration/test_element_connection.py"
+test = "test_restarted_accessibility_bus_is_followed"
+extra_tests = ["crates/agent-kwin/src/a11y.rs::a_new_accessibility_bus_gets_a_new_connection"]
 
 [items."QA-ELEM-023"]
 title = "Lenient walk skips unreadable nodes; strict act fails closed on the same tree"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_element_act.py"
-test = "test_strict_address_unchanged_resolver_depth64_fail_closed"
-extra_tests = []
+file = "crates/agent-kwin/src/a11y.rs"
+test = "a_strict_search_fails_closed_on_any_unreadable_element"
+extra_tests = ["crates/agent-kwin/src/a11y.rs::a_strict_search_fails_closed_below_depth_64"]
 
 [items."QA-ELEM-024"]
 title = "Element tools work on live and virtual sessions"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_element_query.py"
-test = "test_element_query_on_live_session"
+file = "tests/integration/test_element_connection.py"
+test = "test_accessibility_follows_the_next_session_after_a_crash"
 extra_tests = []
 
 [items."QA-ELEM-025"]
@@ -684,55 +686,57 @@ title = "Huge Locator and selector strings are safe"
 priority = "P2"
 check = "test"
 file = "tests/integration/test_element_query.py"
-test = "test_huge_locator_query"
+test = "test_huge_locator"
 extra_tests = []
 
 [items."QA-ELEM-026"]
 title = "element_act by ref presses kcalc 7"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_element_act.py"
-test = "test_act_by_ref_presses_kcalc_seven"
+file = "tests/e2e/test_distro_elements.py"
+test = "test_qt_application"
 extra_tests = []
 
 [items."QA-ELEM-027"]
 title = "strict candidates are (element, action) pairs (G11)"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_element_act.py"
-test = "test_zero_candidates_error_lists_exposed_actions"
+file = "crates/agent-kwin/src/a11y.rs"
+test = "refusals_list_the_exposed_actions"
 extra_tests = []
 
 [items."QA-ELEM-028"]
 title = "Action name ci exact; zero/ambiguous candidates list exposed actions"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_element_act.py"
-test = "test_action_name_ci_and_candidate_errors"
-extra_tests = []
+file = "crates/agent-kwin/src/a11y.rs"
+test = "refusals_list_the_exposed_actions"
+extra_tests = [
+    "crates/agent-kwin/src/a11y.rs::the_first_available_action_is_invoked_once_per_element",
+]
 
 [items."QA-ELEM-029"]
 title = "Unconfirmed dispatch is non-error 'may have run' (modal action)"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_element_act.py"
-test = "test_dispatch_confirmed_vs_sent_unconfirmed"
+file = "crates/agent-kwin/src/a11y.rs"
+test = "an_unconfirmed_dispatch_is_data_and_a_refused_one_an_error"
 extra_tests = []
 
 [items."QA-ELEM-030"]
 title = "App-reported failure is a ToolError (P*)"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_elements_native.py"
-test = "test_application_that_reports_failure_is_an_error"
+file = "crates/agent-kwin/src/a11y.rs"
+test = "an_unconfirmed_dispatch_is_data_and_a_refused_one_an_error"
 extra_tests = []
 
 [items."QA-ELEM-031"]
 title = "IPC failure after send: 'may still have run', never retried"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_elements_native.py"
-test = "test_connection_lost_after_the_action_was_sent_warns_it_may_have_run"
+file = "crates/agent-kwin/src/a11y.rs"
+test = "an_action_is_never_repeated_when_the_connection_is_lost"
 extra_tests = [
     "crates/agent-kwin/src/a11y.rs::an_unconfirmed_dispatch_is_data_and_a_refused_one_an_error",
 ]
@@ -741,56 +745,58 @@ extra_tests = [
 title = "Ref role change invalidates; name change tolerated"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_element_refs.py"
-test = "test_ref_whose_role_changed_is_rejected"
-extra_tests = ["tests/integration/test_element_refs.py::test_ref_whose_role_changed_in_place_is_rejected"]
+file = "crates/agent-kwin/src/a11y.rs"
+test = "refs_follow_the_element_until_it_is_another_one"
+extra_tests = []
 
 [items."QA-ELEM-033"]
 title = "Ref from a killed worker is rejected, never resolved to a new object"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_elements_native.py"
-test = "test_lost_connection_is_replaced_and_its_refs_are_stale"
+file = "crates/agent-kwin/src/a11y.rs"
+test = "a_lost_connection_is_replaced_and_its_refs_are_stale"
 extra_tests = []
 
 [items."QA-ELEM-034"]
 title = "Ref minted in session A is stale in session B; worker torn down at stop"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_elements_native.py"
-test = "test_new_session_starts_a_new_ref_generation"
+file = "tests/integration/test_element_connection.py"
+test = "test_refs_end_with_their_session"
 extra_tests = []
 
 [items."QA-ELEM-035"]
 title = "Retry-triggered worker replacement inside one call bumps gen"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_elements_native.py"
-test = "test_query_that_does_not_end_is_retried_on_a_new_connection"
+file = "crates/agent-kwin/src/a11y.rs"
+test = "a_request_past_its_limit_leaves_its_connection"
 extra_tests = []
 
 [items."QA-ELEM-036"]
 title = "Destroyed element: stale/defunct error before any input"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_element_refs.py"
-test = "test_destroyed_element_ref_errors_before_input"
-extra_tests = []
+file = "tests/e2e/test_distro_elements.py"
+test = "test_destroyed_element"
+extra_tests = [
+    "crates/agent-kwin/src/a11y.rs::refs_of_a_destroyed_element_stay_dead_when_its_path_is_reused",
+]
 
 [items."QA-ELEM-037"]
 title = "Ref from a window closed and reopened with the same caption is stale"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_element_refs.py"
-test = "test_ref_after_window_reopen_is_stale"
+file = "crates/agent-kwin/src/a11y.rs"
+test = "refs_of_a_destroyed_element_stay_dead_when_its_path_is_reused"
 extra_tests = []
 
 [items."QA-ELEM-038"]
 title = "LRU eviction at 4097 refs"
 priority = "P2"
 check = "test"
-file = "tests/integration/test_element_refs.py"
-test = "test_lru_eviction_at_4097"
+file = "crates/agent-kwin/src/a11y.rs"
+test = "the_least_recently_used_ref_is_evicted"
 extra_tests = []
 
 [items."QA-ELEM-039"]
@@ -1102,7 +1108,7 @@ title = "ElementPoint target re-reads the live rect centre + offset"
 priority = "P0"
 check = "test"
 file = "tests/integration/test_element_refs.py"
-test = "test_element_point_offset_dx_dy_hits_neighbour"
+test = "test_offsets_count_from_the_live_centre"
 extra_tests = []
 
 [items."QA-INP-008"]
@@ -1110,7 +1116,7 @@ title = "ElementPoint on rect=null errors with the unavailable reason, no input"
 priority = "P1"
 check = "test"
 file = "tests/integration/test_element_refs.py"
-test = "test_ref_with_null_rect_as_target_is_error_quoting_unavailable"
+test = "test_element_without_a_position_gets_no_input"
 extra_tests = []
 
 [items."QA-INP-009"]
@@ -2994,11 +3000,9 @@ extra_tests = [
 title = "Exact accessible-name matching mode and fallback actions on element_act"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_element_act.py"
-test = "test_element_act_exact_match_on_kcalc"
-extra_tests = [
-    "tests/integration/test_elements_native.py::test_unavailable_first_action_falls_back_on_kcalc",
-]
+file = "crates/agent-kwin/src/a11y.rs"
+test = "name_modes_filter_the_walk"
+extra_tests = ["crates/agent-kwin/src/a11y.rs::a_fallback_reports_the_action_it_invoked"]
 
 [items."QA-CLI-009"]
 title = "CLI boolean parsing strictness: accepts only true/false, yes/no, 1/0; rejects unknown literals"
