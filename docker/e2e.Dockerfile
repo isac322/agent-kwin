@@ -338,7 +338,7 @@ USER tester
 CMD ["/opt/kwin-mcp-venv/bin/python", "-m", "pytest", "tests/e2e"]
 
 FROM environment AS runtime
-COPY docker/e2e-environment.py docker/kwin-mcp-smoke.py ./docker/
+COPY docker/e2e-environment.py ./docker/
 COPY pyproject.toml ./
 COPY tests/ ./tests/
 # The last step, so that the environment is fetched while the program compiles.

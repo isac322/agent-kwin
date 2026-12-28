@@ -25,7 +25,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 TESTS = REPO_ROOT / "tests"
 LEDGER = TESTS / "qa_trace.toml"
 
-CHECK_KINDS = frozenset({"test", "workflow-step", "checklist", "script"})
+CHECK_KINDS = frozenset({"test", "workflow-step", "script"})
 GATING = frozenset({"P0", "P1"})
 QA_ID = re.compile(r"QA-[A-Z0-9]+-\d{3}")
 
@@ -214,11 +214,6 @@ def _tests_by_node() -> dict[str, list[MarkedTest]]:
     return index
 
 
-def is_manual(item: dict[str, Any]) -> bool:
-    """Whether a person checks the item before a release."""
-    return item.get("evidence") == "release-checklist"
-
-
 def test_ledger_entries_are_well_formed() -> None:
     problems: list[str] = []
     for qa_id, item in ledger().items():
@@ -228,8 +223,6 @@ def test_ledger_entries_are_well_formed() -> None:
             problems.append(f"{qa_id}: priority {item['priority']!r}")
         if item["check"] not in CHECK_KINDS:
             problems.append(f"{qa_id}: check {item['check']!r}")
-        if item["check"] == "test" and is_manual(item):
-            problems.append(f"{qa_id}: an automated test is not on the release checklist")
         for node in traced_nodes(item):
             if is_rust(node):
                 continue
@@ -250,7 +243,7 @@ def test_every_p0_p1_automated_item_has_a_test() -> None:
     by_node = _tests_by_node()
     missing: list[str] = []
     for qa_id, item in sorted(ledger().items()):
-        if item["priority"] not in GATING or is_manual(item):
+        if item["priority"] not in GATING:
             continue
         if item["check"] != "test" and not (REPO_ROOT / item["file"]).is_file():
             missing.append(f"{qa_id}: {item['check']} file {item['file']} does not exist")

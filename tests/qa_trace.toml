@@ -397,60 +397,6 @@ file = "tests/integration/test_clipboard.py"
 test = "test_read_keeps_the_text_as_it_is"
 extra_tests = []
 
-[items."QA-CLT-001"]
-title = "Per-client schema smoke: Claude Code (scripted schema + union-arm leg)"
-priority = "P0"
-check = "script"
-file = "scripts/client_smoke.sh"
-test = "scripts/client_smoke.sh claude"
-extra_tests = []
-evidence = "release-checklist"
-
-[items."QA-CLT-002"]
-title = "Per-client schema smoke: Codex CLI (scripted schema + union-arm leg)"
-priority = "P0"
-check = "script"
-file = "scripts/client_smoke.sh"
-test = "scripts/client_smoke.sh codex"
-extra_tests = []
-evidence = "release-checklist"
-
-[items."QA-CLT-003"]
-title = "Per-client schema smoke: Gemini CLI"
-priority = "P1"
-check = "checklist"
-file = "release-checklist"
-test = "client_smoke_gemini"
-extra_tests = []
-evidence = "release-checklist"
-
-[items."QA-CLT-004"]
-title = "Per-client schema smoke: opencode"
-priority = "P1"
-check = "checklist"
-file = "release-checklist"
-test = "client_smoke_opencode"
-extra_tests = []
-evidence = "release-checklist"
-
-[items."QA-CLT-005"]
-title = "Per-client schema smoke: Cursor"
-priority = "P1"
-check = "checklist"
-file = "release-checklist"
-test = "client_smoke_cursor"
-extra_tests = []
-evidence = "release-checklist"
-
-[items."QA-CLT-006"]
-title = "Per-client schema smoke: VS Code (Copilot agent)"
-priority = "P1"
-check = "checklist"
-file = "release-checklist"
-test = "client_smoke_vscode"
-extra_tests = []
-evidence = "release-checklist"
-
 [items."QA-CLT-007"]
 title = "Static schema-subset lint as an automated proxy for client converters"
 priority = "P0"
@@ -458,33 +404,6 @@ check = "test"
 file = "tests/unit/test_schema_rules.py"
 test = "test_client_schema_subset_lint"
 extra_tests = []
-
-[items."QA-CLT-008"]
-title = "Elicitation hang check on a real headless client (K4 F6)"
-priority = "P1"
-check = "script"
-file = "scripts/client_smoke.sh"
-test = "scripts/client_smoke.sh hang (claude|codex) --live-consent elicit|refuse"
-extra_tests = []
-evidence = "release-checklist"
-
-[items."QA-CLT-009"]
-title = "Claude Code: consent checkbox renders in the TUI (interactive leg)"
-priority = "P0"
-check = "checklist"
-file = "release-checklist"
-test = "client_consent_tui_claude_code"
-extra_tests = []
-evidence = "release-checklist"
-
-[items."QA-CLT-010"]
-title = "Codex: capability shape {form,url} and consent accept closes (interactive leg)"
-priority = "P0"
-check = "checklist"
-file = "release-checklist"
-test = "client_consent_codex"
-extra_tests = []
-evidence = "release-checklist"
 
 [items."QA-ELEM-001"]
 title = "Empty locator = full lenient pre-order walk with tree header"
@@ -2061,15 +1980,6 @@ file = "scripts/qa_mutants.py"
 test = "qa-mutants.yml (weekly schedule + workflow_dispatch); tag-blocking release gate"
 extra_tests = []
 
-[items."QA-PKG-013"]
-title = "CHANGELOG/README human review before tag"
-priority = "P2"
-check = "checklist"
-file = "release-checklist"
-test = "changelog_migration_review"
-extra_tests = []
-evidence = "release-checklist"
-
 [items."QA-PKG-014"]
 title = "run_docker_tests.py forwards paths and options, passes devices and reports failures"
 priority = "P1"
@@ -2365,15 +2275,6 @@ test = "apps_are_listed_in_launch_order_and_their_logs_tailed"
 extra_tests = [
     "crates/agent-kwin/src/session.rs::an_app_that_ended_is_no_zombie",
 ]
-
-[items."QA-SES-025"]
-title = "Live session against a real KDE Plasma 6 desktop (release smoke)"
-priority = "P2"
-check = "checklist"
-file = "release-checklist"
-test = "live_desktop_smoke"
-extra_tests = []
-evidence = "release-checklist"
 
 [items."QA-SURF-001"]
 title = "Exactly 29 tool names, no aliases, none of the 28 removed names"

@@ -188,7 +188,6 @@ crates/agent-kwin/               # The program: MCP server, one-shot commands, R
 docker/
   +-- e2e.Dockerfile             # Test images of all distributions, and the wheels
   +-- e2e-environment.py         # Prints what an image contains, for environment.json
-  +-- kwin-mcp-smoke.py          # A live-desktop stand-in for scripts/client_smoke.sh
   +-- README.md                  # Image stages, devices and CI workflows
 scripts/
   +-- run_docker_tests.py        # Builds a test image and shares the tests among containers
