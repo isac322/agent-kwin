@@ -32,6 +32,7 @@ from gi.repository import Atspi, GLib
 request = json.loads(sys.argv[1])
 app_filter = request["app"].lower()
 max_depth = request["max_depth"]
+role = request["role"]
 out = []
 
 
@@ -90,14 +91,26 @@ def node(accessible, app_name, pid, path, depth):
 
 
 def walk(accessible, app_name, pid, path, depth):
-    entry = node(accessible, app_name, pid, path, depth)
-    out.append(entry)
+    if role:
+        # Most of a walk is reading details, so read only those that were asked for.
+        try:
+            found, child_count = accessible.get_role_name() == role, accessible.get_child_count()
+        except GLib.Error:
+            return
+        entry = {"error": None, "child_count": child_count}
+        if found:
+            out.append(node(accessible, app_name, pid, path, depth))
+    else:
+        entry = node(accessible, app_name, pid, path, depth)
+        out.append(entry)
     if entry["error"] is not None or depth >= max_depth:
         return
     for index in range(entry["child_count"]):
         try:
             child = accessible.get_child_at_index(index)
         except GLib.Error as exc:
+            if role:
+                continue
             out.append({**entry, "path": [*path, index], "depth": depth + 1, "error": str(exc)})
             continue
         if child is not None:
@@ -199,13 +212,16 @@ class AtspiOracle:
         self._dbus_address = dbus_address
         self._timeout_s = timeout_s
 
-    def walk(self, app: str = "", max_depth: int = 64) -> list[AtspiNode]:
-        """Pre-order walk of every application whose name contains ``app`` (case-insensitive)."""
+    def walk(self, app: str = "", max_depth: int = 64, role: str | None = None) -> list[AtspiNode]:
+        """Pre-order walk of every application whose name contains ``app`` (case-insensitive).
+
+        With ``role``, only the readable nodes of that role, which is much faster.
+        """
         env = {**os.environ, "DBUS_SESSION_BUS_ADDRESS": self._dbus_address}
         # The a11y bus must be the one this session bus announces, not one
         # inherited from the test runner's own environment.
         env.pop("AT_SPI_BUS_ADDRESS", None)
-        request = json.dumps({"app": app, "max_depth": max_depth})
+        request = json.dumps({"app": app, "max_depth": max_depth, "role": role})
         try:
             result = subprocess.run(
                 [sys.executable, "-c", _WALKER, request],
@@ -243,10 +259,9 @@ class AtspiOracle:
         """Nodes matching every given filter: exact ``name``, substring, exact ``role``."""
         return [
             node
-            for node in self.walk(app, max_depth)
+            for node in self.walk(app, max_depth, role)
             if (name is None or node.name == name)
             and (name_contains is None or (node.name is not None and name_contains in node.name))
-            and (role is None or node.role == role)
         ]
 
     def wait_for(
