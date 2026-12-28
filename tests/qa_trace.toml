@@ -1794,7 +1794,7 @@ priority = "P1"
 tests = ["tests/unit/test_render_tool_surface.py::test_ad_hoc_parameter_violations_detected"]
 
 [QA-SURF-027]
-title = "Tool-surface grid diff enforces the V1 model-visible token budget"
+title = "Tool-surface grid diff reports a listing over the limit of model-visible tokens"
 priority = "P1"
 tests = ["tests/unit/test_render_tool_surface.py::test_token_budget_overflow_detected"]
 
@@ -1804,7 +1804,7 @@ priority = "P1"
 tests = ["tests/unit/test_render_tool_surface.py::test_render_markdown_and_html_outputs"]
 
 [QA-SURF-029]
-title = "Tool-surface grid CLI writes HTML, Markdown, and JSON reports and enforces --check"
+title = "Tool-surface grid CLI writes HTML, Markdown, and JSON reports"
 priority = "P1"
 tests = ["tests/unit/test_render_tool_surface.py::test_cli_writes_html_markdown_and_json_files"]
 

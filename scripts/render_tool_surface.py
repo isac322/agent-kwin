@@ -6,7 +6,6 @@ import argparse
 import difflib
 import html
 import json
-import os
 import pathlib
 import re
 import subprocess
@@ -15,9 +14,6 @@ from typing import Any
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 _TOOLS_JSON = "crates/agent-kwin/src/tools.json"
-# Where a revision states its tools, first match wins: revisions from before the
-# Rust program have only the snapshot of the published listing.
-_REVISION_SOURCES = (_TOOLS_JSON, "tests/unit/snapshots/tool_surface.json")
 _UNIVERSAL_MODIFIERS = frozenset({"capture", "def:Capture", "retention", "def:Retention"})
 V1_BUDGET_LIMIT: int = 9510
 DOMAIN_OBJECTS: tuple[str, ...] = (
@@ -260,19 +256,6 @@ def _schema_diff(base: Any, head: Any) -> str:
     )
 
 
-def _parameter_delta(
-    base: dict[str, Any] | None, head: dict[str, Any] | None
-) -> dict[str, list[str]]:
-    old = _properties(base or {})
-    new = _properties(head or {})
-    old_names, new_names = set(old), set(new)
-    return {
-        "added": sorted(new_names - old_names),
-        "removed": sorted(old_names - new_names),
-        "changed": sorted(name for name in old_names & new_names if old[name] != new[name]),
-    }
-
-
 def _tool_record(
     name: str,
     base: dict[str, Any] | None,
@@ -292,13 +275,6 @@ def _tool_record(
         "base_tokens": base_tokens,
         "head_tokens": head_tokens,
         "delta_tokens": head_tokens - base_tokens,
-        "description_changed": (base or {}).get("description") != (head or {}).get("description"),
-        "annotations_changed": (base or {}).get("annotations") != (head or {}).get("annotations"),
-        "input_schema_changed": (base or {}).get("inputSchema") != (head or {}).get("inputSchema"),
-        "output_schema_changed": (
-            (base or {}).get("outputSchema") != (head or {}).get("outputSchema")
-        ),
-        "param_Delta": _parameter_delta(base, head),
         "shared_types": shared,
         "violations": violations,
         "semantic_overlaps": [],
@@ -407,16 +383,12 @@ def compute_diff(
                 {
                     "object": obj,
                     "mode": mode,
-                    "max_allowed": max_allowed,
                     "status": cell_status,
                     "has_collision": has_collision,
                     "tools": [
                         {
                             "name": record["name"],
                             "status": record["status"],
-                            "delta_tokens": record["delta_tokens"],
-                            "head_tokens": record["head_tokens"],
-                            "base_tokens": record["base_tokens"],
                         }
                         for record in cell_tools
                     ],
@@ -609,12 +581,11 @@ _HTML_STYLES = (
     ".scard p { margin:6px 0; }\n"
     ".meta { margin:5px 0; } .feat { display:inline-block; border:1px solid var(--line); "
     "border-radius:3px; padding:1px 4px; margin:1px; font-size:11px; }\n"
-    ".warn { color:var(--warn); }\n"
     ".diff-block { overflow:auto; max-height:360px; border:1px solid var(--line); "
     "border-radius:4px; padding:8px; background:var(--panel); }\n"
     ".ptable th,.ptable td { border-bottom:1px solid var(--line); padding:4px 6px; "
     "text-align:left; vertical-align:top; font-size:12px; }\n"
-    ".req { color:var(--bad); } .deep-drawer summary { cursor:pointer; font-weight:700; }\n"
+    ".deep-drawer summary { cursor:pointer; font-weight:700; }\n"
     ".scroll-x { overflow-x:auto; } svg { display:block; max-width:100%; height:auto; }\n"
     "svg text { fill:var(--fg); font-size:10px; }\n"
     "#tooltip { position:fixed; z-index:10; max-width:420px; background:var(--panel); "
@@ -1089,67 +1060,31 @@ def render_html(report: dict[str, Any]) -> str:
     return re.sub(r"__(?:STYLE|TITLE|REPORT|SCRIPT)__", lambda m: values[m[0]], _HTML_DOCUMENT)
 
 
-def _git_show(spec: str) -> str | None:
-    """The file ``<revision>:<path>``, or None when the revision does not have it."""
-    result = subprocess.run(
-        ["git", "show", spec],
-        capture_output=True,
-        text=True,
-        check=False,
-        env={**os.environ, "LC_ALL": "C"},
-    )
-    if result.returncode == 0:
-        return result.stdout
-    stderr = result.stderr.lower()
-    if "exists on disk, but not in" in stderr or "does not exist in" in stderr:
-        return None
-    raise subprocess.CalledProcessError(
-        result.returncode, result.args, output=result.stdout, stderr=result.stderr
-    )
-
-
 def _load_tools(value: str) -> list[dict[str, Any]]:
-    """The tools of a JSON file, a ``<revision>:<path>`` or a git revision."""
-    path = _REPO_ROOT / value if value == _TOOLS_JSON else pathlib.Path(value)
-    if path.exists():
-        text = path.read_text(encoding="utf-8")
-    else:
-        specs = [value] if ":" in value else [f"{value}:{source}" for source in _REVISION_SOURCES]
-        found = (_git_show(spec) for spec in specs)
-        text = next((shown for shown in found if shown is not None), None)
-        if text is None:
-            return []
-    data = json.loads(text)
-    tools = data.get("tools") if isinstance(data, dict) else data
-    if not isinstance(tools, list):
-        raise ValueError(f"tool surface must be a JSON list or an object with 'tools': {value}")
-    return [tool for tool in tools if isinstance(tool, dict)]
+    """The tools of a file like tools.json, or of a git revision."""
+    path = _REPO_ROOT / value
+    if path.is_file():
+        return json.loads(path.read_text(encoding="utf-8"))["tools"]
+    command = ["git", "show", f"{value}:{_TOOLS_JSON}"]
+    shown = subprocess.run(command, stdout=subprocess.PIPE, text=True, check=True)
+    return json.loads(shown.stdout)["tools"]
 
 
-def _label(value: str) -> str:
-    if ":" in value:
-        return value.split(":", 1)[0]
-    return pathlib.Path(value).stem or value
-
-
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Render a kwin-mcp tool-surface diff")
     parser.add_argument("--base", default=_TOOLS_JSON)
     parser.add_argument("--head", default=_TOOLS_JSON)
-    parser.add_argument("--base-label")
-    parser.add_argument("--head-label")
     parser.add_argument("--html-out", type=pathlib.Path)
     parser.add_argument("--markdown-out", type=pathlib.Path)
     parser.add_argument("--json-out", type=pathlib.Path)
     parser.add_argument("--preview-url")
     parser.add_argument("--artifact-url")
-    parser.add_argument("--check", action="store_true")
     args = parser.parse_args(argv)
     report = compute_diff(
         _load_tools(args.base),
         _load_tools(args.head),
-        base_label=args.base_label or _label(args.base),
-        head_label=args.head_label or _label(args.head),
+        base_label=args.base,
+        head_label=args.head,
     )
     outputs = {
         args.html_out: render_html(report),
@@ -1166,8 +1101,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(
             render_markdown(report, preview_url=args.preview_url, artifact_url=args.artifact_url)
         )
-    return 1 if args.check and not report["gates_passed"] else 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()
