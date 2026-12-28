@@ -8,7 +8,15 @@ from typing import TYPE_CHECKING
 import pytest
 from _asserts import wait_until
 from elements_support import wait_for
-from media_support import copy, held_selection, offered_types, seed, selection, wl_paste
+from media_support import (
+    copy,
+    held_selection,
+    konsole_with_cat,
+    offered_types,
+    seed,
+    selection,
+    wl_paste,
+)
 from session_harness import session_of, virtual_session
 
 from driver.models import Locator, WindowSelector
@@ -103,13 +111,7 @@ class TestClipboard:
         self, engine: AutomationEngine, session: SessionInfo, tmp_path: Path
     ) -> None:
         """Konsole passes Ctrl+V on as ^V, which would quote the Return that follows."""
-        received = tmp_path / "received"
-        script = tmp_path / "cat.sh"
-        script.write_text(f"#!/bin/sh\nexec cat > {shlex.quote(str(received))}\n")
-        script.chmod(0o755)
-        self._launch(engine, f"konsole --separate -e {shlex.quote(str(script))}", "konsole")
-        engine.keyboard_type("ready\n")
-        wait_until(lambda: received.exists() and received.read_bytes() == b"ready\n", "cat", 15)
+        _, received = konsole_with_cat(engine, tmp_path)
         seed(session.wayland_socket, "prior")
 
         typed = engine.keyboard_type(TEXT, method="unicode")

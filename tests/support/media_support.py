@@ -4,6 +4,7 @@
   through wl-clipboard, never through the program.
 - ``held_selection``: a second real client that owns a selection with several formats.
 - ``helpers``: the program's own helper processes.
+- ``konsole_with_cat``: a terminal that writes what it gets to a file.
 - ``color_region``, ``difference``: what an image shows.
 """
 
@@ -11,19 +12,23 @@ from __future__ import annotations
 
 import contextlib
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from _asserts import wait_until
+from elements_support import wait_for
 from PIL import Image, ImageChops, ImageFilter
 from session_support import processes
 
-from driver.models import Rect
+from driver.models import Locator, Rect, WindowSelector
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+
+    from driver.core import AutomationEngine
 
 WAIT_TIMEOUT_S: Final = 5.0
 # The formats of a transient text, the last of which tells clipboard managers to forget it.
@@ -126,6 +131,23 @@ def helpers(display: str, name: str) -> dict[int, bytes]:
 # The interaction probe's Click Target.
 BUTTON_COLOR: Final = (0x28, 0x5A, 0xA6)
 _COLOR_TOLERANCE = 12
+
+
+def konsole_with_cat(engine: AutomationEngine, directory: Path) -> tuple[int, Path]:
+    """A focused Konsole and the file with every byte that its terminal passes on.
+
+    The file holds ``ready`` and a newline at first, typed as keys.
+    """
+    received = directory / "received"
+    script = directory / "cat.sh"
+    script.write_text(f"#!/bin/sh\nexec cat > {shlex.quote(str(received))}\n")
+    script.chmod(0o755)
+    konsole = engine.app_launch(f"konsole --separate -e {shlex.quote(str(script))}")
+    wait_for(engine, Locator(app="konsole"))
+    engine.window_focus(WindowSelector(app_id="org.kde.konsole"))
+    engine.keyboard_type("ready\n")
+    wait_until(lambda: received.exists() and received.read_bytes() == b"ready\n", "cat", 15)
+    return konsole.pid, received
 
 
 def color_region(path: str | Path, color: tuple[int, int, int]) -> Rect | None:

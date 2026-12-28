@@ -14,12 +14,15 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from _asserts import CoordinateSpace, coordinate_spaces, frame_png, screenshot_path
+from kwin_oracle import KWinOracle
+from kwin_oracle import Rect as OracleRect
 from mcp.types import ImageContent, TextContent
 from mcp_harness import ERAS, ScriptedUser, images, render_structured, running_client, text_of
 from PIL import Image, ImageChops
 from probe_session import Probe, launch_probe, of_kind, probe_session
 from session_harness import session_of
 from visual_harness import nested_visual_kwin, screenshot_provider_unavailable
+from window_zoo import APP_ID, ZooProcess
 
 from driver.core import AutomationEngine
 from driver.models import Capture, ImageMapping, Point, Rect
@@ -101,80 +104,134 @@ class TestCapture:
         # Counted from the start of the call, the frame would be there before the release.
         assert delay_ms >= 0.9 * 200, delay_ms
 
-    # The last one of the class, because window_close closes the probe.
+
+# What differs between two equal calls: files, and the names of new windows and elements.
+VOLATILE = frozenset({"path", "uri", "size_kb", "id", "window_id", "ref"})
+
+
+def _comparable(value: object) -> object:
+    if isinstance(value, dict):
+        return {k: "" if k in VOLATILE else _comparable(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_comparable(item) for item in value]
+    return value
+
+
+async def _capture_with_every_tool(
+    visual: NestedVisualKWin, zoo: ZooProcess, era: str, *flags: str
+) -> dict[str, object]:
+    """Each tool's comparable result, whose text and images are checked here."""
+    zoo.command("utility", "window: Zoo Utility")
+    windows = {
+        window.caption: window.id
+        for window in KWinOracle(visual.dbus_address).wait_for_windows(
+            lambda ws: {"Zoo", "Zoo Utility"} <= {w.caption for w in ws}
+        )
+    }
+    main, utility = {"id": windows["Zoo"]}, {"id": windows["Zoo Utility"]}
+    # Beside every window, where input changes nothing.
+    at, to = {"x": 760, "y": 300}, {"x": 780, "y": 200}
+    button = {"app": APP_ID, "query": "OK", "role": "button"}
+    actions: dict[str, dict[str, Any]] = {
+        "pointer_click": {"target": at},
+        "pointer_move": {"target": to},
+        "pointer_scroll": {"target": at, "delta": 1},
+        "pointer_drag": {"from": at, "to": to},
+        "pointer_hold": {"phase": "press", "target": at},
+        "keyboard_press": {"keys": "shift"},
+        "keyboard_type": {"text": "a"},
+        "keyboard_hold": {"phase": "press", "keys": "shift"},
+        "touch_tap": {"target": at},
+        "touch_swipe": {"from": at, "to": to, "duration_ms": 50},
+        "touch_pinch": {"center": at, "start_distance": 20, "end_distance": 40, "duration_ms": 50},
+        "element_act": {"element": {"strict": button}, "action": "click"},
+        "window_focus": {"window": main},
+        "window_place": {"window": main, "frame": {"x": 0, "y": 0}},
+        "window_close": {"window": utility},
+    }
+    published = {
+        tool["name"]
+        for tool in published_tools()
+        if "capture" in tool["inputSchema"].get("properties", {})
+    }
+    assert published == set(actions)
+
+    results: dict[str, object] = {}
+    user = ScriptedUser("confirm")
+    async with running_client(
+        era, *flags, env=visual.capture_env, elicitation_callback=user
+    ) as client:
+        await client.call_structured(
+            "session_connect",
+            {"dbus_address": visual.dbus_address, "wayland_display": visual.wayland_display},
+        )
+        region = {"x": 0, "y": 0, "width": 64, "height": 64}
+        calls = [("screen_capture", {"region": region})]
+        for name, args in actions.items():
+            delays_ms = [0, 1] if name == "pointer_click" else [0]
+            calls.append((name, {**args, "capture": {"delays_ms": delays_ms, "region": region}}))
+        for name, arguments in calls:
+            result = await client.call_result(name, arguments)
+            assert not result.is_error, (name, text_of(result))
+            structured = result.structured_content
+            assert structured is not None
+            assert text_of(result) == render_structured(name, structured)
+            frames = [structured] if name == "screen_capture" else structured["frames"]
+            assert len(frames) == (2 if name == "pointer_click" else 1), (name, structured)
+            files = [Path(frame["path"]).read_bytes() for frame in frames] if flags else []
+            assert [type(part) for part in result.content] == [
+                TextContent,
+                *[ImageContent] * len(files),
+            ], name
+            assert images(result) == files, name
+            results[name] = _comparable(structured)
+            if name in {"pointer_hold", "keyboard_hold"}:
+                await client.call_structured(name, {**actions[name], "phase": "release"})
+        assert len(user.requests) == 1
+
+        failed = await client.call_result(
+            "window_focus", {"window": {"id": "none"}, "capture": {"delays_ms": [0]}}
+        )
+        assert failed.is_error and images(failed) == []
+        await client.call_structured("session_stop")
+    zoo.expect("closed: Zoo Utility")
+    return results
+
+
+class TestImagesFlag:
+    @pytest.fixture(scope="class")
+    def visual(self) -> Iterator[NestedVisualKWin]:
+        """Small, because the time of a capture grows with the screen."""
+        with nested_visual_kwin(screen_size=(800, 600)) as visual:
+            yield visual
+
+    @pytest.fixture(scope="class")
+    def zoo(self, visual: NestedVisualKWin) -> Iterator[ZooProcess]:
+        with ZooProcess(
+            wayland_display=visual.wayland_display, dbus_address=visual.dbus_address
+        ) as zoo:
+            zoo.expect("window: Zoo")
+            # Where window_place puts it, so that every run finds the same layout.
+            oracle = KWinOracle(visual.dbus_address)
+            [main] = oracle.wait_for_windows(lambda ws: any(w.caption == "Zoo" for w in ws))
+            assert main.frame is not None
+            corner = OracleRect(0, 0, main.frame.width, main.frame.height)
+            assert oracle.set_frame(main.id, corner)
+            oracle.wait_for_windows(lambda ws: ws[0].frame == corner)
+            yield zoo
+
     @pytest.mark.qa("QA-CAP-015")
     @pytest.mark.qa("QA-CAP-018")
     @pytest.mark.qa("QA-MCP-005")
     @pytest.mark.anyio
     @pytest.mark.parametrize("anyio_backend", ["asyncio"])
-    async def test_every_action_returns_its_frames_as_images(
-        self, visual: NestedVisualKWin, probe: Probe
+    @pytest.mark.parametrize("era", ERAS)
+    async def test_the_flag_only_adds_the_frames_of_every_capture(
+        self, visual: NestedVisualKWin, zoo: ZooProcess, era: str
     ) -> None:
-        click, entry = probe.center("Click Target"), probe.center("Keyboard Target")
-        window = {"id": probe.window_id}
-        at, away = click.model_dump(), entry.model_dump()
-        button = {"app": "interaction_probe.py", "query": "Click Target", "role": "button"}
-        actions: dict[str, dict[str, Any]] = {
-            "pointer_click": {"target": at},
-            "pointer_move": {"target": away},
-            "pointer_scroll": {"target": at, "delta": 1},
-            "pointer_drag": {"from": at, "to": away},
-            "pointer_hold": {"phase": "press", "target": at},
-            "keyboard_press": {"keys": "shift"},
-            "keyboard_type": {"text": "a"},
-            "keyboard_hold": {"phase": "press", "keys": "shift"},
-            "touch_tap": {"target": at},
-            "touch_swipe": {"from": at, "to": away},
-            "touch_pinch": {"center": at, "start_distance": 40, "end_distance": 80},
-            "element_act": {"element": {"strict": button}, "action": "click"},
-            "window_focus": {"window": window},
-            "window_place": {"window": window, "frame": {"x": 20, "y": 20}},
-            "window_close": {"window": window},
-        }
-        published = {
-            tool["name"]
-            for tool in published_tools()
-            if "capture" in tool["inputSchema"].get("properties", {})
-        }
-        assert published == set(actions)
-
-        user = ScriptedUser("confirm")
-        async with running_client(
-            ERAS[0], "--screenshot-images", env=visual.capture_env, elicitation_callback=user
-        ) as client:
-            await client.call_structured(
-                "session_connect",
-                {"dbus_address": visual.dbus_address, "wayland_display": visual.wayland_display},
-            )
-            calls = [("screen_capture", {})]
-            calls += [
-                (name, {**args, "capture": {"delays_ms": [0, 1]}}) for name, args in actions.items()
-            ]
-            for name, arguments in calls:
-                result = await client.call_result(name, arguments)
-                assert not result.is_error, (name, text_of(result))
-                structured = result.structured_content
-                assert structured is not None
-                frames = [structured] if name == "screen_capture" else structured["frames"]
-                assert len(frames) == (1 if name == "screen_capture" else 2), (name, structured)
-                assert [type(part) for part in result.content] == [
-                    TextContent,
-                    *[ImageContent] * len(frames),
-                ]
-                assert text_of(result) == render_structured(name, structured)
-                files = [Path(frame["path"]).read_bytes() for frame in frames]
-                assert images(result) == files, name
-                if name in {"pointer_hold", "keyboard_hold"}:
-                    await client.call_structured(
-                        name, {**arguments, "phase": "release", "capture": None}
-                    )
-            assert len(user.requests) == 1
-
-            failed = await client.call_result(
-                "window_focus", {"window": {"id": "none"}, "capture": {"delays_ms": [0]}}
-            )
-            assert failed.is_error and images(failed) == []
-            await client.call_structured("session_stop")
+        plain = await _capture_with_every_tool(visual, zoo, era)
+        flagged = await _capture_with_every_tool(visual, zoo, era, "--screenshot-images")
+        assert flagged == plain
 
 
 def _resources(process: int) -> tuple[int, int]:
