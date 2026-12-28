@@ -21,6 +21,7 @@ from driver.models import (
     Frame,
     PointerClickResult,
     PointerMoveResult,
+    ScreenCaptureResult,
     SessionInfo,
     SessionStopResult,
     UIElement,
@@ -306,7 +307,7 @@ async def _stop_session(
 
 
 async def _screen_capture(client: McpTestClient, *, capture_backend: str) -> Path:
-    frame, text = await _call(client, "screen_capture", Frame, {})
+    frame, text = await _call(client, "screen_capture", ScreenCaptureResult, {})
     assert frame.delay_ms is None, text
     return _frame_source(frame, capture_backend=capture_backend)
 
