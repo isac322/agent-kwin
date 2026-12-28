@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that ``uvx --from <wheel> kwin-mcp`` serves the 1.0 tool listing (QA-PKG-003).
+"""Check that ``uvx --from <wheel> kwin-mcp`` serves all tools.
 
 A wheel of agent-kwin is run as ``agent-kwin mcp``.
 

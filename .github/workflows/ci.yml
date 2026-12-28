@@ -118,7 +118,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
       - run: uvx twine check dist/*
       - run: python3 scripts/check_wheel.py dist/*.whl
-      # QA-PKG-003: the wheel run the way users run it serves the 1.0 listing.
+      # The wheel, run the way users run it, serves all tools.
       - run: python3 scripts/check_uvx_listing.py dist/kwin_mcp-*.whl
       - run: python3 scripts/check_uvx_listing.py dist/agent_kwin-*.whl
       - run: python3 scripts/release_archives.py release dist/agent_kwin-*.whl

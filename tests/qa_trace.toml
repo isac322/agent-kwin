@@ -1,320 +1,230 @@
-# QA traceability ledger: QA id -> how the item is checked.
+# QA traceability ledger: QA id -> the tests that check the item.
 # Checked by tests/unit/test_qa_traceability.py (QA-PKG-011).
 
-schema = 1
-
-[items."QA-APP-001"]
-title = "app_launch returns pid, command, log_path, log_uri with 0.11 text lines"
+[QA-APP-001]
+title = "app_launch returns pid, command, log_path and log_uri"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_app_launch_log.py"
-test = "test_an_app_has_a_log_a_group_and_no_input"
-extra_tests = []
+tests = ["tests/integration/test_app_launch_log.py::test_an_app_has_a_log_a_group_and_no_input"]
 
-# stale-name-scan: allow-begin
-[items."QA-APP-002"]
+[QA-APP-002]
 title = "shlex split: empty/whitespace/unbalanced/NUL are errors; quoted args preserved"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_app_launch_log.py"
-test = "test_no_shell_reads_a_command"
-extra_tests = [
+tests = [
+    "tests/integration/test_app_launch_log.py::test_no_shell_reads_a_command",
     "crates/agent-kwin/src/engine.rs::app_launch_checks_its_arguments_before_the_session",
     "crates/agent-kwin/src/engine.rs::commands_split_like_shlex",
 ]
-# stale-name-scan: allow-end
 
-[items."QA-APP-003"]
-title = "env applied after DISPLAY handling, before DBUS forcing (G1); WAYLAND_DISPLAY override pinned; bad names/NUL refused"
+[QA-APP-003]
+title = "env applied after DISPLAY handling, before DBUS forcing; WAYLAND_DISPLAY override pinned; bad names/NUL refused"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_app_launch_log.py"
-test = "test_env_reaches_only_one_app"
-extra_tests = [
+tests = [
+    "tests/integration/test_app_launch_log.py::test_env_reaches_only_one_app",
     "crates/agent-kwin/src/session.rs::apps_cannot_leave_a_virtual_session_by_accident",
     "crates/agent-kwin/src/engine.rs::app_launch_checks_its_arguments_before_the_session",
 ]
 
-[items."QA-APP-004"]
+[QA-APP-004]
 title = "stdin /dev/null, own process group, log captures stdout+stderr"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_app_launch_log.py"
-test = "test_an_app_has_a_log_a_group_and_no_input"
-extra_tests = []
+tests = ["tests/integration/test_app_launch_log.py::test_an_app_has_a_log_a_group_and_no_input"]
 
-[items."QA-APP-005"]
+[QA-APP-005]
 title = "Live launch keeps DISPLAY"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_app_launch_log.py"
-test = "test_an_app_on_a_desktop_keeps_its_display"
-extra_tests = []
+tests = ["tests/integration/test_app_launch_log.py::test_an_app_on_a_desktop_keeps_its_display"]
 
-[items."QA-APP-006"]
+[QA-APP-006]
 title = "No shell: metacharacters are literal argv"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_app_launch_log.py"
-test = "test_no_shell_reads_a_command"
-extra_tests = []
+tests = ["tests/integration/test_app_launch_log.py::test_no_shell_reads_a_command"]
 
-[items."QA-APP-007"]
-title = "Failed launch keeps the session; error names session_stop rollback; two-call end state matches 0.11 atomic failure"
+[QA-APP-007]
+title = "Failed launch keeps the session; the error names session_stop"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_app_launch_log.py"
-test = "test_a_failed_launch_keeps_the_session"
-extra_tests = []
+tests = ["tests/integration/test_app_launch_log.py::test_a_failed_launch_keeps_the_session"]
 
-[items."QA-APP-008"]
-title = "Huge command line (E2BIG) is a ToolError; session stays"
+[QA-APP-008]
+title = "Huge command line (E2BIG) is an error; session stays"
 priority = "P2"
-check = "test"
-file = "tests/integration/test_app_launch_log.py"
-test = "test_a_failed_launch_keeps_the_session"
-extra_tests = []
+tests = ["tests/integration/test_app_launch_log.py::test_a_failed_launch_keeps_the_session"]
 
-[items."QA-APP-009"]
+[QA-APP-009]
 title = "app_log tail semantics: default 50, N, 0 = whole log"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/session.rs"
-test = "apps_are_listed_in_launch_order_and_their_logs_tailed"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/session.rs::apps_are_listed_in_launch_order_and_their_logs_tailed",
     "crates/agent-kwin/src/session.rs::a_whole_log_is_bounded_and_says_what_is_left_out",
 ]
 
-[items."QA-APP-010"]
+[QA-APP-010]
 title = "app_log unknown pid lists known pids; empty log placeholder"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/session.rs"
-test = "apps_are_listed_in_launch_order_and_their_logs_tailed"
-extra_tests = []
+tests = ["crates/agent-kwin/src/session.rs::apps_are_listed_in_launch_order_and_their_logs_tailed"]
 
-[items."QA-CAP-001"]
+[QA-CAP-001]
 title = "Full capture: Frame fields, path, uri, size_kb, text lines"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_capture.py"
-test = "test_a_frame_describes_its_file"
-extra_tests = [
+tests = [
+    "tests/integration/test_capture.py::test_a_frame_describes_its_file",
     "crates/agent-kwin/src/screenshot.rs::a_frame_reports_scale_and_origin_only_when_proven",
 ]
 
-[items."QA-CAP-002"]
+[QA-CAP-002]
 title = "include_cursor default false; true draws the pointer"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_capture.py"
-test = "test_include_cursor_draws_the_pointer_where_it_is"
-extra_tests = ["crates/agent-kwin/src/engine.rs::capture_options_are_those_of_screen_capture"]
+tests = [
+    "tests/e2e/test_distro_capture.py::test_include_cursor_draws_the_pointer_where_it_is",
+    "crates/agent-kwin/src/engine.rs::capture_options_are_those_of_screen_capture",
+]
 
-[items."QA-CAP-003"]
+[QA-CAP-003]
 title = "Region crop: inside, partial intersection, fully outside; invalid regions rejected"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_capture.py"
-test = "test_a_frame_describes_its_file"
-extra_tests = [
+tests = [
+    "tests/integration/test_capture.py::test_a_frame_describes_its_file",
     "crates/agent-kwin/src/screenshot.rs::a_region_is_clipped_to_a_workspace_at_a_negative_origin",
     "crates/agent-kwin/src/engine.rs::a_region_outside_the_workspace_leaves_no_file",
 ]
 
-# stale-name-scan: allow-begin
-[items."QA-CAP-004"]
+[QA-CAP-004]
 title = "max_edge: null = server --screenshot-max-edge, 0 = full, N downscales; same default for Capture"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_capture.py"
-test = "test_frames_follow_the_end_of_the_action"
-extra_tests = ["crates/agent-kwin/src/engine.rs::capture_options_are_those_of_screen_capture"]
-# stale-name-scan: allow-end
+tests = [
+    "tests/integration/test_capture.py::test_frames_follow_the_end_of_the_action",
+    "crates/agent-kwin/src/engine.rs::capture_options_are_those_of_screen_capture",
+]
 
-# stale-name-scan: allow-begin
-[items."QA-CAP-005"]
+[QA-CAP-005]
 title = "Backend fallback chain ScreenShot2 -> Spectacle"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_capture.py"
-test = "test_a_failed_capture_names_each_attempt_and_keeps_the_action"
-extra_tests = [
+tests = [
+    "tests/integration/test_capture.py::test_a_failed_capture_names_each_attempt_and_keeps_the_action",
     "tests/integration/test_capture.py::test_a_stuck_spectacle_is_killed_at_the_deadline_of_the_layout",
     "crates/agent-kwin/src/screenshot.rs::spectacle_captures_a_burst_and_is_asked_for_its_version_once",
     "crates/agent-kwin/src/screenshot.rs::backends_run_in_order_and_the_error_names_every_attempt",
 ]
-# stale-name-scan: allow-end
 
-# stale-name-scan: allow-begin
-[items."QA-CAP-006"]
+[QA-CAP-006]
 title = "X11 mode with AGENT_KWIN_X11_SCREENSHOT=1"
 priority = "P2"
-check = "test"
-file = "tests/e2e/test_distro_capture.py"
-test = "test_what_an_image_shows_is_a_click_target"
-extra_tests = [
+tests = [
+    "tests/e2e/test_distro_capture.py::test_what_an_image_shows_is_a_click_target",
     "crates/agent-kwin/src/screenshot.rs::backends_run_in_order_and_the_error_names_every_attempt",
 ]
-# stale-name-scan: allow-end
 
-# stale-name-scan: allow-begin
-[items."QA-CAP-007"]
+[QA-CAP-007]
 title = "Spectacle refusal on mixed-scale layouts"
 priority = "P2"
-check = "test"
-file = "crates/agent-kwin/src/topology.rs"
-test = "opencv_spectacle_is_refused_on_a_negative_mixed_layout"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/topology.rs::opencv_spectacle_is_refused_on_a_negative_mixed_layout",
     "crates/agent-kwin/src/screenshot.rs::spectacle_captures_a_burst_and_is_asked_for_its_version_once",
 ]
-# stale-name-scan: allow-end
 
-# stale-name-scan: allow-begin
-[items."QA-CAP-008"]
-title = "Region with unproven mapping is an error, never a scale-1 frame (F141)"
+[QA-CAP-008]
+title = "Region with unproven mapping is an error, never a scale-1 frame"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "a_region_of_an_unproven_mapping_is_never_a_frame"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/engine.rs::a_region_of_an_unproven_mapping_is_never_a_frame",
     "crates/agent-kwin/src/screenshot.rs::a_spectacle_image_of_an_unexpected_size_proves_no_mapping",
     "crates/agent-kwin/src/screenshot.rs::a_failed_burst_publishes_nothing",
     "crates/agent-kwin/src/topology.rs::an_image_of_another_size_proves_no_mapping",
 ]
-# stale-name-scan: allow-end
 
-[items."QA-CAP-009"]
+[QA-CAP-009]
 title = "Uncaptured areas masked transparent on non-rectangular workspace"
 priority = "P2"
-check = "test"
-file = "crates/agent-kwin/src/screenshot.rs"
-test = "the_gap_beside_a_shorter_output_is_transparent"
-extra_tests = []
+tests = ["crates/agent-kwin/src/screenshot.rs::the_gap_beside_a_shorter_output_is_transparent"]
 
-[items."QA-CAP-010"]
+[QA-CAP-010]
 title = "Capture delays sorted, duplicates kept, measured from end of action, unbounded"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_capture.py"
-test = "test_frames_follow_the_end_of_the_action"
-extra_tests = [
+tests = [
+    "tests/integration/test_capture.py::test_frames_follow_the_end_of_the_action",
     "crates/agent-kwin/src/screenshot.rs::a_burst_runs_from_one_start_in_order_with_duplicates",
 ]
 
-[items."QA-CAP-011"]
+[QA-CAP-011]
 title = "Large burst: no cap on count or value"
 priority = "P2"
-check = "test"
-file = "crates/agent-kwin/src/screenshot.rs"
-test = "a_burst_has_no_cap"
-extra_tests = []
+tests = ["crates/agent-kwin/src/screenshot.rs::a_burst_has_no_cap"]
 
-[items."QA-CAP-012"]
+[QA-CAP-012]
 title = "Capture options equal screen_capture options"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "capture_options_are_those_of_screen_capture"
-extra_tests = []
+tests = ["crates/agent-kwin/src/engine.rs::capture_options_are_those_of_screen_capture"]
 
-[items."QA-CAP-013"]
+[QA-CAP-013]
 title = "Empty delays or null capture = no frames"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "no_delays_take_no_frame"
-extra_tests = []
+tests = ["crates/agent-kwin/src/engine.rs::no_delays_take_no_frame"]
 
-[items."QA-CAP-014"]
+[QA-CAP-014]
 title = "Frame failure after a committed action is a warning, not an error; no duplicate retry"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_capture.py"
-test = "test_a_failed_capture_names_each_attempt_and_keeps_the_action"
-extra_tests = [
+tests = [
+    "tests/integration/test_capture.py::test_a_failed_capture_names_each_attempt_and_keeps_the_action",
     "crates/agent-kwin/src/engine.rs::a_failed_capture_is_a_warning_and_publishes_nothing",
 ]
 
-[items."QA-CAP-015"]
+[QA-CAP-015]
 title = "capture available on all 15 mutators; not on clipboard_write/app_launch/read tools"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_capture.py"
-test = "test_the_flag_only_adds_the_frames_of_every_capture"
-extra_tests = []
+tests = ["tests/integration/test_capture.py::test_the_flag_only_adds_the_frames_of_every_capture"]
 
-[items."QA-CAP-016"]
+[QA-CAP-016]
 title = "Topology shift mid-burst: later frame mapping unavailable"
 priority = "P2"
-check = "test"
-file = "crates/agent-kwin/src/screenshot.rs"
-test = "a_layout_change_withdraws_the_mapping_of_that_frame_only"
-extra_tests = []
+tests = [
+    "crates/agent-kwin/src/screenshot.rs::a_layout_change_withdraws_the_mapping_of_that_frame_only",
+]
 
-[items."QA-CAP-017"]
+[QA-CAP-017]
 title = "Negative delays clamp to 0; huge delays accepted and hold the tool thread"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/screenshot.rs"
-test = "a_burst_runs_from_one_start_in_order_with_duplicates"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/screenshot.rs::a_burst_runs_from_one_start_in_order_with_duplicates",
     "crates/agent-kwin/src/screenshot.rs::a_burst_has_no_cap",
     "crates/agent-kwin/src/mcp.rs::queued_work_runs_in_order_on_the_engine_thread",
 ]
 
-# stale-name-scan: allow-begin
-[items."QA-CAP-018"]
+[QA-CAP-018]
 title = "--screenshot-images attaches the frames on every one of the 15 carriers (bytes equal Frame.path)"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_capture.py"
-test = "test_the_flag_only_adds_the_frames_of_every_capture"
-extra_tests = []
-# stale-name-scan: allow-end
+tests = ["tests/integration/test_capture.py::test_the_flag_only_adds_the_frames_of_every_capture"]
 
-[items."QA-CLI-001"]
-title = "CLI commands mirror the 29 tools; no removed names, no *_data"
+[QA-CLI-001]
+title = "CLI commands mirror the 29 tools"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_tool_registration.py"
-test = "test_cli_command_set"
-extra_tests = ["tests/unit/test_repl_replies.py::test_a_quit_word_ends_the_repl"]
+tests = [
+    "tests/unit/test_tool_registration.py::test_cli_command_set",
+    "tests/unit/test_repl_replies.py::test_a_quit_word_ends_the_repl",
+]
 
-[items."QA-CLI-002"]
-title = "CLI JSON-decodes model, union, list and dict params (G19)"
+[QA-CLI-002]
+title = "CLI JSON-decodes model, union, list and dict params"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_cli_surface.py"
-test = "test_objects_and_keywords_reach_the_application"
-extra_tests = [
+tests = [
+    "tests/integration/test_cli_surface.py::test_objects_and_keywords_reach_the_application",
     "crates/agent-kwin/src/repl.rs::pairs_and_json_objects_give_the_same_call",
     "crates/agent-kwin/src/schema.rs::objects_and_unions_become_models",
 ]
 
-[items."QA-CLI-003"]
+[QA-CLI-003]
 title = "Keyword-named params (from/to) in the CLI"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_cli_surface.py"
-test = "test_objects_and_keywords_reach_the_application"
-extra_tests = []
+tests = ["tests/integration/test_cli_surface.py::test_objects_and_keywords_reach_the_application"]
 
-[items."QA-CLI-004"]
-title = "CLI output == server text (shared render())"
+[QA-CLI-004]
+title = "CLI output == server text"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_cli_surface.py"
-test = "test_commands_print_the_text_of_the_server"
-extra_tests = []
+tests = ["tests/integration/test_cli_surface.py::test_commands_print_the_text_of_the_server"]
 
-[items."QA-CLI-005"]
-title = "CLI errors, pipe mode and exit cleanup unchanged"
+[QA-CLI-005]
+title = "CLI errors, pipe mode and exit cleanup"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_cli_surface.py"
-test = "test_errors_keep_the_session_and_the_end_of_input_stops_it"
-extra_tests = [
+tests = [
+    "tests/integration/test_cli_surface.py::test_errors_keep_the_session_and_the_end_of_input_stops_it",
     "tests/unit/test_repl_replies.py::test_a_mistyped_command_prints_one_error_line_and_the_next_one_runs",
     "tests/unit/test_repl_replies.py::test_a_failed_operation_prints_one_error_line",
     "tests/unit/test_repl_replies.py::test_only_the_first_line_of_a_validation_error_has_the_prefix",
@@ -323,1091 +233,854 @@ extra_tests = [
     "tests/unit/test_repl_signals.py::test_a_shutdown_signal_ends_the_repl",
 ]
 
-[items."QA-CLI-006"]
+[QA-CLI-006]
 title = "CLI help <tool> shows types legibly"
 priority = "P2"
-check = "test"
-file = "crates/agent-kwin/src/repl.rs"
-test = "help_shows_types_and_defaults"
-extra_tests = []
+tests = ["crates/agent-kwin/src/repl.rs::help_shows_types_and_defaults"]
 
-[items."QA-CLI-007"]
+[QA-CLI-007]
 title = "--default-live-session CLI flag changes only the intro; session_start stays virtual"
 priority = "P2"
-check = "test"
-file = "tests/unit/test_repl_replies.py"
-test = "test_the_live_flag_changes_only_the_greeting_and_the_prompt"
-extra_tests = []
+tests = [
+    "tests/unit/test_repl_replies.py::test_the_live_flag_changes_only_the_greeting_and_the_prompt",
+]
 
-[items."QA-CLI-008"]
+[QA-CLI-008]
 title = "CLI and virtual sessions never prompt; CLI live close returns the refusal"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_cli_surface.py"
-test = "test_nobody_can_confirm_a_close_on_the_live_desktop"
-extra_tests = []
+tests = [
+    "tests/integration/test_cli_surface.py::test_nobody_can_confirm_a_close_on_the_live_desktop",
+]
 
-[items."QA-CLIP-001"]
-title = "clipboard_read returns structured {text} with wl-paste --no-newline semantics"
+[QA-CLIP-001]
+title = "clipboard_read returns structured {text}, exactly as it was copied"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_clipboard.py"
-test = "test_read_keeps_the_text_as_it_is"
-extra_tests = []
+tests = ["tests/integration/test_clipboard.py::test_read_keeps_the_text_as_it_is"]
 
-[items."QA-CLIP-002"]
-title = "Empty clipboard and missing wl-paste are errors"
+[QA-CLIP-002]
+title = "Reading an empty clipboard is an error"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_clipboard.py"
-test = "test_an_empty_clipboard_is_the_error_of_wl_paste"
-extra_tests = []
+tests = ["tests/integration/test_clipboard.py::test_an_empty_clipboard_is_the_error_of_wl_paste"]
 
-[items."QA-CLIP-003"]
+[QA-CLIP-003]
 title = "clipboard_write: NUL, CRLF, emoji, large text round-trip; length"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_clipboard.py"
-test = "test_write_takes_any_text"
-extra_tests = []
+tests = ["tests/integration/test_clipboard.py::test_write_takes_any_text"]
 
-[items."QA-CLIP-004"]
+[QA-CLIP-004]
 title = "Ownership confirmation timeout kills the helper group"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_clipboard.py"
-test = "test_an_unconfirmed_write_times_out_and_kills_its_owner"
-extra_tests = [
+tests = [
+    "tests/integration/test_clipboard.py::test_an_unconfirmed_write_times_out_and_kills_its_owner",
     "tests/integration/test_unicode_paste.py::test_a_write_reports_what_becomes_of_a_slow_owner",
 ]
 
-[items."QA-CLIP-005"]
+[QA-CLIP-005]
 title = "Clipboard persists until replaced or session end"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_clipboard.py"
-test = "test_a_virtual_session_has_a_clipboard_on_request_until_it_ends"
-extra_tests = []
+tests = [
+    "tests/integration/test_clipboard.py::test_a_virtual_session_has_a_clipboard_on_request_until_it_ends",
+]
 
-[items."QA-CLIP-006"]
+[QA-CLIP-006]
 title = "Live clipboard always enabled"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_clipboard.py"
-test = "test_read_keeps_the_text_as_it_is"
-extra_tests = []
+tests = ["tests/integration/test_clipboard.py::test_read_keeps_the_text_as_it_is"]
 
-[items."QA-CLT-007"]
+[QA-CLT-007]
 title = "Static schema-subset lint as an automated proxy for client converters"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_schema_rules.py"
-test = "test_client_schema_subset_lint"
-extra_tests = []
+tests = ["tests/unit/test_schema_rules.py::test_client_schema_subset_lint"]
 
-[items."QA-ELEM-001"]
+[QA-ELEM-001]
 title = "Empty locator = full lenient pre-order walk with tree header"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_element_query.py"
-test = "test_empty_locator_is_the_whole_tree"
-extra_tests = ["crates/agent-kwin/src/a11y.rs::a_walk_is_one_filtered_pre_order_walk"]
+tests = [
+    "tests/integration/test_element_query.py::test_empty_locator_is_the_whole_tree",
+    "crates/agent-kwin/src/a11y.rs::a_walk_is_one_filtered_pre_order_walk",
+]
 
-[items."QA-ELEM-002"]
+[QA-ELEM-002]
 title = "max_depth: default 64 with query/role/states, else 15; <=0 = app nodes only; 1 = top-levels"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_element_query.py"
-test = "test_depth"
-extra_tests = ["crates/agent-kwin/src/a11y.rs::a_walk_counts_the_subtrees_below_its_depth"]
+tests = [
+    "tests/integration/test_element_query.py::test_depth",
+    "crates/agent-kwin/src/a11y.rs::a_walk_counts_the_subtrees_below_its_depth",
+]
 
-[items."QA-ELEM-003"]
+[QA-ELEM-003]
 title = "Locator.app case-insensitive substring of AT-SPI app name"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "locator_matching_rules"
-extra_tests = ["crates/agent-kwin/src/a11y.rs::a_walk_is_one_filtered_pre_order_walk"]
+tests = [
+    "crates/agent-kwin/src/a11y.rs::locator_matching_rules",
+    "crates/agent-kwin/src/a11y.rs::a_walk_is_one_filtered_pre_order_walk",
+]
 
-[items."QA-ELEM-004"]
+[QA-ELEM-004]
 title = "Locator.role exact (case-insensitive); non-matching nodes traversed"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "locator_matching_rules"
-extra_tests = ["crates/agent-kwin/src/a11y.rs::a_walk_is_one_filtered_pre_order_walk"]
+tests = [
+    "crates/agent-kwin/src/a11y.rs::locator_matching_rules",
+    "crates/agent-kwin/src/a11y.rs::a_walk_is_one_filtered_pre_order_walk",
+]
 
-[items."QA-ELEM-005"]
+[QA-ELEM-005]
 title = "Locator.query ci substring of name/role/description; '' matches all"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "locator_matching_rules"
-extra_tests = []
+tests = ["crates/agent-kwin/src/a11y.rs::locator_matching_rules"]
 
-[items."QA-ELEM-006"]
+[QA-ELEM-006]
 title = "Locator.states all-must-hold, exact case-sensitive nicks; fields AND-ed"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "locator_matching_rules"
-extra_tests = ["crates/agent-kwin/src/a11y.rs::unknown_states_are_refused_before_anything_is_read"]
+tests = [
+    "crates/agent-kwin/src/a11y.rs::locator_matching_rules",
+    "crates/agent-kwin/src/a11y.rs::unknown_states_are_refused_before_anything_is_read",
+]
 
-[items."QA-ELEM-007"]
+[QA-ELEM-007]
 title = "Global rects; offscreen/unmapped -> rect null with unavailable reason"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_elements.py"
-test = "test_gtk_application"
-extra_tests = [
+tests = [
+    "tests/e2e/test_distro_elements.py::test_gtk_application",
     "tests/e2e/test_distro_elements.py::test_window_on_another_desktop",
     "crates/agent-kwin/src/a11y.rs::queries_and_old_refs_share_the_click_geometry_policy",
 ]
 
-[items."QA-ELEM-008"]
+[QA-ELEM-008]
 title = "text <=200 chars + '...', value/value_max, actions[]"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_elements.py"
-test = "test_kde_text_editor"
-extra_tests = ["crates/agent-kwin/src/a11y.rs::text_is_cut_and_values_are_read_with_their_maximum"]
+tests = [
+    "tests/e2e/test_distro_elements.py::test_kde_text_editor",
+    "crates/agent-kwin/src/a11y.rs::text_is_cut_and_values_are_read_with_their_maximum",
+]
 
-[items."QA-ELEM-009"]
+[QA-ELEM-009]
 title = "Element extras: ref, window_id, child_count, app"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_elements.py"
-test = "test_qt_application"
-extra_tests = []
+tests = ["tests/e2e/test_distro_elements.py::test_qt_application"]
 
-# stale-name-scan: allow-begin
-[items."QA-ELEM-010"]
-title = "max_depth=1 replaces list_windows: childless apps included, placeholders text-only"
+[QA-ELEM-010]
+title = "max_depth=1: childless apps included, placeholders text-only"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_element_query.py"
-test = "test_empty_locator_is_the_whole_tree"
-extra_tests = ["crates/agent-kwin/src/models.rs::elements_render_and_serialize_like_pydantic"]
-# stale-name-scan: allow-end
+tests = [
+    "tests/integration/test_element_query.py::test_empty_locator_is_the_whole_tree",
+    "crates/agent-kwin/src/models.rs::elements_render_and_serialize_like_pydantic",
+]
 
-[items."QA-ELEM-011"]
-title = "Empty results: [] with 0.11 texts"
+[QA-ELEM-011]
+title = "Empty results: [] with a text that says so"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/models.rs"
-test = "elements_render_and_serialize_like_pydantic"
-extra_tests = []
+tests = ["crates/agent-kwin/src/models.rs::elements_render_and_serialize_like_pydantic"]
 
-[items."QA-ELEM-012"]
-title = "ElementList header follows the call's own inputs; body always tree format (lossless superset)"
+[QA-ELEM-012]
+title = "ElementList header follows the call's own inputs; body always tree format"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/models.rs"
-test = "element_headers_name_the_set_locator_fields"
-extra_tests = ["crates/agent-kwin/src/models.rs::elements_render_and_serialize_like_pydantic"]
+tests = [
+    "crates/agent-kwin/src/models.rs::element_headers_name_the_set_locator_fields",
+    "crates/agent-kwin/src/models.rs::elements_render_and_serialize_like_pydantic",
+]
 
-[items."QA-ELEM-013"]
+[QA-ELEM-013]
 title = "wait present: satisfied after the app appears"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_elements.py"
-test = "test_qt_application"
-extra_tests = ["crates/agent-kwin/src/a11y.rs::waits_report_presence_absence_and_timeouts_as_data"]
+tests = [
+    "tests/e2e/test_distro_elements.py::test_qt_application",
+    "crates/agent-kwin/src/a11y.rs::waits_report_presence_absence_and_timeouts_as_data",
+]
 
-[items."QA-ELEM-014"]
+[QA-ELEM-014]
 title = "wait timeout is data: NOT SATISFIED prefix; elements = full-Locator matches at last poll"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "waits_report_presence_absence_and_timeouts_as_data"
-extra_tests = ["crates/agent-kwin/src/models.rs::elements_render_and_serialize_like_pydantic"]
+tests = [
+    "crates/agent-kwin/src/a11y.rs::waits_report_presence_absence_and_timeouts_as_data",
+    "crates/agent-kwin/src/models.rs::elements_render_and_serialize_like_pydantic",
+]
 
-[items."QA-ELEM-015"]
+[QA-ELEM-015]
 title = "wait defaults 5000/200 ms"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/schema.rs"
-test = "omitted_arguments_take_the_published_defaults"
-extra_tests = ["crates/agent-kwin/src/a11y.rs::a_wait_pauses_between_its_polls"]
+tests = [
+    "crates/agent-kwin/src/schema.rs::omitted_arguments_take_the_published_defaults",
+    "crates/agent-kwin/src/a11y.rs::a_wait_pauses_between_its_polls",
+]
 
-[items."QA-ELEM-016"]
+[QA-ELEM-016]
 title = "wait absent: satisfied when element disappears or is already absent"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_elements.py"
-test = "test_qt_application"
-extra_tests = ["crates/agent-kwin/src/a11y.rs::waits_report_presence_absence_and_timeouts_as_data"]
+tests = [
+    "tests/e2e/test_distro_elements.py::test_qt_application",
+    "crates/agent-kwin/src/a11y.rs::waits_report_presence_absence_and_timeouts_as_data",
+]
 
-[items."QA-ELEM-017"]
+[QA-ELEM-017]
 title = "timeout_ms<=0 = poll once; negative timeout/poll interval accepted and clamped"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "every_poll_snapshots_the_windows_before_and_after_its_walk"
-extra_tests = ["crates/agent-kwin/src/a11y.rs::a_wait_pauses_between_its_polls"]
+tests = [
+    "crates/agent-kwin/src/a11y.rs::every_poll_snapshots_the_windows_before_and_after_its_walk",
+    "crates/agent-kwin/src/a11y.rs::a_wait_pauses_between_its_polls",
+]
 
-[items."QA-ELEM-018"]
+[QA-ELEM-018]
 title = "Windows-changed re-poll within 1 s regardless of poll_interval"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "a_window_change_during_the_walk_is_repolled_until_mapped"
-extra_tests = []
+tests = ["crates/agent-kwin/src/a11y.rs::a_window_change_during_the_walk_is_repolled_until_mapped"]
 
-[items."QA-ELEM-019"]
-title = "Worker deadline timeout+30 s; hung worker abandoned and respawned"
+[QA-ELEM-019]
+title = "Request deadline timeout+30 s; a hung connection is abandoned and replaced"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "a_request_past_its_limit_leaves_its_connection"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/a11y.rs::a_request_past_its_limit_leaves_its_connection",
     "tests/integration/test_element_connection.py::test_query_that_never_ends_fails_at_its_deadline",
 ]
 
-[items."QA-ELEM-020"]
+[QA-ELEM-020]
 title = "Wait progress heartbeat only when wait is set (0.25 s, 'Waiting for <query>')"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_mcp_protocol.py"
-test = "test_progress_reaches_only_a_client_that_asked"
-extra_tests = []
+tests = ["tests/integration/test_mcp_protocol.py::test_progress_reaches_only_a_client_that_asked"]
 
-[items."QA-ELEM-021"]
+[QA-ELEM-021]
 title = "AT-SPI request retried once after 0.5 s"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "a_request_past_its_limit_leaves_its_connection"
-extra_tests = ["crates/agent-kwin/src/a11y.rs::a_request_that_keeps_failing_is_retried_once"]
+tests = [
+    "crates/agent-kwin/src/a11y.rs::a_request_past_its_limit_leaves_its_connection",
+    "crates/agent-kwin/src/a11y.rs::a_request_that_keeps_failing_is_retried_once",
+]
 
-[items."QA-ELEM-022"]
-title = "Worker respawn on a11y bus change bumps ref generation; old refs stale"
+[QA-ELEM-022]
+title = "A new accessibility bus gets a new connection; old refs stale"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_element_connection.py"
-test = "test_restarted_accessibility_bus_is_followed"
-extra_tests = ["crates/agent-kwin/src/a11y.rs::a_new_accessibility_bus_gets_a_new_connection"]
+tests = [
+    "tests/integration/test_element_connection.py::test_restarted_accessibility_bus_is_followed",
+    "crates/agent-kwin/src/a11y.rs::a_new_accessibility_bus_gets_a_new_connection",
+]
 
-[items."QA-ELEM-023"]
+[QA-ELEM-023]
 title = "Lenient walk skips unreadable nodes; strict act fails closed on the same tree"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "a_strict_search_fails_closed_on_any_unreadable_element"
-extra_tests = ["crates/agent-kwin/src/a11y.rs::a_strict_search_fails_closed_below_depth_64"]
+tests = [
+    "crates/agent-kwin/src/a11y.rs::a_strict_search_fails_closed_on_any_unreadable_element",
+    "crates/agent-kwin/src/a11y.rs::a_strict_search_fails_closed_below_depth_64",
+]
 
-[items."QA-ELEM-024"]
+[QA-ELEM-024]
 title = "Element tools work on live and virtual sessions"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_element_connection.py"
-test = "test_accessibility_follows_the_next_session_after_a_crash"
-extra_tests = []
+tests = [
+    "tests/integration/test_element_connection.py::test_accessibility_follows_the_next_session_after_a_crash",
+]
 
-[items."QA-ELEM-025"]
+[QA-ELEM-025]
 title = "Huge Locator and selector strings are safe"
 priority = "P2"
-check = "test"
-file = "tests/integration/test_element_query.py"
-test = "test_huge_locator"
-extra_tests = []
+tests = ["tests/integration/test_element_query.py::test_huge_locator"]
 
-[items."QA-ELEM-026"]
+[QA-ELEM-026]
 title = "element_act by ref presses kcalc 7"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_elements.py"
-test = "test_qt_application"
-extra_tests = []
+tests = ["tests/e2e/test_distro_elements.py::test_qt_application"]
 
-[items."QA-ELEM-027"]
-title = "strict candidates are (element, action) pairs (G11)"
+[QA-ELEM-027]
+title = "strict candidates are (element, action) pairs"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "refusals_list_the_exposed_actions"
-extra_tests = []
+tests = ["crates/agent-kwin/src/a11y.rs::refusals_list_the_exposed_actions"]
 
-[items."QA-ELEM-028"]
+[QA-ELEM-028]
 title = "Action name ci exact; zero/ambiguous candidates list exposed actions"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "refusals_list_the_exposed_actions"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/a11y.rs::refusals_list_the_exposed_actions",
     "crates/agent-kwin/src/a11y.rs::the_first_available_action_is_invoked_once_per_element",
 ]
 
-[items."QA-ELEM-029"]
+[QA-ELEM-029]
 title = "Unconfirmed dispatch is non-error 'may have run' (modal action)"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "an_unconfirmed_dispatch_is_data_and_a_refused_one_an_error"
-extra_tests = []
-
-[items."QA-ELEM-030"]
-title = "App-reported failure is a ToolError (P*)"
-priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "an_unconfirmed_dispatch_is_data_and_a_refused_one_an_error"
-extra_tests = []
-
-[items."QA-ELEM-031"]
-title = "IPC failure after send: 'may still have run', never retried"
-priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "an_action_is_never_repeated_when_the_connection_is_lost"
-extra_tests = [
+tests = [
     "crates/agent-kwin/src/a11y.rs::an_unconfirmed_dispatch_is_data_and_a_refused_one_an_error",
 ]
 
-[items."QA-ELEM-032"]
+[QA-ELEM-030]
+title = "App-reported failure is an error"
+priority = "P1"
+tests = [
+    "crates/agent-kwin/src/a11y.rs::an_unconfirmed_dispatch_is_data_and_a_refused_one_an_error",
+]
+
+[QA-ELEM-031]
+title = "IPC failure after send: 'may still have run', never retried"
+priority = "P0"
+tests = [
+    "crates/agent-kwin/src/a11y.rs::an_action_is_never_repeated_when_the_connection_is_lost",
+    "crates/agent-kwin/src/a11y.rs::an_unconfirmed_dispatch_is_data_and_a_refused_one_an_error",
+]
+
+[QA-ELEM-032]
 title = "Ref role change invalidates; name change tolerated"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "refs_follow_the_element_until_it_is_another_one"
-extra_tests = []
+tests = ["crates/agent-kwin/src/a11y.rs::refs_follow_the_element_until_it_is_another_one"]
 
-[items."QA-ELEM-033"]
-title = "Ref from a killed worker is rejected, never resolved to a new object"
+[QA-ELEM-033]
+title = "Ref from a lost connection is rejected, never resolved to a new object"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "a_lost_connection_is_replaced_and_its_refs_are_stale"
-extra_tests = []
+tests = ["crates/agent-kwin/src/a11y.rs::a_lost_connection_is_replaced_and_its_refs_are_stale"]
 
-[items."QA-ELEM-034"]
-title = "Ref minted in session A is stale in session B; worker torn down at stop"
+[QA-ELEM-034]
+title = "Ref minted in session A is stale in session B"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_element_connection.py"
-test = "test_refs_end_with_their_session"
-extra_tests = []
+tests = ["tests/integration/test_element_connection.py::test_refs_end_with_their_session"]
 
-[items."QA-ELEM-035"]
-title = "Retry-triggered worker replacement inside one call bumps gen"
+[QA-ELEM-035]
+title = "A connection replaced inside one call makes its refs stale"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "a_request_past_its_limit_leaves_its_connection"
-extra_tests = []
+tests = ["crates/agent-kwin/src/a11y.rs::a_request_past_its_limit_leaves_its_connection"]
 
-[items."QA-ELEM-036"]
+[QA-ELEM-036]
 title = "Destroyed element: stale/defunct error before any input"
 priority = "P0"
-check = "test"
-file = "tests/e2e/test_distro_elements.py"
-test = "test_destroyed_element"
-extra_tests = [
+tests = [
+    "tests/e2e/test_distro_elements.py::test_destroyed_element",
     "crates/agent-kwin/src/a11y.rs::refs_of_a_destroyed_element_stay_dead_when_its_path_is_reused",
 ]
 
-[items."QA-ELEM-037"]
+[QA-ELEM-037]
 title = "Ref from a window closed and reopened with the same caption is stale"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "refs_of_a_destroyed_element_stay_dead_when_its_path_is_reused"
-extra_tests = []
+tests = [
+    "crates/agent-kwin/src/a11y.rs::refs_of_a_destroyed_element_stay_dead_when_its_path_is_reused",
+]
 
-[items."QA-ELEM-038"]
+[QA-ELEM-038]
 title = "LRU eviction at 4097 refs"
 priority = "P2"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "the_least_recently_used_ref_is_evicted"
-extra_tests = []
+tests = ["crates/agent-kwin/src/a11y.rs::the_least_recently_used_ref_is_evicted"]
 
-[items."QA-ELEM-039"]
+[QA-ELEM-039]
 title = "Malformed and foreign ref strings are one-line errors"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "unusable_refs_are_refused_before_anything_is_read"
-extra_tests = []
+tests = ["crates/agent-kwin/src/engine.rs::unusable_refs_are_refused_before_anything_is_read"]
 
-[items."QA-ELEM-040"]
-title = "Ref table unit: gen check, role re-check, LRU order, retry gen bump"
+[QA-ELEM-040]
+title = "Ref table: gen check, role re-check, LRU order, retry gen bump"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "refs_follow_the_element_until_it_is_another_one"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/a11y.rs::refs_follow_the_element_until_it_is_another_one",
     "crates/agent-kwin/src/a11y.rs::malformed_refs_name_the_expected_shape",
     "crates/agent-kwin/src/a11y.rs::the_least_recently_used_ref_is_evicted",
 ]
 
-[items."QA-ELEM-041"]
-title = "Locator matching unit: ci app/query/role, exact cs states, {} = all"
+[QA-ELEM-041]
+title = "Locator matching: ci app/query/role, exact cs states, {} = all"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "locator_matching_rules"
-extra_tests = []
+tests = ["crates/agent-kwin/src/a11y.rs::locator_matching_rules"]
 
-[items."QA-ELEM-042"]
+[QA-ELEM-042]
 title = "Strict walk depth bound is 64 levels"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "a_strict_search_fails_closed_below_depth_64"
-extra_tests = []
+tests = ["crates/agent-kwin/src/a11y.rs::a_strict_search_fails_closed_below_depth_64"]
 
-[items."QA-ELEM-043"]
+[QA-ELEM-043]
 title = "Injection-shaped a11y text is data"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_structured_output.py"
-test = "test_a_live_session_with_captures_resources_and_consent"
-extra_tests = [
+tests = [
+    "tests/integration/test_structured_output.py::test_a_live_session_with_captures_resources_and_consent",
     "tests/integration/test_hostile_text.py::test_element_strings_stay_in_their_fields",
     "tests/integration/test_hostile_text.py::test_action_results_and_refusals_keep_app_strings_in_their_fields",
 ]
 
-[items."QA-ELEM-044"]
+[QA-ELEM-044]
 title = "LRU evicts the least-recent ref (injected size)"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "the_least_recently_used_ref_is_evicted"
-extra_tests = []
+tests = ["crates/agent-kwin/src/a11y.rs::the_least_recently_used_ref_is_evicted"]
 
-[items."QA-ESC-001"]
+[QA-ESC-001]
 title = "dbus_call dbus-send string args, all basic types"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_dbus_call.py"
-test = "test_every_type_as_a_dbus_send_string"
-extra_tests = []
+tests = ["tests/integration/test_dbus_call.py::test_every_type_as_a_dbus_send_string"]
 
-[items."QA-ESC-002"]
+[QA-ESC-002]
 title = "dbus_call range checks and malformed args fail before send"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_dbus_call.py"
-test = "test_arguments_that_do_not_fit_send_nothing"
-extra_tests = ["crates/agent-kwin/src/dbus_args.rs::text_errors"]
+tests = [
+    "tests/integration/test_dbus_call.py::test_arguments_that_do_not_fit_send_nothing",
+    "crates/agent-kwin/src/dbus_args.rs::text_errors",
+]
 
-[items."QA-ESC-003"]
+[QA-ESC-003]
 title = "Typed JSON args mixable with strings"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_dbus_call.py"
-test = "test_typed_json_arguments_mix_with_strings"
-extra_tests = []
+tests = ["tests/integration/test_dbus_call.py::test_typed_json_arguments_mix_with_strings"]
 
-[items."QA-ESC-004"]
+[QA-ESC-004]
 title = "Introspection: Qt overload selection; mismatch lists signatures"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_dbus_call.py"
-test = "test_the_arguments_select_the_qt_overload"
-extra_tests = []
+tests = ["tests/integration/test_dbus_call.py::test_the_arguments_select_the_qt_overload"]
 
-[items."QA-ESC-005"]
+[QA-ESC-005]
 title = "Non-introspectable service: unmarshalled send"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_dbus_call.py"
-test = "test_a_service_without_introspection_gets_the_own_signatures"
-extra_tests = []
+tests = [
+    "tests/integration/test_dbus_call.py::test_a_service_without_introspection_gets_the_own_signatures",
+]
 
-[items."QA-ESC-006"]
+[QA-ESC-006]
 title = "Remote error text 'D-Bus error: <name>: <detail>'"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_dbus_call.py"
-test = "test_errors_of_the_bus_and_of_the_service"
-extra_tests = []
+tests = ["tests/integration/test_dbus_call.py::test_errors_of_the_bus_and_of_the_service"]
 
-[items."QA-ESC-007"]
+[QA-ESC-007]
 title = "Reply rendering and structured {reply, signature}"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_dbus_call.py"
-test = "test_replies_equal_what_dbus_send_prints"
-extra_tests = []
+tests = ["tests/integration/test_dbus_call.py::test_replies_equal_what_dbus_send_prints"]
 
-[items."QA-ESC-008"]
+[QA-ESC-008]
 title = "dbus_call against KWin itself; works on the session bus only"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_commands.py"
-test = "test_dbus_call_finds_the_methods_kwin_declares"
-extra_tests = []
+tests = ["tests/e2e/test_distro_commands.py::test_dbus_call_finds_the_methods_kwin_declares"]
 
-[items."QA-ESC-009"]
+[QA-ESC-009]
 title = "dbus_call injection: args are typed values, never shell or script"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_dbus_call.py"
-test = "test_arguments_never_reach_a_shell_or_another_bus"
-extra_tests = []
+tests = ["tests/integration/test_dbus_call.py::test_arguments_never_reach_a_shell_or_another_bus"]
 
-[items."QA-ESC-010"]
+[QA-ESC-010]
 title = "wayland_list: raw lines plus parsed globals[] (additive)"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_commands.py"
-test = "test_wayland_list_equals_wayland_info"
-extra_tests = []
+tests = ["tests/e2e/test_distro_commands.py::test_wayland_list_equals_wayland_info"]
 
-[items."QA-ESC-011"]
-title = "wayland_list filter: case-sensitive raw-line substring, no regex (G15)"
+[QA-ESC-011]
+title = "wayland_list filter: case-sensitive raw-line substring, no regex"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_mcp_protocol.py"
-test = "test_the_wayland_filter_is_a_case_sensitive_substring"
-extra_tests = []
+tests = [
+    "tests/integration/test_mcp_protocol.py::test_the_wayland_filter_is_a_case_sensitive_substring",
+]
 
-# stale-name-scan: allow-begin
-[items."QA-ESC-012"]
-title = "wayland_list missing binary hint, nonzero exit, 10 s timeout"
+[QA-ESC-012]
+title = "wayland_list reports an unreachable compositor; 10 s timeout"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "an_unreachable_compositor_is_reported"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/engine.rs::an_unreachable_compositor_is_reported",
     "tests/integration/test_stopped_compositor.py::test_stopped_kwin_times_out_every_query",
 ]
-# stale-name-scan: allow-end
 
-[items."QA-GATE-001"]
+[QA-GATE-001]
 title = "No-session gate on all 25 session-bound tools with unified text"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_tool_registration.py"
-test = "test_no_session_text_constant"
-extra_tests = []
+tests = ["tests/unit/test_tool_registration.py::test_no_session_text_constant"]
 
-[items."QA-GATE-002"]
-title = "No-input gate: missing EIS names kwin-common; no ydotool text anywhere"
+[QA-GATE-002]
+title = "No-input gate: missing EIS names kwin-common"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_cli_surface.py"
-test = "test_a_session_without_eis_names_the_remedy"
-extra_tests = []
+tests = ["tests/integration/test_cli_surface.py::test_a_session_without_eis_names_the_remedy"]
 
-[items."QA-GATE-003"]
+[QA-GATE-003]
 title = "Session-already-running gate"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_session_start.py"
-test = "test_a_running_session_refuses_another"
-extra_tests = []
+tests = ["tests/integration/test_session_start.py::test_a_running_session_refuses_another"]
 
-[items."QA-GATE-004"]
+[QA-GATE-004]
 title = "Exempt tools work with no session"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "without_a_session_stop_and_info_report_none"
-extra_tests = []
+tests = ["crates/agent-kwin/src/engine.rs::without_a_session_stop_and_info_report_none"]
 
-[items."QA-GATE-005"]
+[QA-GATE-005]
 title = "Clipboard-disabled gate names enable_clipboard; live always enabled"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_clipboard.py"
-test = "test_a_virtual_session_has_a_clipboard_on_request_until_it_ends"
-extra_tests = []
+tests = [
+    "tests/integration/test_clipboard.py::test_a_virtual_session_has_a_clipboard_on_request_until_it_ends",
+]
 
-[items."QA-GATE-006"]
+[QA-GATE-006]
 title = "Retention.home is virtual-only and needs home='isolated': same-call teaching error, nothing spawned"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "session_start_checks_its_arguments_first"
-extra_tests = []
+tests = ["crates/agent-kwin/src/engine.rs::session_start_checks_its_arguments_first"]
 
-[items."QA-GATE-007"]
-title = "Gates are authoritative in the engine (CLI has no Resolve layer)"
+[QA-GATE-007]
+title = "The engine itself refuses calls without a session"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_repl_replies.py"
-test = "test_every_tool_that_needs_a_session_says_so"
-extra_tests = [
+tests = [
+    "tests/unit/test_repl_replies.py::test_every_tool_that_needs_a_session_says_so",
     "tests/integration/test_cli_surface.py::test_errors_keep_the_session_and_the_end_of_input_stops_it",
 ]
 
-[items."QA-GATE-008"]
+[QA-GATE-008]
 title = "Removed 0.11 tool names return isError with the per-name migration remedy"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_unknown_args.py"
-test = "test_removed_tool_names_point_to_replacement"
-extra_tests = []
+tests = ["tests/unit/test_unknown_args.py::test_removed_tool_names_point_to_replacement"]
 
-[items."QA-GATE-009"]
+[QA-GATE-009]
 title = "Unknown argument keys rejected with replacement/closest-name remedy"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_unknown_args.py"
-test = "test_remedy_table_and_difflib"
-extra_tests = []
+tests = ["tests/unit/test_unknown_args.py::test_remedy_table_and_difflib"]
 
-[items."QA-GATE-010"]
+[QA-GATE-010]
 title = "Nested objects forbid extra keys (Target/ElementAddress arms, Locator, Capture, Wait, Retention, WindowSelector)"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_schema_equivalence.py"
-test = "test_server_and_published_schemas_accept_the_same_corpus"
-extra_tests = ["tests/unit/test_schema_rules.py::test_additional_properties_false_everywhere"]
+tests = [
+    "tests/unit/test_schema_equivalence.py::test_server_and_published_schemas_accept_the_same_corpus",
+    "tests/unit/test_schema_rules.py::test_additional_properties_false_everywhere",
+]
 
-[items."QA-GATE-011"]
-title = "Injected DI name (consent) is an unknown key; prompt cannot be bypassed"
+[QA-GATE-011]
+title = "A forged consent argument is an unknown key; prompt cannot be bypassed"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/mcp.rs"
-test = "nobody_is_asked_about_a_close_that_cannot_happen"
-extra_tests = []
+tests = ["crates/agent-kwin/src/mcp.rs::nobody_is_asked_about_a_close_that_cannot_happen"]
 
-[items."QA-GATE-012"]
+[QA-GATE-012]
 title = "Wrong JSON types and missing required fields are validation errors"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_unknown_args.py"
-test = "test_a_wrong_argument_is_named"
-extra_tests = []
+tests = ["tests/unit/test_unknown_args.py::test_a_wrong_argument_is_named"]
 
-[items."QA-GATE-013"]
-title = "Target/ElementAddress arm overlap rejected by the union validator itself"
+[QA-GATE-013]
+title = "Target/ElementAddress arm overlap rejected"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_unknown_args.py"
-test = "test_union_arm_overlap_rejected"
-extra_tests = []
+tests = ["tests/unit/test_unknown_args.py::test_union_arm_overlap_rejected"]
 
-[items."QA-INP-001"]
+[QA-INP-001]
 title = "pointer_click at a point: buttons left/right/middle, result fields"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/input.rs"
-test = "every_button_has_its_code"
-extra_tests = ["tests/e2e/test_distro_input.py::test_buttons"]
+tests = [
+    "crates/agent-kwin/src/input.rs::every_button_has_its_code",
+    "tests/e2e/test_distro_input.py::test_buttons",
+]
 
-[items."QA-INP-002"]
+[QA-INP-002]
 title = "count 2/3 produce GTK double/triple press; 4 rejected"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/input.rs"
-test = "every_button_has_its_code"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/input.rs::every_button_has_its_code",
     "crates/agent-kwin/src/schema.rs::validation_texts",
     "tests/e2e/test_distro_input.py::test_buttons",
 ]
 
-[items."QA-INP-003"]
-title = "Click timing composite matches the 0.11 golden timeline (G5)"
+[QA-INP-003]
+title = "Click timing"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/input.rs"
-test = "gestures_keep_their_pace"
-extra_tests = ["crates/agent-kwin/src/input.rs::click_wraps_presses_in_modifiers"]
+tests = [
+    "crates/agent-kwin/src/input.rs::gestures_keep_their_pace",
+    "crates/agent-kwin/src/input.rs::click_wraps_presses_in_modifiers",
+]
 
-[items."QA-INP-004"]
+[QA-INP-004]
 title = "hold_ms applies to the last click only, min 25 ms; <=0 clamps without error"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/input.rs"
-test = "gestures_keep_their_pace"
-extra_tests = []
+tests = ["crates/agent-kwin/src/input.rs::gestures_keep_their_pace"]
 
-[items."QA-INP-005"]
-title = "Hold progress slices: 'Holding <button> button' / 'Holding touch' (restored F131)"
+[QA-INP-005]
+title = "Hold progress slices: 'Holding <button> button' / 'Holding touch'"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_mcp_protocol.py"
-test = "test_progress_reaches_only_a_client_that_asked"
-extra_tests = []
+tests = ["tests/integration/test_mcp_protocol.py::test_progress_reaches_only_a_client_that_asked"]
 
-[items."QA-INP-006"]
+[QA-INP-006]
 title = "Absolute-motion nudge when no button held"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_input.py"
-test = "test_click_after_a_window_moved_under_the_pointer"
-extra_tests = ["crates/agent-kwin/src/input.rs::click_wraps_presses_in_modifiers"]
+tests = [
+    "tests/e2e/test_distro_input.py::test_click_after_a_window_moved_under_the_pointer",
+    "crates/agent-kwin/src/input.rs::click_wraps_presses_in_modifiers",
+]
 
-[items."QA-INP-007"]
+[QA-INP-007]
 title = "ElementPoint target re-reads the live rect centre + offset"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_element_refs.py"
-test = "test_offsets_count_from_the_live_centre"
-extra_tests = []
+tests = ["tests/integration/test_element_refs.py::test_offsets_count_from_the_live_centre"]
 
-[items."QA-INP-008"]
+[QA-INP-008]
 title = "ElementPoint on rect=null errors with the unavailable reason, no input"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_element_refs.py"
-test = "test_element_without_a_position_gets_no_input"
-extra_tests = []
+tests = ["tests/integration/test_element_refs.py::test_element_without_a_position_gets_no_input"]
 
-[items."QA-INP-009"]
+[QA-INP-009]
 title = "Unknown modifier rejected before input; aliases control/meta/super ci"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "refused_input_sends_nothing_and_leaves_the_holds"
-extra_tests = ["crates/agent-kwin/src/keymap.rs::gesture_modifiers"]
+tests = [
+    "crates/agent-kwin/src/engine.rs::refused_input_sends_nothing_and_leaves_the_holds",
+    "crates/agent-kwin/src/keymap.rs::gesture_modifiers",
+]
 
-[items."QA-INP-010"]
+[QA-INP-010]
 title = "Coordinates are global logical px on a scaled output"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_capture.py"
-test = "test_what_an_image_shows_is_a_click_target"
-extra_tests = []
+tests = ["tests/e2e/test_distro_capture.py::test_what_an_image_shows_is_a_click_target"]
 
-[items."QA-INP-011"]
-title = "pointer_move hover: motion only, 0.11 text"
+[QA-INP-011]
+title = "pointer_move hover: motion only"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "a_held_key_does_not_keep_the_pointer_from_moving"
-extra_tests = ["tests/e2e/test_distro_input.py::test_buttons"]
+tests = [
+    "crates/agent-kwin/src/engine.rs::a_held_key_does_not_keep_the_pointer_from_moving",
+    "tests/e2e/test_distro_input.py::test_buttons",
+]
 
-[items."QA-INP-012"]
-title = "pointer_move refused while a button is held, with literal remedy (Q5)"
+[QA-INP-012]
+title = "pointer_move refused while a button is held, with literal remedy"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "refused_input_sends_nothing_and_leaves_the_holds"
-extra_tests = ["crates/agent-kwin/src/input.rs::gestures_touching_held_controls_are_refused"]
+tests = [
+    "crates/agent-kwin/src/engine.rs::refused_input_sends_nothing_and_leaves_the_holds",
+    "crates/agent-kwin/src/input.rs::gestures_touching_held_controls_are_refused",
+]
 
-[items."QA-INP-013"]
+[QA-INP-013]
 title = "pointer_move allowed while only keys are held"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "a_held_key_does_not_keep_the_pointer_from_moving"
-extra_tests = []
+tests = ["crates/agent-kwin/src/engine.rs::a_held_key_does_not_keep_the_pointer_from_moving"]
 
-[items."QA-INP-014"]
-title = "X11 xdotool mirror when env set (unit-only known limit)"
+[QA-INP-014]
+title = "X11 capture: the pointer of the X server follows the session's"
 priority = "P2"
-check = "test"
-file = "tests/e2e/test_distro_capture.py"
-test = "test_include_cursor_draws_the_pointer_where_it_is"
-extra_tests = ["crates/agent-kwin/src/topology.rs::x11_outputs_need_one_window_each"]
+tests = [
+    "tests/e2e/test_distro_capture.py::test_include_cursor_draws_the_pointer_where_it_is",
+    "crates/agent-kwin/src/topology.rs::x11_outputs_need_one_window_each",
+]
 
-[items."QA-INP-015"]
+[QA-INP-015]
 title = "pointer_move to an ElementPoint"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_input.py"
-test = "test_drag_from_element_to_element"
-extra_tests = ["crates/agent-kwin/src/engine.rs::an_element_is_aimed_at_its_centre_plus_offset"]
+tests = [
+    "tests/e2e/test_distro_input.py::test_drag_from_element_to_element",
+    "crates/agent-kwin/src/engine.rs::an_element_is_aimed_at_its_centre_plus_offset",
+]
 
-[items."QA-INP-016"]
-title = "pointer_scroll smooth default: delta x15 px, 10 ms per step, scroll_stop (G6)"
+[QA-INP-016]
+title = "pointer_scroll smooth default: delta x15 px, 10 ms per step, scroll_stop"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/input.rs"
-test = "scroll_units_and_steps"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/input.rs::scroll_units_and_steps",
     "crates/agent-kwin/src/input.rs::gestures_keep_their_pace",
     "tests/e2e/test_distro_input.py::test_scroll",
 ]
 
-[items."QA-INP-017"]
+[QA-INP-017]
 title = "unit=detent: 120ths, whole clicks split, zero-click steps skipped"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/input.rs"
-test = "scroll_units_and_steps"
-extra_tests = ["tests/e2e/test_distro_input.py::test_scroll"]
-
-[items."QA-INP-018"]
-title = "axis horizontal and negative direction"
-priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "scroll_steps_are_at_least_one_and_reported"
-extra_tests = [
+tests = [
     "crates/agent-kwin/src/input.rs::scroll_units_and_steps",
     "tests/e2e/test_distro_input.py::test_scroll",
 ]
 
-[items."QA-INP-019"]
+[QA-INP-018]
+title = "axis horizontal and negative direction"
+priority = "P1"
+tests = [
+    "crates/agent-kwin/src/engine.rs::scroll_steps_are_at_least_one_and_reported",
+    "crates/agent-kwin/src/input.rs::scroll_units_and_steps",
+    "tests/e2e/test_distro_input.py::test_scroll",
+]
+
+[QA-INP-019]
 title = "steps <1 clamp to 1; delta=0 only moves the pointer"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "scroll_steps_are_at_least_one_and_reported"
-extra_tests = ["crates/agent-kwin/src/input.rs::a_scroll_by_nothing_only_moves"]
+tests = [
+    "crates/agent-kwin/src/engine.rs::scroll_steps_are_at_least_one_and_reported",
+    "crates/agent-kwin/src/input.rs::a_scroll_by_nothing_only_moves",
+]
 
-[items."QA-INP-020"]
+[QA-INP-020]
 title = "pointer_scroll moves to target first"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/input.rs"
-test = "scroll_units_and_steps"
-extra_tests = []
+tests = ["crates/agent-kwin/src/input.rs::scroll_units_and_steps"]
 
-[items."QA-INP-021"]
-title = "pointer_drag timeline (G7) matches 0.11 golden; button choice"
+[QA-INP-021]
+title = "pointer_drag timeline; button choice"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/input.rs"
-test = "drag_visits_waypoints_in_steps_of_ten_pixels"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/input.rs::drag_visits_waypoints_in_steps_of_ten_pixels",
     "crates/agent-kwin/src/input.rs::gestures_keep_their_pace",
     "crates/agent-kwin/src/input.rs::every_button_has_its_code",
 ]
 
-[items."QA-INP-022"]
+[QA-INP-022]
 title = "Waypoints with dwell; dwell_ms<=0 = no pause"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/input.rs"
-test = "gestures_keep_their_pace"
-extra_tests = ["crates/agent-kwin/src/input.rs::drag_visits_waypoints_in_steps_of_ten_pixels"]
+tests = [
+    "crates/agent-kwin/src/input.rs::gestures_keep_their_pace",
+    "crates/agent-kwin/src/input.rs::drag_visits_waypoints_in_steps_of_ten_pixels",
+]
 
-[items."QA-INP-023"]
+[QA-INP-023]
 title = "dwell_ms pauses at 'to' before release"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/input.rs"
-test = "gestures_keep_their_pace"
-extra_tests = []
+tests = ["crates/agent-kwin/src/input.rs::gestures_keep_their_pace"]
 
-[items."QA-INP-024"]
+[QA-INP-024]
 title = "Gesture failure releases what it pressed (finally)"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_input_eis_native.py"
-test = "test_server_exit_ends_a_drag"
-extra_tests = [
+tests = [
+    "tests/integration/test_input_eis_native.py::test_server_exit_ends_a_drag",
     "crates/agent-kwin/src/input.rs::failed_gestures_release_what_they_pressed",
     "crates/agent-kwin/src/input.rs::aborted_holds_release_what_they_pressed",
 ]
 
-[items."QA-INP-025"]
+[QA-INP-025]
 title = "pointer_drag progress per segment"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_mcp_protocol.py"
-test = "test_progress_reaches_only_a_client_that_asked"
-extra_tests = []
+tests = ["tests/integration/test_mcp_protocol.py::test_progress_reaches_only_a_client_that_asked"]
 
-[items."QA-INP-026"]
+[QA-INP-026]
 title = "Ref endpoints resolved in one batch"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_input.py"
-test = "test_drag_from_element_to_element"
-extra_tests = ["crates/agent-kwin/src/engine.rs::unusable_refs_are_refused_before_anything_is_read"]
+tests = [
+    "tests/e2e/test_distro_input.py::test_drag_from_element_to_element",
+    "crates/agent-kwin/src/engine.rs::unusable_refs_are_refused_before_anything_is_read",
+]
 
-[items."QA-INP-027"]
-title = "pointer_hold press -> move -> release reproduces 0.11 down/move/up"
+[QA-INP-027]
+title = "pointer_hold press -> move -> release"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/input.rs"
-test = "held_controls_move_and_release"
-extra_tests = ["tests/e2e/test_distro_input.py::test_buttons"]
+tests = [
+    "crates/agent-kwin/src/input.rs::held_controls_move_and_release",
+    "tests/e2e/test_distro_input.py::test_buttons",
+]
 
-[items."QA-INP-028"]
+[QA-INP-028]
 title = "press on a held button moves only, sends no event (idempotent)"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/input.rs"
-test = "pressing_held_controls_again_sends_no_press"
-extra_tests = ["crates/agent-kwin/src/engine.rs::a_hold_says_whether_it_changed_anything"]
+tests = [
+    "crates/agent-kwin/src/input.rs::pressing_held_controls_again_sends_no_press",
+    "crates/agent-kwin/src/engine.rs::a_hold_says_whether_it_changed_anything",
+]
 
-[items."QA-INP-029"]
-title = "release always injects, even when untracked (restored F110/F122)"
+[QA-INP-029]
+title = "release always injects, even when untracked"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/input.rs"
-test = "releases_are_sent_even_when_nothing_is_held"
-extra_tests = []
+tests = ["crates/agent-kwin/src/input.rs::releases_are_sent_even_when_nothing_is_held"]
 
-[items."QA-INP-030"]
+[QA-INP-030]
 title = "release frees input stuck from an external source"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/input.rs"
-test = "releases_are_sent_even_when_nothing_is_held"
-extra_tests = []
+tests = ["crates/agent-kwin/src/input.rs::releases_are_sent_even_when_nothing_is_held"]
 
-[items."QA-INP-031"]
+[QA-INP-031]
 title = "move on an unheld button is a teaching error"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/input.rs"
-test = "held_controls_move_and_release"
-extra_tests = []
+tests = ["crates/agent-kwin/src/input.rs::held_controls_move_and_release"]
 
-[items."QA-INP-032"]
-title = "move phase has no +1 px nudge"
+[QA-INP-032]
+title = "move phase sends exactly one motion"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/input.rs"
-test = "held_controls_move_and_release"
-extra_tests = []
+tests = ["crates/agent-kwin/src/input.rs::held_controls_move_and_release"]
 
-[items."QA-INP-033"]
+[QA-INP-033]
 title = "Every ActionResult reports held + 'Still held:' line; window tools carry no held; session_info reports held"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "every_input_result_reports_what_is_held"
-extra_tests = []
+tests = ["crates/agent-kwin/src/engine.rs::every_input_result_reports_what_is_held"]
 
-[items."QA-INP-034"]
+[QA-INP-034]
 title = "A hold survives unrelated failing calls"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "refused_input_sends_nothing_and_leaves_the_holds"
-extra_tests = []
+tests = ["crates/agent-kwin/src/engine.rs::refused_input_sends_nothing_and_leaves_the_holds"]
 
-[items."QA-INP-035"]
+[QA-INP-035]
 title = "Gesture that would press/release a held button is refused, no events"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "refused_input_sends_nothing_and_leaves_the_holds"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/engine.rs::refused_input_sends_nothing_and_leaves_the_holds",
     "crates/agent-kwin/src/input.rs::gestures_touching_held_controls_are_refused",
     "crates/agent-kwin/src/input.rs::a_gesture_is_refused_only_for_the_held_controls_it_touches",
 ]
 
-[items."QA-INP-036"]
+[QA-INP-036]
 title = "Gesture whose chord/modifiers contain a held key is refused"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "refused_input_sends_nothing_and_leaves_the_holds"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/engine.rs::refused_input_sends_nothing_and_leaves_the_holds",
     "crates/agent-kwin/src/input.rs::gestures_touching_held_controls_are_refused",
     "crates/agent-kwin/src/input.rs::a_gesture_is_refused_only_for_the_held_controls_it_touches",
 ]
 
-[items."QA-INP-037"]
-title = "Q10(a): gestures on other controls keep 0.11 composition; pointer motion while held is a drag segment with a warning"
+[QA-INP-037]
+title = "Gestures on other controls work while something is held; pointer motion while held is a drag segment with a warning"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "every_input_result_reports_what_is_held"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/engine.rs::every_input_result_reports_what_is_held",
     "crates/agent-kwin/src/input.rs::other_gestures_warn_about_held_buttons",
     "crates/agent-kwin/src/input.rs::a_chord_expects_the_modifiers_of_held_keys",
 ]
 
-[items."QA-INP-038"]
+[QA-INP-038]
 title = "keyboard_type(method='keys') refuses text needing a held shift; text not needing it composes"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "refused_input_sends_nothing_and_leaves_the_holds"
-extra_tests = ["crates/agent-kwin/src/input.rs::typing_is_refused_only_for_the_held_shift_it_needs"]
+tests = [
+    "crates/agent-kwin/src/engine.rs::refused_input_sends_nothing_and_leaves_the_holds",
+    "crates/agent-kwin/src/input.rs::typing_is_refused_only_for_the_held_shift_it_needs",
+]
 
-[items."QA-INP-039"]
+[QA-INP-039]
 title = "Unicode paste chord touching a held ctrl is refused before the clipboard is touched; wtype route unaffected"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_unicode_paste.py"
-test = "test_unicode_through_a_virtual_keyboard"
-extra_tests = [
+tests = [
+    "tests/integration/test_unicode_paste.py::test_unicode_through_a_virtual_keyboard",
     "crates/agent-kwin/src/input.rs::a_refused_paste_chord_ends_the_call_before_any_input",
 ]
 
-[items."QA-INP-040"]
+[QA-INP-040]
 title = "keyboard_hold press full chord, release reverse; held across a click"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/input.rs"
-test = "held_controls_move_and_release"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/input.rs::held_controls_move_and_release",
     "crates/agent-kwin/src/engine.rs::a_held_key_does_not_keep_the_pointer_from_moving",
     "tests/e2e/test_distro_input.py::test_keys",
 ]
 
-[items."QA-INP-041"]
+[QA-INP-041]
 title = "keyboard_hold press on already-held keys sends no event; partial overlap presses only new keys"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/input.rs"
-test = "pressing_held_controls_again_sends_no_press"
-extra_tests = ["crates/agent-kwin/src/engine.rs::a_hold_says_whether_it_changed_anything"]
+tests = [
+    "crates/agent-kwin/src/input.rs::pressing_held_controls_again_sends_no_press",
+    "crates/agent-kwin/src/engine.rs::a_hold_says_whether_it_changed_anything",
+]
 
-[items."QA-INP-042"]
+[QA-INP-042]
 title = "release of a superset chord releases every key (always injected)"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/input.rs"
-test = "releases_are_sent_even_when_nothing_is_held"
-extra_tests = []
+tests = ["crates/agent-kwin/src/input.rs::releases_are_sent_even_when_nothing_is_held"]
 
-[items."QA-INP-043"]
+[QA-INP-043]
 title = "Invalid key in a hold sends nothing"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "refused_input_sends_nothing_and_leaves_the_holds"
-extra_tests = []
+tests = ["crates/agent-kwin/src/engine.rs::refused_input_sends_nothing_and_leaves_the_holds"]
 
-[items."QA-INP-044"]
+[QA-INP-044]
 title = "Live hazard: held modifier released on server exit"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_input_eis_native.py"
-test = "test_server_exit_releases_everything"
-extra_tests = ["tests/e2e/test_distro_input.py::test_server_exit_releases_what_it_held"]
+tests = [
+    "tests/integration/test_input_eis_native.py::test_server_exit_releases_everything",
+    "tests/e2e/test_distro_input.py::test_server_exit_releases_what_it_held",
+]
 
-[items."QA-INP-045"]
+[QA-INP-045]
 title = "EIS disconnect clears held sets eagerly with a warning; session_info revalidates"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_input_eis_native.py"
-test = "test_disconnect_fails_every_tool_fast_and_stop_is_quiet"
-extra_tests = [
+tests = [
+    "tests/integration/test_input_eis_native.py::test_disconnect_fails_every_tool_fast_and_stop_is_quiet",
     "crates/agent-kwin/src/engine.rs::a_lost_input_connection_is_reported_by_info_and_by_stop",
 ]
 
-[items."QA-INP-046"]
+[QA-INP-046]
 title = "EIS device replacement while held keeps that role's controls held with a warning; reports send no input; an explicit release reaches the app"
 priority = "P0"
-check = "test"
-file = "tests/e2e/test_distro_input.py"
-test = "test_input_after_kwin_replaced_its_devices"
-extra_tests = [
+tests = [
+    "tests/e2e/test_distro_input.py::test_input_after_kwin_replaced_its_devices",
     "tests/e2e/test_distro_input.py::test_drag_while_kwin_replaces_the_pointer",
     "crates/agent-kwin/src/input.rs::replaced_devices_keep_controls_held",
     "crates/agent-kwin/src/engine.rs::a_replaced_device_is_reported_and_nothing_is_sent",
 ]
 
-[items."QA-INP-048"]
+[QA-INP-048]
 title = "EIS revalidation stays non-blocking"
 priority = "P2"
-check = "test"
-file = "crates/agent-kwin/src/eis.rs"
-test = "polling_an_idle_connection_does_not_wait"
-extra_tests = ["crates/agent-kwin/src/input.rs::pressing_held_controls_again_sends_no_press"]
+tests = [
+    "crates/agent-kwin/src/eis.rs::polling_an_idle_connection_does_not_wait",
+    "crates/agent-kwin/src/input.rs::pressing_held_controls_again_sends_no_press",
+]
 
-[items."QA-INP-049"]
+[QA-INP-049]
 title = "Server shutdown mid-gesture releases input"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_input_eis_native.py"
-test = "test_server_exit_ends_a_drag"
-extra_tests = []
+tests = ["tests/integration/test_input_eis_native.py::test_server_exit_ends_a_drag"]
 
-[items."QA-INP-050"]
-title = "Held-state machine unit: press/move/release, refusal rule, disconnect, replacement, warnings"
+[QA-INP-050]
+title = "Held state: press/move/release, refusal rule, disconnect, replacement, warnings"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/input.rs"
-test = "pressing_held_controls_again_sends_no_press"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/input.rs::pressing_held_controls_again_sends_no_press",
     "crates/agent-kwin/src/input.rs::releases_are_sent_even_when_nothing_is_held",
     "crates/agent-kwin/src/input.rs::held_controls_move_and_release",
     "crates/agent-kwin/src/input.rs::gestures_touching_held_controls_are_refused",
@@ -1420,214 +1093,168 @@ extra_tests = [
     "crates/agent-kwin/src/input.rs::release_all_ignores_a_closed_connection",
 ]
 
-[items."QA-INP-051"]
+[QA-INP-051]
 title = "keyboard_press chord grammar, order and timing"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_input.py"
-test = "test_keys"
-extra_tests = [
+tests = [
+    "tests/e2e/test_distro_input.py::test_keys",
     "crates/agent-kwin/src/keymap.rs::chord_grammar",
     "crates/agent-kwin/src/input.rs::gestures_keep_their_pace",
 ]
 
-[items."QA-INP-052"]
+[QA-INP-052]
 title = "KeyChord names, aliases, single chars and edge cases"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/keymap.rs"
-test = "chord_grammar"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/keymap.rs::chord_grammar",
     "crates/agent-kwin/src/keymap.rs::canonical_key_names",
     "crates/agent-kwin/src/keymap.rs::unknown_chord_names_are_errors",
 ]
 
-[items."QA-INP-053"]
+[QA-INP-053]
 title = "Unknown key rejected before sending"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "refused_input_sends_nothing_and_leaves_the_holds"
-extra_tests = []
+tests = ["crates/agent-kwin/src/engine.rs::refused_input_sends_nothing_and_leaves_the_holds"]
 
-[items."QA-INP-054"]
-title = "KeyChord grammar unit"
+[QA-INP-054]
+title = "KeyChord grammar"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/keymap.rs"
-test = "chord_grammar"
-extra_tests = []
+tests = ["crates/agent-kwin/src/keymap.rs::chord_grammar"]
 
-[items."QA-INP-055"]
-title = "keyboard_type keys: per-key events, 10/20 ms, Return/Tab real keys, host-layout immune (G9)"
+[QA-INP-055]
+title = "keyboard_type keys: per-key events, 10/20 ms, Return/Tab real keys, host-layout immune"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_input.py"
-test = "test_keys"
-extra_tests = [
+tests = [
+    "tests/e2e/test_distro_input.py::test_keys",
     "crates/agent-kwin/src/input.rs::typing_wraps_shifted_characters_and_reports_the_total",
     "crates/agent-kwin/src/input.rs::gestures_keep_their_pace",
 ]
 
-[items."QA-INP-056"]
+[QA-INP-056]
 title = "Non-QWERTY and \\r rejected before sending; default keys never uses the clipboard"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "refused_input_sends_nothing_and_leaves_the_holds"
-extra_tests = ["crates/agent-kwin/src/keymap.rs::untypeable_characters_are_named_once_in_order"]
+tests = [
+    "crates/agent-kwin/src/engine.rs::refused_input_sends_nothing_and_leaves_the_holds",
+    "crates/agent-kwin/src/keymap.rs::untypeable_characters_are_named_once_in_order",
+]
 
-[items."QA-INP-057"]
+[QA-INP-057]
 title = "Empty text is a success with no keystrokes"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "empty_text_presses_nothing"
-extra_tests = []
+tests = ["crates/agent-kwin/src/engine.rs::empty_text_presses_nothing"]
 
-[items."QA-INP-058"]
+[QA-INP-058]
 title = "keyboard_type progress every 0.5 s 'Typed i/n characters'; large text no cap"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/input.rs"
-test = "typing_reports_progress_once_per_interval_and_at_the_end"
-extra_tests = []
+tests = ["crates/agent-kwin/src/input.rs::typing_reports_progress_once_per_interval_and_at_the_end"]
 
-[items."QA-INP-059"]
+[QA-INP-059]
 title = "Unicode: Korean into a GTK field; route reports what happened"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_clipboard.py"
-test = "test_unicode_typing_puts_every_format_back"
-extra_tests = [
+tests = [
+    "tests/e2e/test_distro_clipboard.py::test_unicode_typing_puts_every_format_back",
     "tests/integration/test_unicode_paste.py::test_repeated_pastes_leave_one_owner_and_no_trace_of_the_text",
     "tests/integration/test_unicode_paste.py::test_unicode_through_a_virtual_keyboard",
     "crates/agent-kwin/src/input.rs::a_refused_paste_chord_ends_the_call_before_any_input",
 ]
 
-[items."QA-INP-060"]
+[QA-INP-060]
 title = "Unicode restores the previous clipboard selection, all formats"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_clipboard.py"
-test = "test_unicode_typing_puts_every_format_back"
-extra_tests = []
+tests = ["tests/e2e/test_distro_clipboard.py::test_unicode_typing_puts_every_format_back"]
 
-[items."QA-INP-061"]
+[QA-INP-061]
 title = "Terminal chord Ctrl+Shift+V; unknown terminal classes refuse the paste"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_clipboard.py"
-test = "test_a_terminal_gets_its_own_paste_chord"
-extra_tests = [
+tests = [
+    "tests/e2e/test_distro_clipboard.py::test_a_terminal_gets_its_own_paste_chord",
     "tests/integration/test_unicode_paste.py::test_a_failed_paste_leaves_the_next_key_of_a_terminal_alone",
     "crates/agent-kwin/src/input.rs::paste_chord_depends_on_the_focused_class",
     "crates/agent-kwin/src/input.rs::a_target_without_a_paste_chord_gets_no_input",
 ]
 
-[items."QA-INP-062"]
+[QA-INP-062]
 title = "Unicode NUL rejected; 1 MiB cap with selection untouched"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_unicode_paste.py"
-test = "test_the_limit_counts_bytes"
-extra_tests = [
+tests = [
+    "tests/integration/test_unicode_paste.py::test_the_limit_counts_bytes",
     "crates/agent-kwin/src/engine.rs::unicode_text_with_nul_is_refused_before_the_session",
 ]
 
-[items."QA-INP-063"]
+[QA-INP-063]
 title = "Unicode 'nothing requested the text' failure restores the clipboard"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_unicode_paste.py"
-test = "test_a_paste_that_nobody_reads_fails_and_never_arrives_late"
-extra_tests = [
+tests = [
+    "tests/integration/test_unicode_paste.py::test_a_paste_that_nobody_reads_fails_and_never_arrives_late",
     "tests/integration/test_unicode_paste.py::test_a_failed_paste_leaves_the_next_key_of_a_terminal_alone",
 ]
 
-[items."QA-INP-064"]
+[QA-INP-064]
 title = "Unicode paste offers the KDE password-hint MIME"
 priority = "P2"
-check = "test"
-file = "tests/integration/test_unicode_paste.py"
-test = "test_the_text_is_offered_as_a_secret_until_the_paste"
-extra_tests = []
+tests = [
+    "tests/integration/test_unicode_paste.py::test_the_text_is_offered_as_a_secret_until_the_paste",
+]
 
-[items."QA-INP-065"]
+[QA-INP-065]
 title = "Unicode helper phase timeouts (READY 10 s, ARMED 2 s, TRANSFERRED 4 s, RESTORE 5 s)"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_unicode_paste.py"
-test = "test_a_stalled_phase_fails_the_paste_after_its_bound"
-extra_tests = [
+tests = [
+    "tests/integration/test_unicode_paste.py::test_a_stalled_phase_fails_the_paste_after_its_bound",
     "tests/integration/test_unicode_paste.py::test_a_paste_that_nobody_reads_fails_and_never_arrives_late",
 ]
 
-[items."QA-INP-066"]
-title = "Clipboard composition parity: clipboard_write + ctrl+v"
+[QA-INP-066]
+title = "clipboard_write + ctrl+v pastes the text"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_clipboard.py"
-test = "test_ctrl_v_pastes_what_was_written"
-extra_tests = []
+tests = ["tests/e2e/test_distro_clipboard.py::test_ctrl_v_pastes_what_was_written"]
 
-[items."QA-INP-067"]
-title = "touch_tap does not move the pointer; hold max(10 ms, hold_ms) (G8)"
+[QA-INP-067]
+title = "touch_tap does not move the pointer; hold max(10 ms, hold_ms)"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/input.rs"
-test = "touch_gestures_place_and_move_every_finger"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/input.rs::touch_gestures_place_and_move_every_finger",
     "crates/agent-kwin/src/input.rs::gestures_keep_their_pace",
     "tests/e2e/test_distro_input.py::test_touch",
 ]
 
-[items."QA-INP-068"]
-title = "touch_swipe single finger = 0.11 touch_swipe; duration<=0 -> 10 steps at 1 ms"
+[QA-INP-068]
+title = "touch_swipe single finger; duration<=0 -> 10 steps at 1 ms"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/input.rs"
-test = "touch_gestures_place_and_move_every_finger"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/input.rs::touch_gestures_place_and_move_every_finger",
     "crates/agent-kwin/src/input.rs::gestures_keep_their_pace",
     "tests/e2e/test_distro_input.py::test_touch",
 ]
 
-[items."QA-INP-069"]
+[QA-INP-069]
 title = "fingers=N vertical 20 px spread, 1 to 16, others rejected"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_input_eis_native.py"
-test = "test_libeis_takes_the_most_fingers_a_swipe_can_have"
-extra_tests = [
+tests = [
+    "tests/integration/test_input_eis_native.py::test_libeis_takes_the_most_fingers_a_swipe_can_have",
     "tests/e2e/test_distro_input.py::test_swipe_that_kwin_takes_as_a_global_gesture",
     "crates/agent-kwin/src/input.rs::touch_gestures_place_and_move_every_finger",
     "crates/agent-kwin/src/engine.rs::a_swipe_has_at_most_the_fingers_kwin_takes",
 ]
 
-[items."QA-INP-070"]
+[QA-INP-070]
 title = "Swipe and pinch progress texts"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_mcp_protocol.py"
-test = "test_progress_reaches_only_a_client_that_asked"
-extra_tests = []
+tests = ["tests/integration/test_mcp_protocol.py::test_progress_reaches_only_a_client_that_asked"]
 
-[items."QA-INP-071"]
+[QA-INP-071]
 title = "touch_pinch: two contacts on x-axis +-start/2, default 500 ms, in/out text"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/input.rs"
-test = "touch_gestures_place_and_move_every_finger"
-extra_tests = ["tests/e2e/test_distro_input.py::test_touch"]
+tests = [
+    "crates/agent-kwin/src/input.rs::touch_gestures_place_and_move_every_finger",
+    "tests/e2e/test_distro_input.py::test_touch",
+]
 
-[items."QA-INP-072"]
+[QA-INP-072]
 title = "Touch EIS setup errors and fallback to the pointer slot"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_cli_surface.py"
-test = "test_a_session_without_eis_names_the_remedy"
-extra_tests = [
+tests = [
+    "tests/integration/test_cli_surface.py::test_a_session_without_eis_names_the_remedy",
     "tests/integration/test_input_eis_native.py::test_failed_handshake_is_reported_and_disconnected",
     "tests/integration/test_input_eis_native.py::test_a_descriptor_that_is_no_socket_leaves_a_session_without_input",
     "tests/integration/test_input_eis_native.py::test_no_touch_capability",
@@ -1635,23 +1262,19 @@ extra_tests = [
     "crates/agent-kwin/src/eis.rs::a_closed_connection_fails_every_sender",
 ]
 
-[items."QA-MCP-001"]
+[QA-MCP-001]
 title = "structuredContent validates against outputSchema for every tool and outcome"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_structured_output.py"
-test = "test_every_tool_of_a_virtual_session_without_helper_programs"
-extra_tests = [
+tests = [
+    "tests/integration/test_structured_output.py::test_every_tool_of_a_virtual_session_without_helper_programs",
     "tests/integration/test_structured_output.py::test_a_live_session_with_captures_resources_and_consent",
 ]
 
-[items."QA-MCP-002"]
-title = "Text content is the shared render() and lossless"
+[QA-MCP-002]
+title = "Text content is the rendering of the structured content and lossless"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_structured_output.py"
-test = "test_every_tool_of_a_virtual_session_without_helper_programs"
-extra_tests = [
+tests = [
+    "tests/integration/test_structured_output.py::test_every_tool_of_a_virtual_session_without_helper_programs",
     "tests/integration/test_structured_output.py::test_a_live_session_with_captures_resources_and_consent",
     "crates/agent-kwin/src/models.rs::sessions_render_and_serialize_like_pydantic",
     "crates/agent-kwin/src/models.rs::elements_render_and_serialize_like_pydantic",
@@ -1660,1398 +1283,1037 @@ extra_tests = [
     "crates/agent-kwin/src/models.rs::frames_and_escape_hatches_render_and_serialize_like_pydantic",
 ]
 
-[items."QA-MCP-003"]
-title = "render() goldens per output model keep 0.11 text fragments"
+[QA-MCP-003]
+title = "Goldens of the text per output model"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/models.rs"
-test = "sessions_render_and_serialize_like_pydantic"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/models.rs::sessions_render_and_serialize_like_pydantic",
     "crates/agent-kwin/src/models.rs::elements_render_and_serialize_like_pydantic",
     "crates/agent-kwin/src/models.rs::actions_render_and_serialize_like_pydantic",
     "crates/agent-kwin/src/models.rs::windows_render_and_serialize_like_pydantic",
     "crates/agent-kwin/src/models.rs::frames_and_escape_hatches_render_and_serialize_like_pydantic",
 ]
 
-[items."QA-MCP-004"]
+[QA-MCP-004]
 title = "Echo and size fragments in text: repr<=200 else <N characters>; (<size_kb> KB) per frame"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/pyfmt.rs"
-test = "text_echo_is_bounded_by_characters_not_bytes"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/pyfmt.rs::text_echo_is_bounded_by_characters_not_bytes",
     "crates/agent-kwin/src/models.rs::actions_render_and_serialize_like_pydantic",
     "crates/agent-kwin/src/models.rs::frames_and_escape_hatches_render_and_serialize_like_pydantic",
 ]
 
-# stale-name-scan: allow-begin
-[items."QA-MCP-005"]
+[QA-MCP-005]
 title = "--screenshot-images: one ImageContent per frame on all 15 capture tools and screen_capture; never changes structured data"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_capture.py"
-test = "test_the_flag_only_adds_the_frames_of_every_capture"
-extra_tests = []
-# stale-name-scan: allow-end
+tests = ["tests/integration/test_capture.py::test_the_flag_only_adds_the_frames_of_every_capture"]
 
-[items."QA-MCP-006"]
+[QA-MCP-006]
 title = "Progress only with a progressToken; strictly monotonic across phase rebasing"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_mcp_protocol.py"
-test = "test_progress_reaches_only_a_client_that_asked"
-extra_tests = [
+tests = [
+    "tests/integration/test_mcp_protocol.py::test_progress_reaches_only_a_client_that_asked",
     "tests/integration/test_structured_output.py::test_a_live_session_with_captures_resources_and_consent",
     "crates/agent-kwin/src/progress.rs::a_new_phase_starts_where_the_last_one_ended",
 ]
 
-[items."QA-MCP-007"]
+[QA-MCP-007]
 title = "Progress stops at the response"
 priority = "P2"
-check = "test"
-file = "tests/integration/test_mcp_protocol.py"
-test = "test_progress_reaches_only_a_client_that_asked"
-extra_tests = []
+tests = ["tests/integration/test_mcp_protocol.py::test_progress_reaches_only_a_client_that_asked"]
 
-[items."QA-MCP-008"]
+[QA-MCP-008]
 title = "Resource twins return the tool's data; no resource_link blocks"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_structured_output.py"
-test = "test_a_live_session_with_captures_resources_and_consent"
-extra_tests = []
+tests = [
+    "tests/integration/test_structured_output.py::test_a_live_session_with_captures_resources_and_consent",
+]
 
-[items."QA-MCP-009"]
+[QA-MCP-009]
 title = "Static resource list"
 priority = "P2"
-check = "test"
-file = "tests/unit/test_server_info.py"
-test = "test_the_resource_lists"
-extra_tests = []
+tests = ["tests/unit/test_server_info.py::test_the_resource_lists"]
 
-[items."QA-MCP-010"]
+[QA-MCP-010]
 title = "Resource path traversal, malformed and missing names rejected with -32602"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_mcp_protocol.py"
-test = "test_app_logs_are_resources_with_completed_pids"
-extra_tests = [
+tests = [
+    "tests/integration/test_mcp_protocol.py::test_app_logs_are_resources_with_completed_pids",
     "tests/unit/test_server_info.py::test_a_malformed_resource_name_is_an_invalid_parameter",
     "crates/agent-kwin/src/mcp.rs::resource_names_cannot_leave_their_directory",
 ]
 
-[items."QA-MCP-011"]
+[QA-MCP-011]
 title = "Completion on pid lists launched pids"
 priority = "P2"
-check = "test"
-file = "tests/integration/test_mcp_protocol.py"
-test = "test_app_logs_are_resources_with_completed_pids"
-extra_tests = []
+tests = ["tests/integration/test_mcp_protocol.py::test_app_logs_are_resources_with_completed_pids"]
 
-[items."QA-MCP-012"]
+[QA-MCP-012]
 title = "_meta maxResultSizeChars on element_query/app_log only; one server icon; serverInfo name/version"
 priority = "P1"
-check = "test"
-file = "tests/unit/test_server_info.py"
-test = "test_name_icon_and_size_hints"
-extra_tests = []
+tests = ["tests/unit/test_server_info.py::test_name_icon_and_size_hints"]
 
-[items."QA-MCP-013"]
-title = "ToolError format: isError, one TextContent, what-failed + literal remedy line"
+[QA-MCP-013]
+title = "Tool error format: isError, one TextContent, what-failed + literal remedy line"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_mcp_protocol.py"
-test = "test_every_error_class_is_a_tool_error_and_the_server_survives"
-extra_tests = []
+tests = [
+    "tests/integration/test_mcp_protocol.py::test_every_error_class_is_a_tool_error_and_the_server_survives",
+]
 
-[items."QA-MCP-014"]
+[QA-MCP-014]
 title = "Absence and refusals are data, not errors"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_mcp_protocol.py"
-test = "test_absence_and_values_below_zero_are_no_errors"
-extra_tests = []
+tests = ["tests/integration/test_mcp_protocol.py::test_absence_and_values_below_zero_are_no_errors"]
 
-[items."QA-MCP-015"]
+[QA-MCP-015]
 title = "Server survives every error class"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_mcp_protocol.py"
-test = "test_every_error_class_is_a_tool_error_and_the_server_survives"
-extra_tests = []
+tests = [
+    "tests/integration/test_mcp_protocol.py::test_every_error_class_is_a_tool_error_and_the_server_survives",
+]
 
-[items."QA-MCP-016"]
-title = "Tool exception becomes ToolError naming tool and message"
+[QA-MCP-016]
+title = "A failed call becomes a tool error naming tool and message"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_mcp_protocol.py"
-test = "test_every_error_class_is_a_tool_error_and_the_server_survives"
-extra_tests = []
+tests = [
+    "tests/integration/test_mcp_protocol.py::test_every_error_class_is_a_tool_error_and_the_server_survives",
+]
 
-[items."QA-MCP-017"]
+[QA-MCP-017]
 title = "instructions present, ~300 tokens, on topic, only valid identifiers"
 priority = "P1"
-check = "test"
-file = "tests/unit/test_tool_registration.py"
-test = "test_instructions_content"
-extra_tests = []
+tests = ["tests/unit/test_tool_registration.py::test_instructions_content"]
 
-[items."QA-MCP-018"]
+[QA-MCP-018]
 title = "Nothing essential lives only in instructions"
 priority = "P1"
-check = "test"
-file = "tests/unit/test_tool_registration.py"
-test = "test_instruction_rules_repeated_in_listing"
-extra_tests = []
+tests = ["tests/unit/test_tool_registration.py::test_instruction_rules_repeated_in_listing"]
 
-[items."QA-MCP-019"]
+[QA-MCP-019]
 title = "instructions static; only the live paragraph differs under --default-live-session"
 priority = "P2"
-check = "test"
-file = "tests/unit/test_tool_registration.py"
-test = "test_instructions_static_per_flag"
-extra_tests = []
+tests = ["tests/unit/test_tool_registration.py::test_instructions_static_per_flag"]
 
-[items."QA-MCP-020"]
+[QA-MCP-020]
 title = "--default-live-session swaps only description sentences; session_start stays virtual"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_mcp_protocol.py"
-test = "test_a_slow_start_and_a_stop_between_queued_calls"
-extra_tests = ["tests/unit/test_tool_registration.py::test_default_live_session_sentence"]
+tests = [
+    "tests/integration/test_mcp_protocol.py::test_a_slow_start_and_a_stop_between_queued_calls",
+    "tests/unit/test_tool_registration.py::test_default_live_session_sentence",
+]
 
-[items."QA-MCP-021"]
+[QA-MCP-021]
 title = "Server --help/-h prints usage incl. --live-consent; no server start"
 priority = "P1"
-check = "test"
-file = "tests/unit/test_server_flags.py"
-test = "test_usage_lists_every_flag"
-extra_tests = ["tests/unit/test_server_flags.py::test_help_wins_over_every_other_argument"]
+tests = [
+    "tests/unit/test_server_flags.py::test_usage_lists_every_flag",
+    "tests/unit/test_server_flags.py::test_help_wins_over_every_other_argument",
+]
 
-[items."QA-MCP-022"]
-title = "Server usage errors exit 2 (flag parsing unchanged + --live-consent rules)"
+[QA-MCP-022]
+title = "Server usage errors exit 2"
 priority = "P1"
-check = "test"
-file = "tests/unit/test_server_flags.py"
-test = "test_live_consent_argv_parsing"
-extra_tests = ["crates/agent-kwin/src/mcp.rs::malformed_flags_are_usage_errors"]
+tests = [
+    "tests/unit/test_server_flags.py::test_live_consent_argv_parsing",
+    "crates/agent-kwin/src/mcp.rs::malformed_flags_are_usage_errors",
+]
 
-[items."QA-MCP-023"]
-title = "Engine calls run only on the tool thread; resolvers read atomic flags"
+[QA-MCP-023]
+title = "Engine calls run only on the tool thread"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/mcp.rs"
-test = "queued_work_runs_in_order_on_the_engine_thread"
-extra_tests = []
+tests = ["crates/agent-kwin/src/mcp.rs::queued_work_runs_in_order_on_the_engine_thread"]
 
-[items."QA-MCP-024"]
+[QA-MCP-024]
 title = "Concurrent calls are serialized in submission order"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_mcp_protocol.py"
-test = "test_overlapping_calls_run_one_after_another"
-extra_tests = []
+tests = ["tests/integration/test_mcp_protocol.py::test_overlapping_calls_run_one_after_another"]
 
-[items."QA-MCP-025"]
+[QA-MCP-025]
 title = "session_stop queued between calls: later call sees no session"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_mcp_protocol.py"
-test = "test_a_slow_start_and_a_stop_between_queued_calls"
-extra_tests = []
+tests = [
+    "tests/integration/test_mcp_protocol.py::test_a_slow_start_and_a_stop_between_queued_calls",
+]
 
-[items."QA-MCP-026"]
-title = "Shutdown gate: queued tools and resolver dispatch not executed"
+[QA-MCP-026]
+title = "Shutdown gate: queued tools not executed, nobody asked"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/mcp.rs"
-test = "work_queued_when_shutdown_begins_never_runs"
-extra_tests = ["crates/agent-kwin/src/mcp.rs::once_shutdown_began_window_close_asks_nobody"]
+tests = [
+    "crates/agent-kwin/src/mcp.rs::work_queued_when_shutdown_begins_never_runs",
+    "crates/agent-kwin/src/mcp.rs::once_shutdown_began_window_close_asks_nobody",
+]
 
-[items."QA-MCP-027"]
+[QA-MCP-027]
 title = "Client cancellation of an in-flight call"
 priority = "P2"
-check = "test"
-file = "tests/integration/test_mcp_protocol.py"
-test = "test_a_cancelled_call_releases_the_server"
-extra_tests = []
+tests = ["tests/integration/test_mcp_protocol.py::test_a_cancelled_call_releases_the_server"]
 
-[items."QA-MCP-028"]
+[QA-MCP-028]
 title = "Malformed/hostile Unicode round-trips through text and structured content"
 priority = "P2"
-check = "test"
-file = "tests/integration/test_structured_output.py"
-test = "test_a_live_session_with_captures_resources_and_consent"
-extra_tests = []
+tests = [
+    "tests/integration/test_structured_output.py::test_a_live_session_with_captures_resources_and_consent",
+]
 
-[items."QA-PKG-001"]
-title = "Wheel/sdist build and metadata"
+[QA-PKG-001]
+title = "Wheel contents and metadata"
 priority = "P0"
-check = "workflow-step"
-file = "scripts/check_wheel.py"
-test = "CI gate: wheel listing and METADATA"
-extra_tests = ["tests/unit/test_installed_package.py::test_wheel_contents"]
+tests = ["tests/unit/test_installed_package.py::test_wheel_contents"]
 
-[items."QA-PKG-002"]
+[QA-PKG-002]
 title = "Entry points installed and callable; one version everywhere"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_installed_package.py"
-test = "test_the_launchers_find_agent_kwin_beside_them"
-extra_tests = ["tests/unit/test_installed_package.py::test_the_version_is_the_same_everywhere"]
+tests = [
+    "tests/unit/test_installed_package.py::test_the_launchers_find_agent_kwin_beside_them",
+    "tests/unit/test_installed_package.py::test_the_version_is_the_same_everywhere",
+]
 
-[items."QA-PKG-003"]
-title = "uvx from the built wheel serves the 1.0.0 listing"
-priority = "P1"
-check = "script"
-file = "scripts/check_uvx_listing.py"
-test = "ci.yml build: python3 scripts/check_uvx_listing.py dist/*.whl"
-extra_tests = []
-
-[items."QA-PKG-004"]
+[QA-PKG-004]
 title = "CHANGELOG 1.0.0 entry with complete migration table"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_changelog_migration.py"
-test = "test_changelog_1_0_0_migration_table"
-extra_tests = []
+tests = ["tests/unit/test_changelog_migration.py::test_changelog_1_0_0_migration_table"]
 
-[items."QA-PKG-005"]
-title = "Version synced and classifier '5 - Production/Stable'"
+[QA-PKG-005]
+title = "Classifier '5 - Production/Stable'"
 priority = "P0"
-check = "workflow-step"
-file = ".github/workflows/docs-seo.yml"
-test = "python3 scripts/sync_plugin_version.py --check"
-extra_tests = ["tests/unit/test_installed_package.py::test_classifier_production_stable"]
+tests = ["tests/unit/test_installed_package.py::test_classifier_production_stable"]
 
-[items."QA-PKG-006"]
-title = "Tool count 29 everywhere; check_docs_seo passes"
+[QA-PKG-006]
+title = "Tool count 29 everywhere"
 priority = "P0"
-check = "workflow-step"
-file = ".github/workflows/docs-seo.yml"
-test = "python3 scripts/check_docs_seo.py"
-extra_tests = ["tests/unit/test_tool_registration.py::test_docs_seo_tool_count_matches_listing"]
+tests = ["tests/unit/test_tool_registration.py::test_docs_seo_tool_count_matches_listing"]
 
-[items."QA-PKG-007"]
+[QA-PKG-007]
 title = "README tool tables list exactly the 29 tools with current params; --live-consent documented"
 priority = "P1"
-check = "test"
-file = "tests/unit/test_readme_tables.py"
-test = "test_readme_tables_match_s_tools"
-extra_tests = []
+tests = ["tests/unit/test_readme_tables.py::test_readme_tables_match_s_tools"]
 
-[items."QA-PKG-008"]
-title = "SKILL.md source/mirror identical and tool-name clean"
-priority = "P1"
-check = "workflow-step"
-file = ".github/workflows/docs-seo.yml"
-test = "check_docs_seo.py::check_skill_identical"
-extra_tests = []
-
-[items."QA-PKG-009"]
+[QA-PKG-009]
 title = "Repo-wide stale-name scan"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_schema_forbidden_strings.py"
-test = "test_no_removed_tool_names_outside_history"
-extra_tests = []
+tests = ["tests/unit/test_schema_forbidden_strings.py::test_no_removed_tool_names_outside_history"]
 
-[items."QA-PKG-010"]
-title = "opencode plugin and .mcp.json launch arguments valid"
-priority = "P1"
-check = "workflow-step"
-file = ".github/workflows/docs-seo.yml"
-test = "opencode plugin npm run build"
-extra_tests = []
-
-[items."QA-PKG-011"]
-title = "QA traceability gate: every P0/P1 automated QA id maps to an existing test"
+[QA-PKG-011]
+title = "QA traceability gate: every QA id maps to an existing test"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_qa_traceability.py"
-test = "test_every_p0_p1_automated_item_has_a_test"
-extra_tests = []
+tests = ["tests/unit/test_qa_traceability.py::test_every_traced_test_exists_and_has_the_marker"]
 
-[items."QA-PKG-012"]
-title = "Mutation run: zero surviving mutants M01-M86 (tag-blocking)"
-priority = "P2"
-check = "workflow-step"
-file = "scripts/qa_mutants.py"
-test = "qa-mutants.yml (weekly schedule + workflow_dispatch); tag-blocking release gate"
-extra_tests = []
-
-[items."QA-PKG-014"]
+[QA-PKG-014]
 title = "run_docker_tests.py forwards paths and options, passes devices and reports failures"
 priority = "P1"
-check = "test"
-file = "tests/unit/test_suite_policy.py"
-test = "test_the_runner_builds_the_distribution_and_shares_the_tests"
-extra_tests = ["tests/unit/test_suite_policy.py::test_the_runner_reports_a_failed_container"]
+tests = [
+    "tests/unit/test_suite_policy.py::test_the_runner_builds_the_distribution_and_shares_the_tests",
+    "tests/unit/test_suite_policy.py::test_the_runner_reports_a_failed_container",
+]
 
-[items."QA-PKG-015"]
+[QA-PKG-015]
 title = "Tests divided over containers and machines run exactly once, and a failure is reported"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_suite_policy.py"
-test = "test_processes_that_share_claims_run_every_test_once"
-extra_tests = [
+tests = [
+    "tests/unit/test_suite_policy.py::test_processes_that_share_claims_run_every_test_once",
     "tests/unit/test_suite_policy.py::test_parts_are_disjoint_and_cover_the_units",
     "tests/unit/test_suite_policy.py::test_parts_keep_a_class_together",
     "tests/unit/test_suite_policy.py::test_a_failure_among_claimed_tests_fails_the_process",
 ]
 
-[items."QA-SCEN-001"]
-title = "T1 kcalc: click '7' via a11y in 3 calls"
+[QA-SCEN-001]
+title = "kcalc: click '7' via a11y in 3 calls"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_mcp_scenarios.py"
-test = "test_press_a_calculator_button"
-extra_tests = []
+tests = ["tests/integration/test_mcp_scenarios.py::test_press_a_calculator_button"]
 
-[items."QA-SCEN-002"]
-title = "T2 Type Korean into a text field (3 calls)"
+[QA-SCEN-002]
+title = "Type Korean into a text field (3 calls)"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_mcp_scenarios.py"
-test = "test_type_korean"
-extra_tests = []
+tests = ["tests/integration/test_mcp_scenarios.py::test_type_korean"]
 
-[items."QA-SCEN-003"]
-title = "T3 ctrl+shift+t in one call, nothing left held"
+[QA-SCEN-003]
+title = "ctrl+shift+t in one call, nothing left held"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_mcp_scenarios.py"
-test = "test_press_a_chord"
-extra_tests = []
+tests = ["tests/integration/test_mcp_scenarios.py::test_press_a_chord"]
 
-[items."QA-SCEN-004"]
-title = "T4 Drag a file icon onto an editor (3 calls)"
+[QA-SCEN-004]
+title = "Drag a file icon onto an editor (3 calls)"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_mcp_scenarios.py"
-test = "test_drag_one_element_onto_another"
-extra_tests = []
+tests = ["tests/integration/test_mcp_scenarios.py::test_drag_one_element_onto_another"]
 
-[items."QA-SCEN-005"]
-title = "T5 Two-finger pinch in one call"
+[QA-SCEN-005]
+title = "Two-finger pinch in one call"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_mcp_scenarios.py"
-test = "test_pinch"
-extra_tests = []
+tests = ["tests/integration/test_mcp_scenarios.py::test_pinch"]
 
-[items."QA-SCEN-006"]
-title = "T6 Wait for a dialog then close it (2 calls)"
+[QA-SCEN-006]
+title = "Wait for a dialog then close it (2 calls)"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_mcp_scenarios.py"
-test = "test_wait_for_a_dialog_and_close_it"
-extra_tests = []
+tests = ["tests/integration/test_mcp_scenarios.py::test_wait_for_a_dialog_and_close_it"]
 
-[items."QA-SCEN-007"]
-title = "T7 Move/resize to 100,100 800x600 on desktop 2 (2 calls)"
+[QA-SCEN-007]
+title = "Move/resize to 100,100 800x600 on desktop 2 (2 calls)"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_mcp_scenarios.py"
-test = "test_place_a_window_on_another_desktop"
-extra_tests = []
+tests = ["tests/integration/test_mcp_scenarios.py::test_place_a_window_on_another_desktop"]
 
-[items."QA-SCEN-008"]
-title = "T8 Live: close a window with user consent (2 calls)"
+[QA-SCEN-008]
+title = "Live: close a window with user consent (2 calls)"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_structured_output.py"
-test = "test_a_live_session_with_captures_resources_and_consent"
-extra_tests = []
+tests = [
+    "tests/integration/test_structured_output.py::test_a_live_session_with_captures_resources_and_consent",
+]
 
-[items."QA-SES-001"]
+[QA-SES-001]
 title = "Virtual session defaults and explicit size"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_session.py"
-test = "test_a_session_starts_whole_and_leaves_nothing"
-extra_tests = [
+tests = [
+    "tests/e2e/test_distro_session.py::test_a_session_starts_whole_and_leaves_nothing",
     "tests/integration/test_session_start.py::test_a_session_ignores_the_environment_of_the_desktop",
 ]
 
-[items."QA-SES-002"]
+[QA-SES-002]
 title = "home='isolated' builds temp HOME with XDG dirs and kwalletrc"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_session_directories.py"
-test = "test_a_session_keeps_the_directories_it_is_told_to"
-extra_tests = [
+tests = [
+    "tests/integration/test_session_directories.py::test_a_session_keeps_the_directories_it_is_told_to",
     "tests/e2e/test_distro_session.py::test_apps_in_an_isolated_home_share_its_settings",
 ]
 
-[items."QA-SES-003"]
-title = "home='host' still gets temp XDG_CONFIG_HOME with kwalletrc (P*)"
+[QA-SES-003]
+title = "home='host' still gets temp XDG_CONFIG_HOME with kwalletrc"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_session_start.py"
-test = "test_a_session_ignores_the_environment_of_the_desktop"
-extra_tests = []
+tests = [
+    "tests/integration/test_session_start.py::test_a_session_ignores_the_environment_of_the_desktop",
+]
 
-[items."QA-SES-004"]
+[QA-SES-004]
 title = "Startup warnings surface in SessionInfo.warnings"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_session_accessibility.py"
-test = "test_a_refusing_accessibility_bus_is_one_warning"
-extra_tests = []
+tests = [
+    "tests/integration/test_session_accessibility.py::test_a_refusing_accessibility_bus_is_one_warning",
+]
 
-[items."QA-SES-005"]
+[QA-SES-005]
 title = "session_start progress: exactly 4 monotonic steps"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_mcp_protocol.py"
-test = "test_a_slow_start_and_a_stop_between_queued_calls"
-extra_tests = []
+tests = [
+    "tests/integration/test_mcp_protocol.py::test_a_slow_start_and_a_stop_between_queued_calls",
+]
 
-[items."QA-SES-006"]
+[QA-SES-006]
 title = "KWin readiness heartbeat while waiting"
 priority = "P2"
-check = "test"
-file = "tests/integration/test_mcp_protocol.py"
-test = "test_a_slow_start_and_a_stop_between_queued_calls"
-extra_tests = []
+tests = [
+    "tests/integration/test_mcp_protocol.py::test_a_slow_start_and_a_stop_between_queued_calls",
+]
 
-[items."QA-SES-007"]
-title = "Virtual session environment variables match 0.11"
+[QA-SES-007]
+title = "Virtual session environment variables"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_session_start.py"
-test = "test_a_session_ignores_the_environment_of_the_desktop"
-extra_tests = []
+tests = [
+    "tests/integration/test_session_start.py::test_a_session_ignores_the_environment_of_the_desktop",
+]
 
-[items."QA-SES-008"]
+[QA-SES-008]
 title = "Failed startup rolls itself back"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_session_start.py"
-test = "test_a_kwin_that_exits_fails_the_start_with_its_words"
-extra_tests = []
+tests = [
+    "tests/integration/test_session_start.py::test_a_kwin_that_exits_fails_the_start_with_its_words",
+]
 
-[items."QA-SES-009"]
+[QA-SES-009]
 title = "Attach to a live KWin with explicit address and socket"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_session.py"
-test = "test_connecting_to_a_desktop_changes_nothing_for_good"
-extra_tests = []
+tests = ["tests/e2e/test_distro_session.py::test_connecting_to_a_desktop_changes_nothing_for_good"]
 
-[items."QA-SES-010"]
+[QA-SES-010]
 title = "Live defaults from environment; relative socket resolves under XDG_RUNTIME_DIR"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_session_connect.py"
-test = "test_the_environment_names_the_desktop"
-extra_tests = []
+tests = ["tests/integration/test_session_connect.py::test_the_environment_names_the_desktop"]
 
-[items."QA-SES-011"]
+[QA-SES-011]
 title = "Live connect errors: missing bus, not-a-socket, dead socket, KWin not on bus"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_session_connect.py"
-test = "test_an_unreachable_desktop_leaves_no_session"
-extra_tests = []
+tests = ["tests/integration/test_session_connect.py::test_an_unreachable_desktop_leaves_no_session"]
 
-[items."QA-SES-012"]
+[QA-SES-012]
 title = "Live accessibility four-state with remedy lines"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_session_accessibility.py"
-test = "test_every_state_has_its_remedy"
-extra_tests = [
+tests = [
+    "tests/integration/test_session_accessibility.py::test_every_state_has_its_remedy",
     "tests/integration/test_session_accessibility.py::test_only_the_operator_allows_a_direct_start",
 ]
 
-[items."QA-SES-013"]
+[QA-SES-013]
 title = "enable_accessibility restored at session_stop"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_session_accessibility.py"
-test = "test_every_state_has_its_remedy"
-extra_tests = [
+tests = [
+    "tests/integration/test_session_accessibility.py::test_every_state_has_its_remedy",
     "crates/agent-kwin/src/session.rs::the_last_client_turns_accessibility_off_if_any_turned_it_on",
 ]
 
-[items."QA-SES-014"]
+[QA-SES-014]
 title = "session_connect progress: 3 steps"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_structured_output.py"
-test = "test_a_live_session_with_captures_resources_and_consent"
-extra_tests = []
+tests = [
+    "tests/integration/test_structured_output.py::test_a_live_session_with_captures_resources_and_consent",
+]
 
-[items."QA-SES-015"]
+[QA-SES-015]
 title = "Live retention: artifacts kept after stop"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_session_directories.py"
-test = "test_a_connection_keeps_its_artifacts_if_told_to"
-extra_tests = []
+tests = [
+    "tests/integration/test_session_directories.py::test_a_connection_keeps_its_artifacts_if_told_to",
+]
 
-[items."QA-SES-016"]
+[QA-SES-016]
 title = "Virtual stop terminates apps (SIGTERM group 3 s then SIGKILL), KWin and bus"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_session_stop.py"
-test = "test_a_stop_ends_every_process_of_the_session"
-extra_tests = [
+tests = [
+    "tests/integration/test_session_stop.py::test_a_stop_ends_every_process_of_the_session",
     "crates/agent-kwin/src/process.rs::a_leader_is_reaped_after_its_whole_group",
 ]
 
-[items."QA-SES-017"]
+[QA-SES-017]
 title = "Retention decides what survives stop (artifacts x home matrix)"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/session.rs"
-test = "stop_keeps_exactly_the_retained_dirs"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/session.rs::stop_keeps_exactly_the_retained_dirs",
     "tests/integration/test_session_directories.py::test_a_session_keeps_the_directories_it_is_told_to",
 ]
 
-[items."QA-SES-018"]
+[QA-SES-018]
 title = "Live stop kills only kwin-mcp-launched apps"
 priority = "P0"
-check = "test"
-file = "tests/e2e/test_distro_session.py"
-test = "test_connecting_to_a_desktop_changes_nothing_for_good"
-extra_tests = [
+tests = [
+    "tests/e2e/test_distro_session.py::test_connecting_to_a_desktop_changes_nothing_for_good",
     "tests/integration/test_session_stop.py::test_a_live_stop_releases_input_and_ends_only_its_own_apps",
 ]
 
-[items."QA-SES-019"]
+[QA-SES-019]
 title = "session_stop releases held input and reports it (virtual and live)"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_session_stop.py"
-test = "test_a_live_stop_releases_input_and_ends_only_its_own_apps"
-extra_tests = []
+tests = [
+    "tests/integration/test_session_stop.py::test_a_live_stop_releases_input_and_ends_only_its_own_apps",
+]
 
-[items."QA-SES-020"]
+[QA-SES-020]
 title = "Server exit (stdin EOF / SIGTERM) runs serialized session_stop honouring retention and releasing holds"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_session_exit.py"
-test = "test_the_exit_releases_held_input_and_keeps_what_it_should"
-extra_tests = ["tests/integration/test_input_eis_native.py::test_server_exit_releases_everything"]
+tests = [
+    "tests/integration/test_session_exit.py::test_the_exit_releases_held_input_and_keeps_what_it_should",
+    "tests/integration/test_input_eis_native.py::test_server_exit_releases_everything",
+]
 
-# stale-name-scan: allow-begin
-[items."QA-SES-021"]
+[QA-SES-021]
 title = "Busy-exit registry path keeps retained artifacts"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_session_exit.py"
-test = "test_a_busy_server_ends_the_session_as_well"
-extra_tests = [
+tests = [
+    "tests/integration/test_session_exit.py::test_a_busy_server_ends_the_session_as_well",
     "crates/agent-kwin/src/session.rs::the_exit_path_keeps_the_same_dirs_as_stop",
 ]
-# stale-name-scan: allow-end
 
-[items."QA-SES-022"]
+[QA-SES-022]
 title = "SIGKILL of server: retained artifacts survive; unretained dir leak is the documented known limit"
 priority = "P2"
-check = "test"
-file = "tests/unit/test_readme_tables.py"
-test = "test_readme_documents_sigkill_retention_limit"
-extra_tests = ["tests/integration/test_session_exit.py::test_a_killed_server_leaves_its_session_to_the_user"]
+tests = [
+    "tests/unit/test_readme_tables.py::test_readme_documents_sigkill_retention_limit",
+    "tests/integration/test_session_exit.py::test_a_killed_server_leaves_its_session_to_the_user",
+]
 
-[items."QA-SES-023"]
+[QA-SES-023]
 title = "Signals: exit 128+signum after cleanup; second SIGTERM during cleanup still exits"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_session_exit.py"
-test = "test_the_exit_code_tells_how_the_server_ended"
-extra_tests = []
+tests = ["tests/integration/test_session_exit.py::test_the_exit_code_tells_how_the_server_ended"]
 
-[items."QA-SES-024"]
+[QA-SES-024]
 title = "session_info lists launched apps with running/exit_code/log_path"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/session.rs"
-test = "apps_are_listed_in_launch_order_and_their_logs_tailed"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/session.rs::apps_are_listed_in_launch_order_and_their_logs_tailed",
     "crates/agent-kwin/src/session.rs::an_app_that_ended_is_no_zombie",
 ]
 
-[items."QA-SURF-001"]
+[QA-SURF-001]
 title = "Exactly 29 tool names, no aliases, none of the 28 removed names"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_tool_registration.py"
-test = "test_list_tools_is_static_29_names"
-extra_tests = []
+tests = ["tests/unit/test_tool_registration.py::test_list_tools_is_static_29_names"]
 
-[items."QA-SURF-002"]
+[QA-SURF-002]
 title = "Name set, schemas and annotations identical under every server-flag combination"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_tool_registration.py"
-test = "test_listing_invariant_across_flag_combinations"
-extra_tests = []
+tests = ["tests/unit/test_tool_registration.py::test_listing_invariant_across_flag_combinations"]
 
-[items."QA-SURF-003"]
+[QA-SURF-003]
 title = "Top-level title per tool equals S §11 annotations.title"
 priority = "P1"
-check = "test"
-file = "tests/unit/test_tool_surface_snapshot.py"
-test = "test_titles_match_s_table"
-extra_tests = ["tests/unit/test_server_info.py::test_name_icon_and_size_hints"]
+tests = [
+    "tests/unit/test_tool_surface_snapshot.py::test_titles_match_s_table",
+    "tests/unit/test_server_info.py::test_name_icon_and_size_hints",
+]
 
-[items."QA-SURF-004"]
+[QA-SURF-004]
 title = "Annotation profile per tool (RO 8, D 9, DI 6, NDI 2, ND 1, ND+openWorld 1, D+openWorld 2)"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_tool_surface_snapshot.py"
-test = "test_annotation_counts"
-extra_tests = []
+tests = ["tests/unit/test_tool_surface_snapshot.py::test_annotation_counts"]
 
-[items."QA-SURF-005"]
+[QA-SURF-005]
 title = "Input schema property sets, required lists and defaults"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_tool_surface_snapshot.py"
-test = "test_input_schema_params_required_defaults"
-extra_tests = []
+tests = ["tests/unit/test_tool_surface_snapshot.py::test_input_schema_params_required_defaults"]
 
-[items."QA-SURF-006"]
+[QA-SURF-006]
 title = "Closed enums emitted with exactly the S value sets"
 priority = "P1"
-check = "test"
-file = "tests/unit/test_schema_rules.py"
-test = "test_enum_value_sets"
-extra_tests = []
+tests = ["tests/unit/test_schema_rules.py::test_enum_value_sets"]
 
-[items."QA-SURF-007"]
+[QA-SURF-007]
 title = "Numeric bounds exactly as S; no lower bounds that 0.11 lacked"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_schema_rules.py"
-test = "test_numeric_bounds_only_where_s_states"
-extra_tests = [
+tests = [
+    "tests/unit/test_schema_rules.py::test_numeric_bounds_only_where_s_states",
     "tests/integration/test_mcp_protocol.py::test_absence_and_values_below_zero_are_no_errors",
 ]
 
-[items."QA-SURF-008"]
+[QA-SURF-008]
 title = "outputSchema declared on all 29 tools with object root and S fields"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_tool_surface_snapshot.py"
-test = "test_output_schemas_match_s_models"
-extra_tests = []
+tests = ["tests/unit/test_tool_surface_snapshot.py::test_output_schemas_match_s_models"]
 
-[items."QA-SURF-009"]
+[QA-SURF-009]
 title = "Resolve/DI parameters invisible in input schemas"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_schema_rules.py"
-test = "test_no_di_params_in_input_schema"
-extra_tests = []
+tests = ["tests/unit/test_schema_rules.py::test_no_di_params_in_input_schema"]
 
-[items."QA-SURF-010"]
+[QA-SURF-010]
 title = "Every tool and non-trivial property carries the shipped description"
 priority = "P1"
-check = "test"
-file = "tests/unit/test_tool_surface_snapshot.py"
-test = "test_descriptions_equal_shipped_text"
-extra_tests = []
+tests = ["tests/unit/test_tool_surface_snapshot.py::test_descriptions_equal_shipped_text"]
 
-[items."QA-SURF-011"]
+[QA-SURF-011]
 title = "Union subset rules: no root anyOf, no oneOf/allOf/const/not/discriminator; unions only Target, ElementAddress, dbus_call.args"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_schema_rules.py"
-test = "test_only_two_new_property_unions"
-extra_tests = []
+tests = ["tests/unit/test_schema_rules.py::test_only_two_new_property_unions"]
 
-[items."QA-SURF-012"]
+[QA-SURF-012]
 title = "No auto-generated title keys inside tool schemas"
 priority = "P1"
-check = "test"
-file = "tests/unit/test_schema_rules.py"
-test = "test_no_auto_titles"
-extra_tests = []
+tests = ["tests/unit/test_schema_rules.py::test_no_auto_titles"]
 
-[items."QA-SURF-013"]
+[QA-SURF-013]
 title = "$defs only for types repeated within one tool; no dangling $ref"
 priority = "P1"
-check = "test"
-file = "tests/unit/test_schema_rules.py"
-test = "test_defs_referenced_twice_no_dangling_ref"
-extra_tests = []
+tests = ["tests/unit/test_schema_rules.py::test_defs_referenced_twice_no_dangling_ref"]
 
-[items."QA-SURF-014"]
+[QA-SURF-014]
 title = "$defs/type descriptions equal the shipped one-liners"
 priority = "P1"
-check = "test"
-file = "tests/unit/test_schema_rules.py"
-test = "test_defs_type_shapes_and_descriptions"
-extra_tests = []
+tests = ["tests/unit/test_schema_rules.py::test_defs_type_shapes_and_descriptions"]
 
-[items."QA-SURF-015"]
-title = "Raw-vs-compact schema equivalence (release gate 3)"
+[QA-SURF-015]
+title = "The server accepts what the published schemas accept"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_schema_equivalence.py"
-test = "test_server_and_published_schemas_accept_the_same_corpus"
-extra_tests = []
+tests = [
+    "tests/unit/test_schema_equivalence.py::test_server_and_published_schemas_accept_the_same_corpus",
+]
 
-[items."QA-SURF-016"]
+[QA-SURF-016]
 title = "Server still accepts explicit null on optional parameters"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/schema.rs"
-test = "explicit_null_equals_omission"
-extra_tests = []
+tests = ["crates/agent-kwin/src/schema.rs::explicit_null_equals_omission"]
 
-[items."QA-SURF-017"]
-title = "stdio tools/list is byte-identical to in-process listing and stable"
+[QA-SURF-017]
+title = "tools/list is stable and equals the committed snapshot"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_tool_surface_snapshot.py"
-test = "test_listing_equals_committed_snapshot"
-extra_tests = ["tests/unit/test_tool_registration.py::test_list_tools_is_static_29_names"]
+tests = [
+    "tests/unit/test_tool_surface_snapshot.py::test_listing_equals_committed_snapshot",
+    "tests/unit/test_tool_registration.py::test_list_tools_is_static_29_names",
+]
 
-[items."QA-SURF-018"]
+[QA-SURF-018]
 title = "Listing budget <= 9,510 chars/4 under every flag combination (release gate 1)"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_schema_budget.py"
-test = "test_model_visible_listing_within_budget"
-extra_tests = []
+tests = ["tests/unit/test_schema_budget.py::test_model_visible_listing_within_budget"]
 
-[items."QA-SURF-019"]
+[QA-SURF-019]
 title = "Forbidden strings in descriptions, $defs, titles, instructions and --help (release gate 2)"
 priority = "P0"
-check = "test"
-file = "tests/unit/test_schema_forbidden_strings.py"
-test = "test_no_forbidden_strings_in_shipped_text"
-extra_tests = []
+tests = ["tests/unit/test_schema_forbidden_strings.py::test_no_forbidden_strings_in_shipped_text"]
 
-[items."QA-SURF-020"]
+[QA-SURF-020]
 title = "Output-schema size tracked (no gate)"
 priority = "P2"
-check = "test"
-file = "tests/unit/test_schema_budget.py"
-test = "test_record_v2_and_output_schema_size"
-extra_tests = []
+tests = ["tests/unit/test_schema_budget.py::test_record_v2_and_output_schema_size"]
 
-[items."QA-SURF-021"]
+[QA-SURF-021]
 title = "Static listing: no listChanged and no tools/list_changed across a lifecycle"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_mcp_protocol.py"
-test = "test_a_slow_start_and_a_stop_between_queued_calls"
-extra_tests = []
+tests = [
+    "tests/integration/test_mcp_protocol.py::test_a_slow_start_and_a_stop_between_queued_calls",
+]
 
-[items."QA-SURF-022"]
-title = "Engine method signatures equal tool params"
+[QA-SURF-022]
+title = "Parsed arguments equal tool params"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/schema.rs"
-test = "params_fields_equal_schema_properties"
-extra_tests = ["crates/agent-kwin/src/schema.rs::omitted_arguments_take_the_published_defaults"]
+tests = [
+    "crates/agent-kwin/src/schema.rs::params_fields_equal_schema_properties",
+    "crates/agent-kwin/src/schema.rs::omitted_arguments_take_the_published_defaults",
+]
 
-[items."QA-SURF-023"]
+[QA-SURF-023]
 title = "Tool-surface grid diff reports 29 unchanged tools and 48 cells on baseline"
 priority = "P1"
-check = "test"
-file = "tests/unit/test_render_tool_surface.py"
-test = "test_baseline_diff_is_unchanged_and_passes_all_gates"
-extra_tests = []
+tests = [
+    "tests/unit/test_render_tool_surface.py::test_baseline_diff_is_unchanged_and_passes_all_gates",
+]
 
-[items."QA-SURF-024"]
+[QA-SURF-024]
 title = "Tool-surface grid diff detects added tools, cell collisions, and semantic overlaps"
 priority = "P1"
-check = "test"
-file = "tests/unit/test_render_tool_surface.py"
-test = "test_added_tool_and_cell_collision_detected"
-extra_tests = [
+tests = [
+    "tests/unit/test_render_tool_surface.py::test_added_tool_and_cell_collision_detected",
     "tests/unit/test_render_tool_surface.py::test_semantic_overlaps_flag_cross_cell_head_tools",
     "tests/unit/test_render_tool_surface.py::test_semantic_overlap_thresholds",
     "tests/unit/test_render_tool_surface.py::test_semantic_overlap_includes_shared_type_concepts",
 ]
 
-[items."QA-SURF-025"]
+[QA-SURF-025]
 title = "Tool-surface grid diff detects removed and modified tools with schema diffs"
 priority = "P1"
-check = "test"
-file = "tests/unit/test_render_tool_surface.py"
-test = "test_removed_and_modified_tool_detected"
-extra_tests = []
+tests = ["tests/unit/test_render_tool_surface.py::test_removed_and_modified_tool_detected"]
 
-[items."QA-SURF-026"]
+[QA-SURF-026]
 title = "Tool-surface grid diff detects ad-hoc parameter anti-patterns bypassing shared types"
 priority = "P1"
-check = "test"
-file = "tests/unit/test_render_tool_surface.py"
-test = "test_ad_hoc_parameter_violations_detected"
-extra_tests = []
+tests = ["tests/unit/test_render_tool_surface.py::test_ad_hoc_parameter_violations_detected"]
 
-[items."QA-SURF-027"]
+[QA-SURF-027]
 title = "Tool-surface grid diff enforces the V1 model-visible token budget"
 priority = "P1"
-check = "test"
-file = "tests/unit/test_render_tool_surface.py"
-test = "test_token_budget_overflow_detected"
-extra_tests = []
+tests = ["tests/unit/test_render_tool_surface.py::test_token_budget_overflow_detected"]
 
-[items."QA-SURF-028"]
+[QA-SURF-028]
 title = "Tool-surface grid renders GFM Markdown and self-contained HTML without external assets"
 priority = "P1"
-check = "test"
-file = "tests/unit/test_render_tool_surface.py"
-test = "test_render_markdown_and_html_outputs"
-extra_tests = []
+tests = ["tests/unit/test_render_tool_surface.py::test_render_markdown_and_html_outputs"]
 
-[items."QA-SURF-029"]
+[QA-SURF-029]
 title = "Tool-surface grid CLI writes HTML, Markdown, and JSON reports and enforces --check"
 priority = "P1"
-check = "test"
-file = "tests/unit/test_render_tool_surface.py"
-test = "test_cli_writes_html_markdown_and_json_files"
-extra_tests = []
+tests = ["tests/unit/test_render_tool_surface.py::test_cli_writes_html_markdown_and_json_files"]
 
-[items."QA-WIN-001"]
+[QA-WIN-001]
 title = "window_list lists every KWin window with all fields"
 priority = "P0"
-check = "test"
-file = "tests/e2e/test_distro_windows.py"
-test = "test_window_list_equals_kwin"
-extra_tests = [
+tests = [
+    "tests/e2e/test_distro_windows.py::test_window_list_equals_kwin",
     "tests/integration/test_window_rules.py::test_restrictions_are_reported_and_respected",
 ]
 
-# stale-name-scan: allow-begin
-[items."QA-WIN-002"]
-title = "filter kind ['normal'] reproduces the 0.11 window_geometry set"
+[QA-WIN-002]
+title = "filter kind ['normal'] lists only normal windows"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/kwin.rs"
-test = "selector_matching_rules"
-extra_tests = []
-# stale-name-scan: allow-end
+tests = ["crates/agent-kwin/src/kwin.rs::selector_matching_rules"]
 
-[items."QA-WIN-003"]
+[QA-WIN-003]
 title = "app_id ci substring of resourceClass; id exact; fields AND-ed"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/kwin.rs"
-test = "selector_matching_rules"
-extra_tests = []
+tests = ["crates/agent-kwin/src/kwin.rs::selector_matching_rules"]
 
-[items."QA-WIN-004"]
+[QA-WIN-004]
 title = "caption is a separate field; no class+caption haystack"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/kwin.rs"
-test = "selector_matching_rules"
-extra_tests = []
+tests = ["crates/agent-kwin/src/kwin.rs::selector_matching_rules"]
 
-# stale-name-scan: allow-begin
-[items."QA-WIN-005"]
+[QA-WIN-005]
 title = "active filter reports the active dialog/popup/normal window; none active -> []"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/kwin.rs"
-test = "selector_matching_rules"
-extra_tests = ["crates/agent-kwin/src/models.rs::windows_render_and_serialize_like_pydantic"]
-# stale-name-scan: allow-end
+tests = [
+    "crates/agent-kwin/src/kwin.rs::selector_matching_rules",
+    "crates/agent-kwin/src/models.rs::windows_render_and_serialize_like_pydantic",
+]
 
-[items."QA-WIN-006"]
+[QA-WIN-006]
 title = "active:false filter returns all but the active window"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/kwin.rs"
-test = "selector_matching_rules"
-extra_tests = []
+tests = ["crates/agent-kwin/src/kwin.rs::selector_matching_rules"]
 
-[items."QA-WIN-007"]
-title = "Empty filter result is non-error with 0.11 text"
+[QA-WIN-007]
+title = "Empty filter result is non-error with a text that says so"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/models.rs"
-test = "windows_render_and_serialize_like_pydantic"
-extra_tests = []
+tests = ["crates/agent-kwin/src/models.rs::windows_render_and_serialize_like_pydantic"]
 
-[items."QA-WIN-008"]
+[QA-WIN-008]
 title = "WindowSelector validation: {} as mutator target, kind outside enum, kind:[] are teaching errors; null filter = all"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "every_window_mutator_refuses_an_empty_selector_before_the_session"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/engine.rs::every_window_mutator_refuses_an_empty_selector_before_the_session",
     "crates/agent-kwin/src/schema.rs::validation_texts",
     "crates/agent-kwin/src/kwin.rs::selector_matching_rules",
 ]
 
-[items."QA-WIN-009"]
-title = "KWin script timeouts: 5 s script, 30 s query subprocess"
+[QA-WIN-009]
+title = "KWin script timeouts: 5 s script, 30 s query"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/kwin.rs"
-test = "a_kwin_that_hangs_ends_the_query_at_its_bound"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/kwin.rs::a_kwin_that_hangs_ends_the_query_at_its_bound",
     "crates/agent-kwin/src/kwin.rs::a_script_that_never_reports_is_an_error_after_its_own_timeout",
     "tests/integration/test_stopped_compositor.py::test_stopped_kwin_times_out_every_query",
 ]
 
-[items."QA-WIN-010"]
-title = "Kind mapping incl. utility/other and X11 transients (unit-only known limit)"
+[QA-WIN-010]
+title = "Kind mapping incl. utility/other and X11 transients"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/kwin.rs"
-test = "every_window_type_maps_to_its_kind"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/kwin.rs::every_window_type_maps_to_its_kind",
     "crates/agent-kwin/src/kwin.rs::transient_relations_survive",
     "crates/agent-kwin/src/kwin.rs::listed_windows_leave_out_deleted_ones",
 ]
 
-[items."QA-WIN-011"]
+[QA-WIN-011]
 title = "desktop_list: desktops in KWin order with exactly one current"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_windows.py"
-test = "test_a_window_moves_to_another_desktop_without_its_relatives"
-extra_tests = []
+tests = [
+    "tests/e2e/test_distro_windows.py::test_a_window_moves_to_another_desktop_without_its_relatives",
+]
 
-[items."QA-WIN-012"]
-title = "desktop_list KWin failure is a ToolError (not an error field)"
+[QA-WIN-012]
+title = "desktop_list KWin failure is an error (not an error field)"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "a_failed_desktop_query_is_an_error"
-extra_tests = []
+tests = ["crates/agent-kwin/src/engine.rs::a_failed_desktop_query_is_an_error"]
 
-[items."QA-WIN-013"]
+[QA-WIN-013]
 title = "window_focus by id activates exactly that window"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_windows.py"
-test = "test_one_of_two_twins_is_focused_and_closed"
-extra_tests = ["crates/agent-kwin/src/engine.rs::a_focus_reports_what_is_read_back"]
+tests = [
+    "tests/e2e/test_distro_windows.py::test_one_of_two_twins_is_focused_and_closed",
+    "crates/agent-kwin/src/engine.rs::a_focus_reports_what_is_read_back",
+]
 
-[items."QA-WIN-014"]
+[QA-WIN-014]
 title = "Dialogs focusable by id (normalWindow guard dropped)"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_windows.py"
-test = "test_windows_of_every_kind_are_reachable_by_id"
-extra_tests = []
+tests = ["tests/integration/test_windows.py::test_windows_of_every_kind_are_reachable_by_id"]
 
-[items."QA-WIN-015"]
+[QA-WIN-015]
 title = "Name match needs exactly one: ambiguity lists ids+kinds with hint; kind ['normal'] recovers"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/kwin.rs"
-test = "select_one_returns_the_only_match_or_teaches"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/kwin.rs::select_one_returns_the_only_match_or_teaches",
     "crates/agent-kwin/src/engine.rs::a_focus_without_exactly_one_window_activates_nothing",
 ]
 
-[items."QA-WIN-016"]
+[QA-WIN-016]
 title = "Two normal windows with the same caption stay ambiguous (no first-match fallback)"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/kwin.rs"
-test = "select_one_returns_the_only_match_or_teaches"
-extra_tests = []
+tests = ["crates/agent-kwin/src/kwin.rs::select_one_returns_the_only_match_or_teaches"]
 
-[items."QA-WIN-017"]
-title = "Zero selector matches is a ToolError"
+[QA-WIN-017]
+title = "Zero selector matches is an error"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "a_focus_without_exactly_one_window_activates_nothing"
-extra_tests = []
+tests = ["crates/agent-kwin/src/engine.rs::a_focus_without_exactly_one_window_activates_nothing"]
 
-[items."QA-WIN-018"]
+[QA-WIN-018]
 title = "Vanished after focus -> window:null non-error"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "a_focus_reports_what_is_read_back"
-extra_tests = []
+tests = ["crates/agent-kwin/src/engine.rs::a_focus_reports_what_is_read_back"]
 
-[items."QA-WIN-019"]
+[QA-WIN-019]
 title = "Focus on other-desktop/minimized window: KWin activate semantics, observed-after state"
 priority = "P2"
-check = "test"
-file = "tests/integration/test_windows.py"
-test = "test_a_focus_shows_what_kwin_made_of_a_hidden_window"
-extra_tests = []
+tests = ["tests/integration/test_windows.py::test_a_focus_shows_what_kwin_made_of_a_hidden_window"]
 
-[items."QA-WIN-020"]
+[QA-WIN-020]
 title = "window_place move/resize with before/applied/pending readback incl. moveable/resizeable"
 priority = "P0"
-check = "test"
-file = "tests/e2e/test_distro_windows.py"
-test = "test_a_window_is_moved_and_resized"
-extra_tests = [
+tests = [
+    "tests/e2e/test_distro_windows.py::test_a_window_is_moved_and_resized",
     "tests/integration/test_window_rules.py::test_restrictions_are_reported_and_respected",
     "crates/agent-kwin/src/engine.rs::placement_is_judged_by_the_readback",
 ]
 
-[items."QA-WIN-021"]
+[QA-WIN-021]
 title = "PartialRect keeps omitted fields"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_windows.py"
-test = "test_a_window_is_moved_and_resized"
-extra_tests = []
+tests = ["tests/e2e/test_distro_windows.py::test_a_window_is_moved_and_resized"]
 
-[items."QA-WIN-022"]
-title = "window_place validation as 0.11; nothing dispatched on error"
+[QA-WIN-022]
+title = "window_place validation; nothing dispatched on error"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_windows.py"
-test = "test_a_frame_beyond_the_workspace_assigns_nothing"
-extra_tests = [
+tests = [
+    "tests/integration/test_windows.py::test_a_frame_beyond_the_workspace_assigns_nothing",
     "crates/agent-kwin/src/engine.rs::window_place_checks_its_arguments_before_the_session",
 ]
 
-[items."QA-WIN-023"]
+[QA-WIN-023]
 title = "Move to desktop by id does not switch or activate"
 priority = "P0"
-check = "test"
-file = "tests/e2e/test_distro_windows.py"
-test = "test_a_window_moves_to_another_desktop_without_its_relatives"
-extra_tests = []
+tests = [
+    "tests/e2e/test_distro_windows.py::test_a_window_moves_to_another_desktop_without_its_relatives",
+]
 
-[items."QA-WIN-024"]
+[QA-WIN-024]
 title = "on_all_desktops window ends on exactly the target"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_windows.py"
-test = "test_frame_and_desktop_are_set_together"
-extra_tests = []
+tests = ["tests/integration/test_windows.py::test_frame_and_desktop_are_set_together"]
 
-[items."QA-WIN-025"]
+[QA-WIN-025]
 title = "Desktop then frame order"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "a_placement_checks_the_desktop_then_sets_the_frame_then_the_desktop"
-extra_tests = ["tests/integration/test_windows.py::test_frame_and_desktop_are_set_together"]
+tests = [
+    "crates/agent-kwin/src/engine.rs::a_placement_checks_the_desktop_then_sets_the_frame_then_the_desktop",
+    "tests/integration/test_windows.py::test_frame_and_desktop_are_set_together",
+]
 
-[items."QA-WIN-026"]
+[QA-WIN-026]
 title = "Desktop ids only; positional numbers/names never match; unknown window"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_windows.py"
-test = "test_only_an_id_names_a_desktop"
-extra_tests = ["crates/agent-kwin/src/engine.rs::desktop_refusals_name_the_reason"]
+tests = [
+    "tests/integration/test_windows.py::test_only_an_id_names_a_desktop",
+    "crates/agent-kwin/src/engine.rs::desktop_refusals_name_the_reason",
+]
 
-[items."QA-WIN-027"]
+[QA-WIN-027]
 title = "Transient/modal refusal: 'nothing was changed'"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_window_transients.py"
-test = "test_a_window_moves_only_if_no_transient_would_follow"
-extra_tests = [
+tests = [
+    "tests/integration/test_window_transients.py::test_a_window_moves_only_if_no_transient_would_follow",
     "tests/integration/test_window_transients.py::test_a_modal_dialog_would_take_its_main_window_along",
     "tests/e2e/test_distro_windows.py::test_a_window_moves_to_another_desktop_without_its_relatives",
 ]
 
-[items."QA-WIN-028"]
-title = "X11 group-transient refusal (unit-only known limit)"
+[QA-WIN-028]
+title = "X11 group-transient refusal"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "desktop_refusals_name_the_reason"
-extra_tests = ["crates/agent-kwin/src/engine.rs::a_refused_placement_assigns_nothing"]
+tests = [
+    "crates/agent-kwin/src/engine.rs::desktop_refusals_name_the_reason",
+    "crates/agent-kwin/src/engine.rs::a_refused_placement_assigns_nothing",
+]
 
-[items."QA-WIN-029"]
+[QA-WIN-029]
 title = "Readback failure is data: vanished -> window:null; failed -> observation_error; applied false"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "a_placement_that_cannot_be_read_back_is_data"
-extra_tests = []
+tests = ["crates/agent-kwin/src/engine.rs::a_placement_that_cannot_be_read_back_is_data"]
 
-[items."QA-WIN-030"]
+[QA-WIN-030]
 title = "Shell surface targetable by id; KWin decides the outcome"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_windows.py"
-test = "test_windows_of_every_kind_are_reachable_by_id"
-extra_tests = []
+tests = ["tests/integration/test_windows.py::test_windows_of_every_kind_are_reachable_by_id"]
 
-[items."QA-WIN-031"]
+[QA-WIN-031]
 title = "Virtual window_close closes exactly the targeted id; consent not_required; text points at window_list"
 priority = "P0"
-check = "test"
-file = "tests/e2e/test_distro_windows.py"
-test = "test_one_of_two_twins_is_focused_and_closed"
-extra_tests = ["crates/agent-kwin/src/models.rs::windows_render_and_serialize_like_pydantic"]
+tests = [
+    "tests/e2e/test_distro_windows.py::test_one_of_two_twins_is_focused_and_closed",
+    "crates/agent-kwin/src/models.rs::windows_render_and_serialize_like_pydantic",
+]
 
-[items."QA-WIN-032"]
+[QA-WIN-032]
 title = "Dialog close by id; active dialog addressable via {active:true}"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_windows.py"
-test = "test_the_active_dialog_closes"
-extra_tests = []
+tests = ["tests/integration/test_windows.py::test_the_active_dialog_closes"]
 
-[items."QA-WIN-033"]
+[QA-WIN-033]
 title = "closeable=false -> non-error refusal, no prompt"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_window_rules.py"
-test = "test_restrictions_are_reported_and_respected"
-extra_tests = [
+tests = [
+    "tests/integration/test_window_rules.py::test_restrictions_are_reported_and_respected",
     "crates/agent-kwin/src/mcp.rs::nobody_is_asked_about_a_close_that_cannot_happen",
     "crates/agent-kwin/src/engine.rs::a_window_that_cannot_be_closed_is_a_refusal",
 ]
 
-[items."QA-WIN-034"]
+[QA-WIN-034]
 title = "App refuses close (delete-event True): requested true, window still present"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_windows.py"
-test = "test_an_app_may_refuse_to_close"
-extra_tests = []
+tests = ["tests/integration/test_windows.py::test_an_app_may_refuse_to_close"]
 
-[items."QA-WIN-035"]
+[QA-WIN-035]
 title = "Live: accept + confirm:true closes; message and schema verbatim"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/mcp.rs"
-test = "a_live_window_closes_only_when_the_user_confirms"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/mcp.rs::a_live_window_closes_only_when_the_user_confirms",
     "tests/integration/test_window_close_consent.py::test_the_answer_of_the_user_decides",
 ]
 
-[items."QA-WIN-036"]
+[QA-WIN-036]
 title = "Live: accepted but unchecked -> not_confirmed"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/mcp.rs"
-test = "a_live_window_closes_only_when_the_user_confirms"
-extra_tests = ["crates/agent-kwin/src/models.rs::windows_render_and_serialize_like_pydantic"]
+tests = [
+    "crates/agent-kwin/src/mcp.rs::a_live_window_closes_only_when_the_user_confirms",
+    "crates/agent-kwin/src/models.rs::windows_render_and_serialize_like_pydantic",
+]
 
-[items."QA-WIN-037"]
+[QA-WIN-037]
 title = "Live: decline and cancel per-outcome texts verbatim"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/mcp.rs"
-test = "a_live_window_closes_only_when_the_user_confirms"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/mcp.rs::a_live_window_closes_only_when_the_user_confirms",
     "crates/agent-kwin/src/models.rs::windows_render_and_serialize_like_pydantic",
     "tests/integration/test_window_close_consent.py::test_the_answer_of_the_user_decides",
 ]
 
-[items."QA-WIN-038"]
+[QA-WIN-038]
 title = "Live: client capability shapes; non-form clients get the unsupported refusal without prompt"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/mcp.rs"
-test = "only_a_client_that_can_show_a_form_is_asked"
-extra_tests = []
+tests = ["crates/agent-kwin/src/mcp.rs::only_a_client_that_can_show_a_form_is_asked"]
 
-[items."QA-WIN-039"]
+[QA-WIN-039]
 title = "Live: unknown id -> non-error no_window without prompt"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/mcp.rs"
-test = "nobody_is_asked_about_a_close_that_cannot_happen"
-extra_tests = []
+tests = ["crates/agent-kwin/src/mcp.rs::nobody_is_asked_about_a_close_that_cannot_happen"]
 
-[items."QA-WIN-040"]
+[QA-WIN-040]
 title = "Live: closes exactly the resolved id (TOCTOU)"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/mcp.rs"
-test = "a_window_that_replaced_the_one_in_question_stays_open"
-extra_tests = []
+tests = ["crates/agent-kwin/src/mcp.rs::a_window_that_replaced_the_one_in_question_stays_open"]
 
-[items."QA-WIN-041"]
+[QA-WIN-041]
 title = "Live re-check on the tool thread refuses if session state changed"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/engine.rs"
-test = "a_live_close_is_requested_only_with_consent"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/engine.rs::a_live_close_is_requested_only_with_consent",
     "crates/agent-kwin/src/engine.rs::a_live_session_closes_only_with_accepted_consent",
 ]
 
-[items."QA-WIN-042"]
-title = "Window lookup failure is a ToolError; no elicitation"
+[QA-WIN-042]
+title = "Window lookup failure is an error; no elicitation"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/mcp.rs"
-test = "nobody_is_asked_about_a_close_that_cannot_happen"
-extra_tests = ["crates/agent-kwin/src/engine.rs::a_failed_window_query_names_the_cause"]
+tests = [
+    "crates/agent-kwin/src/mcp.rs::nobody_is_asked_about_a_close_that_cannot_happen",
+    "crates/agent-kwin/src/engine.rs::a_failed_window_query_names_the_cause",
+]
 
-[items."QA-WIN-043"]
+[QA-WIN-043]
 title = "--live-consent=refuse refuses live closes without prompting; virtual unaffected"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/mcp.rs"
-test = "only_a_client_that_can_show_a_form_is_asked"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/mcp.rs::only_a_client_that_can_show_a_form_is_asked",
     "tests/integration/test_window_close_consent.py::test_a_virtual_session_never_asks_even_if_live_closes_are_refused",
 ]
 
-[items."QA-WIN-044"]
+[QA-WIN-044]
 title = "No server-side consent timeout; client cancellation clean; EOF while pending exits bounded"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_window_close_consent.py"
-test = "test_a_client_that_leaves_with_a_question_open"
-extra_tests = [
+tests = [
+    "tests/integration/test_window_close_consent.py::test_a_client_that_leaves_with_a_question_open",
     "crates/agent-kwin/src/mcp.rs::a_question_waits_for_the_user_without_a_timeout",
     "crates/agent-kwin/src/mcp.rs::other_tools_run_while_a_question_is_open_and_a_cancelled_one_closes_nothing",
 ]
 
-[items."QA-WIN-045"]
+[QA-WIN-045]
 title = "A pending consent prompt does not block the tool thread"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/mcp.rs"
-test = "other_tools_run_while_a_question_is_open_and_a_cancelled_one_closes_nothing"
-extra_tests = []
+tests = [
+    "crates/agent-kwin/src/mcp.rs::other_tools_run_while_a_question_is_open_and_a_cancelled_one_closes_nothing",
+]
 
-[items."QA-WIN-046"]
+[QA-WIN-046]
 title = "element window_id passes straight to a window mutator"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_windows.py"
-test = "test_the_window_id_of_an_element_closes_its_window"
-extra_tests = []
+tests = ["tests/integration/test_windows.py::test_the_window_id_of_an_element_closes_its_window"]
 
-[items."QA-WIN-047"]
+[QA-WIN-047]
 title = "KWin script injection via window id / caption is inert"
 priority = "P0"
-check = "test"
-file = "tests/integration/test_windows.py"
-test = "test_text_of_the_caller_never_runs_as_a_script"
-extra_tests = ["crates/agent-kwin/src/kwin.rs::values_stay_literals_in_the_script"]
+tests = [
+    "tests/integration/test_windows.py::test_text_of_the_caller_never_runs_as_a_script",
+    "crates/agent-kwin/src/kwin.rs::values_stay_literals_in_the_script",
+]
 
-[items."QA-WIN-048"]
-title = "Consent flow unit: every outcome text verbatim, refuse flag, shutdown gate first"
+[QA-WIN-048]
+title = "Consent flow: every outcome text verbatim, refuse flag, shutdown gate first"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/models.rs"
-test = "windows_render_and_serialize_like_pydantic"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/models.rs::windows_render_and_serialize_like_pydantic",
     "crates/agent-kwin/src/mcp.rs::only_a_client_that_can_show_a_form_is_asked",
     "crates/agent-kwin/src/mcp.rs::once_shutdown_began_window_close_asks_nobody",
 ]
 
-[items."QA-WIN-049"]
-title = "WindowSelector matching unit: AND, kind filter, exactly-one, ambiguity message format"
+[QA-WIN-049]
+title = "WindowSelector matching: AND, kind filter, exactly-one, ambiguity message format"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/kwin.rs"
-test = "selector_matching_rules"
-extra_tests = []
+tests = ["crates/agent-kwin/src/kwin.rs::selector_matching_rules"]
 
-[items."QA-WIN-050"]
+[QA-WIN-050]
 title = "Consent answers cannot be forged or replayed (2026-07-28 era)"
 priority = "P0"
-check = "test"
-file = "crates/agent-kwin/src/mcp.rs"
-test = "answers_cannot_be_forged_or_replayed"
-extra_tests = ["crates/agent-kwin/src/mcp.rs::only_the_same_call_can_redeem_a_question"]
+tests = [
+    "crates/agent-kwin/src/mcp.rs::answers_cannot_be_forged_or_replayed",
+    "crates/agent-kwin/src/mcp.rs::only_the_same_call_can_redeem_a_question",
+]
 
-[items."QA-WIN-051"]
-title = "Active layer-shell panel reported with kind 'shell' (F184 panel leg)"
+[QA-WIN-051]
+title = "Active layer-shell panel reported with kind 'shell'"
 priority = "P2"
-check = "test"
-file = "tests/integration/test_windows.py"
-test = "test_windows_of_every_kind_are_reachable_by_id"
-extra_tests = []
+tests = ["tests/integration/test_windows.py::test_windows_of_every_kind_are_reachable_by_id"]
 
-[items."QA-SES-026"]
+[QA-SES-026]
 title = "Direct AT-SPI startup opt-in via KWIN_MCP_ATSPI_DIRECT_START=1 when D-Bus activation fails"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_session_accessibility.py"
-test = "test_only_the_operator_allows_a_direct_start"
-extra_tests = [
+tests = [
+    "tests/integration/test_session_accessibility.py::test_only_the_operator_allows_a_direct_start",
     "tests/integration/test_session_accessibility.py::test_a_direct_start_runs_the_service_files",
     "tests/e2e/test_distro_session.py::test_the_accessibility_bus_starts_without_dbus_activation",
 ]
 
-[items."QA-SES-027"]
-title = "Direct AT-SPI service file lookup and parsing (128 KiB limit, NUL byte rejection, dbus-daemon parity)"
+[QA-SES-027]
+title = "Direct AT-SPI service file lookup and parsing (128 KiB limit, NUL byte rejection), as dbus-daemon does it"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/service_file.rs"
-test = "malformed_service_files_are_rejected"
-extra_tests = ["crates/agent-kwin/src/service_file.rs::argv_matches_dbus_activation"]
+tests = [
+    "crates/agent-kwin/src/service_file.rs::malformed_service_files_are_rejected",
+    "crates/agent-kwin/src/service_file.rs::argv_matches_dbus_activation",
+]
 
-[items."QA-SES-028"]
+[QA-SES-028]
 title = "Direct AT-SPI execution security: no PATH search, no shell builtins, owned process cleanup on exit"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/service_file.rs"
-test = "a_service_is_executed_without_a_shell"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/service_file.rs::a_service_is_executed_without_a_shell",
     "tests/integration/test_session_accessibility.py::test_the_exit_ends_a_stalled_direct_start",
     "tests/integration/test_session_accessibility.py::test_a_direct_start_reads_the_registry_file_after_the_launcher_started",
 ]
 
-[items."QA-ELEM-045"]
+[QA-ELEM-045]
 title = "Spoken-name normalisation and matching rules (NFC case-fold, trailing punctuation, word boundaries)"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/spoken_name.rs"
-test = "trailing_punctuation_runs_are_ignored"
-extra_tests = [
+tests = [
+    "crates/agent-kwin/src/spoken_name.rs::trailing_punctuation_runs_are_ignored",
     "crates/agent-kwin/src/spoken_name.rs::a_multi_word_query_may_name_a_joined_label_but_one_word_is_never_split",
     "crates/agent-kwin/src/spoken_name.rs::canonical_and_case_differences_match",
 ]
 
-[items."QA-ELEM-046"]
+[QA-ELEM-046]
 title = "Exact accessible-name matching mode and fallback actions on element_act"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/a11y.rs"
-test = "name_modes_filter_the_walk"
-extra_tests = ["crates/agent-kwin/src/a11y.rs::a_fallback_reports_the_action_it_invoked"]
+tests = [
+    "crates/agent-kwin/src/a11y.rs::name_modes_filter_the_walk",
+    "crates/agent-kwin/src/a11y.rs::a_fallback_reports_the_action_it_invoked",
+]
 
-[items."QA-CLI-009"]
+[QA-CLI-009]
 title = "CLI boolean parsing strictness: accepts only true/false, yes/no, 1/0; rejects unknown literals"
 priority = "P1"
-check = "test"
-file = "crates/agent-kwin/src/repl.rs"
-test = "boolean_words_are_case_insensitive"
-extra_tests = []
+tests = ["crates/agent-kwin/src/repl.rs::boolean_words_are_case_insensitive"]
 
-[items."QA-INP-073"]
+[QA-INP-073]
 title = "Text and shortcuts on a live desktop with a non-US layout"
 priority = "P0"
-check = "test"
-file = "tests/e2e/test_distro_input.py"
-test = "test_two_layouts_and_a_moved_modifier"
-extra_tests = [
+tests = [
+    "tests/e2e/test_distro_input.py::test_two_layouts_and_a_moved_modifier",
     "tests/integration/test_input_eis_native.py::test_text_and_shortcuts_follow_the_layout",
     "tests/integration/test_input_eis_native.py::test_modifiers_follow_the_keyboard_options",
 ]
 
-[items."QA-INP-074"]
+[QA-INP-074]
 title = "Layout switch between calls, under a held key and while typing"
 priority = "P1"
-check = "test"
-file = "tests/e2e/test_distro_input.py"
-test = "test_two_layouts_and_a_moved_modifier"
-extra_tests = [
+tests = [
+    "tests/e2e/test_distro_input.py::test_two_layouts_and_a_moved_modifier",
     "crates/agent-kwin/src/input.rs::a_layout_change_stops_typing_and_says_how_far_it_got",
     "crates/agent-kwin/src/input.rs::a_held_key_is_released_with_the_keycode_it_was_pressed_with",
     "crates/agent-kwin/src/input.rs::a_modifier_held_for_a_character_refuses_other_chords",
 ]
 
-[items."QA-INP-075"]
+[QA-INP-075]
 title = "Characters without a reliable key are refused before input"
 priority = "P1"
-check = "test"
-file = "tests/integration/test_input_eis_native.py"
-test = "test_characters_are_refused_when_the_layout_is_unknown"
-extra_tests = [
+tests = [
+    "tests/integration/test_input_eis_native.py::test_characters_are_refused_when_the_layout_is_unknown",
     "tests/e2e/test_distro_input.py::test_shortcuts_on_a_layout_without_latin_letters",
     "tests/integration/test_input_eis_native.py::test_missing_libxkbcommon_refuses_characters_only",
     "crates/agent-kwin/src/input.rs::letters_missing_from_the_layout_are_shortcuts_only",

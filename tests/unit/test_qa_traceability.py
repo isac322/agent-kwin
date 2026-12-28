@@ -1,4 +1,4 @@
-"""QA traceability gate (G10): ``tests/qa_trace.toml`` and the test tree's QA markers agree.
+"""QA traceability gate: ``tests/qa_trace.toml`` and the test tree's QA markers agree.
 
 A traced Rust unit test, ``crates/agent-kwin/src/….rs::name``, only has to exist: Rust tests have
 no markers.
@@ -25,8 +25,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 TESTS = REPO_ROOT / "tests"
 LEDGER = TESTS / "qa_trace.toml"
 
-CHECK_KINDS = frozenset({"test", "workflow-step", "script"})
-GATING = frozenset({"P0", "P1"})
 QA_ID = re.compile(r"QA-[A-Z0-9]+-\d{3}")
 
 
@@ -184,10 +182,7 @@ def scan() -> Scan:
 
 @functools.cache
 def ledger() -> dict[str, dict[str, Any]]:
-    data = tomllib.loads(LEDGER.read_text(encoding="utf-8"))
-    assert data.get("schema") == 1, f"{LEDGER}: unknown schema {data.get('schema')!r}"
-    items: dict[str, dict[str, Any]] = data["items"]
-    return items
+    return tomllib.loads(LEDGER.read_text(encoding="utf-8"))
 
 
 def is_rust(node: str) -> bool:
@@ -199,12 +194,6 @@ def rust_test_exists(node: str) -> bool:
     file = REPO_ROOT / path
     pattern = rf"#\[(?:tokio::)?test[^\]]*\]\s+(?:async )?fn {re.escape(name)}\("
     return file.is_file() and re.search(pattern, file.read_text(encoding="utf-8")) is not None
-
-
-def traced_nodes(item: dict[str, Any]) -> list[str]:
-    """The ``file::function`` node ids that must carry the item's marker."""
-    nodes = [f"{item['file']}::{item['test']}"] if item["check"] == "test" else []
-    return nodes + list(item["extra_tests"])
 
 
 def _tests_by_node() -> dict[str, list[MarkedTest]]:
@@ -221,9 +210,9 @@ def test_ledger_entries_are_well_formed() -> None:
             problems.append(f"{qa_id}: malformed id")
         if item["priority"] not in {"P0", "P1", "P2"}:
             problems.append(f"{qa_id}: priority {item['priority']!r}")
-        if item["check"] not in CHECK_KINDS:
-            problems.append(f"{qa_id}: check {item['check']!r}")
-        for node in traced_nodes(item):
+        if not item["tests"]:
+            problems.append(f"{qa_id}: no test")
+        for node in item["tests"]:
             if is_rust(node):
                 continue
             path, _, name = node.partition("::")
@@ -239,15 +228,11 @@ def test_qa_markers_are_well_formed() -> None:
 
 
 @pytest.mark.qa("QA-PKG-011")
-def test_every_p0_p1_automated_item_has_a_test() -> None:
+def test_every_traced_test_exists_and_has_the_marker() -> None:
     by_node = _tests_by_node()
     missing: list[str] = []
     for qa_id, item in sorted(ledger().items()):
-        if item["priority"] not in GATING:
-            continue
-        if item["check"] != "test" and not (REPO_ROOT / item["file"]).is_file():
-            missing.append(f"{qa_id}: {item['check']} file {item['file']} does not exist")
-        for node in traced_nodes(item):
+        for node in item["tests"]:
             path = node.partition("::")[0]
             if is_rust(node):
                 if not rust_test_exists(node):
@@ -258,7 +243,7 @@ def test_every_p0_p1_automated_item_has_a_test() -> None:
                 missing.append(f"{qa_id}: {node} is not defined")
             elif not any(qa_id in test.qa_ids for test in by_node[node]):
                 missing.append(f"{qa_id}: {node} lacks @pytest.mark.qa({qa_id!r})")
-    assert missing == [], f"{len(missing)} untraced P0/P1 items:\n" + "\n".join(missing)
+    assert missing == [], f"{len(missing)} wrong traces:\n" + "\n".join(missing)
 
 
 def test_every_marker_id_is_in_the_ledger() -> None:
@@ -279,10 +264,9 @@ def test_every_p0_item_is_checked_on_pull_requests() -> None:
         qa_id
         for qa_id, item in ledger().items()
         if item["priority"] == "P0"
-        and item["check"] == "test"
         and all(
             not is_rust(node) and all(test.slow for test in by_node.get(node, []))
-            for node in traced_nodes(item)
+            for node in item["tests"]
         )
     ]
     assert late == [], "only @pytest.mark.slow tests check " + ", ".join(late)
