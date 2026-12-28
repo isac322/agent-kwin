@@ -501,13 +501,20 @@ def test_the_kernel_may_not_kill_kwin_for_realtime_use(
     assert server is not None
     pgid = _session_pgid(server.pid)
     assert pgid is not None
+    (kwin,) = (
+        pid
+        for pid in _group_pids(pgid)
+        if Path(f"/proc/{pid}/comm").read_text().strip() == "kwin_wayland"
+    )
     # PipeWire asks the portal first, so the limit comes a moment after the start.
     deadline = time.monotonic() + 3
     while time.monotonic() < deadline:
+        assert kwin in _group_pids(pgid), "KWin ended"
         for pid in _group_pids(pgid):
             with contextlib.suppress(FileNotFoundError, ProcessLookupError):
                 assert resource.prlimit(pid, resource.RLIMIT_RTTIME)[1] != 0, pid
         time.sleep(0.2)
+    assert "libpipewire-module-protocol-native" in Path(f"/proc/{kwin}/maps").read_text()
 
 
 def test_a_longer_runtime_directory_gives_a_warning_not_the_hosts_sound(
