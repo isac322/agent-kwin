@@ -1,8 +1,7 @@
-"""The services of a virtual session leave the host's portals, permissions and settings alone.
+"""The services of a virtual session leave the host's portals and files alone.
 
-A document portal mounts a FUSE filesystem at ``$XDG_RUNTIME_DIR/doc``, and a permission store
-keeps a database below ``$XDG_DATA_HOME``. A second instance next to the host's takes the mount
-over or fails, and overwrites the database.
+A document portal mounts a FUSE filesystem at ``$XDG_RUNTIME_DIR/doc``. A second instance next
+to the host's takes the mount over or fails. ``tests/e2e/test_distro_session.py`` runs both.
 """
 
 from __future__ import annotations
@@ -14,360 +13,120 @@ import signal
 import subprocess
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pytest
 import service_probe
 from _suite_policy import HOST_FUSE_SKIP_PREFIX, require_or_skip
 from host_desktop import (
     DOCUMENTS,
-    PERMISSIONS,
     RUNTIME,
     HostDesktop,
     connect,
-    export_document,
     interface,
-    is_gone,
     mount_type,
-    owner_pid,
     service_dir,
     wait_until,
 )
-from test_exit_cleanup_virtual import _session_pgid
-from test_session_processes import _group_pids
-
-from driver.core import AutomationEngine
+from session_support import Server, app_env, group, prepend_data_dir, supervisor
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Iterator
 
-    from driver.models import AppLaunchResult, HomeMode, SessionInfo
-
-
-@pytest.fixture
-def data_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    path = tmp_path / "share"
-    path.mkdir()
-    monkeypatch.setenv("XDG_DATA_HOME", str(path))
-    return path
+    from driver.core import AutomationEngine
+    from driver.models import SessionInfo
 
 
 @pytest.fixture
-def host(data_home: Path) -> Iterator[HostDesktop]:
-    desktop = HostDesktop(data_home)
+def host(tmp_path: Path) -> Iterator[HostDesktop]:
+    """The user's desktop with a document portal that runs."""
+    if not os.access("/dev/fuse", os.R_OK | os.W_OK):
+        require_or_skip("fuse", f"{HOST_FUSE_SKIP_PREFIX}: no /dev/fuse", os.environ)
+    desktop = HostDesktop(tmp_path)
     try:
+        interface(desktop.bus, DOCUMENTS).GetMountPoint()
+        portal = desktop.portal_pid()
         yield desktop
+        assert desktop.portal_pid() == portal and mount_type(RUNTIME / "doc") == "fuse.portal"
     finally:
         desktop.close()
 
 
-@pytest.fixture
-def host_portal(host: HostDesktop) -> HostDesktop:
-    if not os.access("/dev/fuse", os.R_OK | os.W_OK):
-        require_or_skip("fuse", f"{HOST_FUSE_SKIP_PREFIX}: no /dev/fuse", os.environ)
-    interface(host.bus, DOCUMENTS).GetMountPoint()
-    assert mount_type(RUNTIME / "doc") == "fuse.portal"
-    return host
-
-
 def _session_mount(info: SessionInfo) -> Path:
-    """What an app of the session gets for the document portal, which this starts."""
+    """What an app of the session gets from the document portal, which this starts."""
     portal = interface(connect(info.dbus_address), DOCUMENTS)
-    return Path(bytes(portal.GetMountPoint()).rstrip(b"\0").decode())
-
-
-@pytest.mark.parametrize("home", ["host", "isolated"])
-def test_document_portals_of_host_and_session_coexist(
-    host_portal: HostDesktop,
-    start_session: Callable[..., SessionInfo],
-    engine: AutomationEngine,
-    tmp_path: Path,
-    home: HomeMode,
-) -> None:
-    ours, theirs = tmp_path / "session.txt", tmp_path / "host.txt"
-    ours.write_text("session document")
-    theirs.write_text("host document")
-    exported = RUNTIME / "doc" / export_document(host_portal.bus, theirs) / theirs.name
-    portal = host_portal.portal_pid()
-
-    info = start_session(home=home)
-    mount = _session_mount(info)
+    mount = Path(bytes(portal.GetMountPoint()).rstrip(b"\0").decode())
     assert mount == service_dir(info.wayland_socket) / "doc"
     assert mount_type(mount) == "fuse.portal"
-    document = export_document(connect(info.dbus_address), ours)
-    assert (mount / document / ours.name).read_text() == "session document"
-    assert host_portal.portal_pid() == portal
-    assert exported.read_text() == "host document"
-
-    assert engine.session_stop().warnings == []
-    assert host_portal.portal_pid() == portal
-    assert exported.read_text() == "host document"
-    assert ours.read_text() == "session document", "the stop deleted a document of the user"
-    assert not service_dir(info.wayland_socket).exists()
+    return mount
 
 
-@pytest.mark.parametrize("home", ["host", "isolated"])
-def test_portals_see_flatpak_apps_but_cannot_kill_them(
-    host: HostDesktop,
-    start_session: Callable[..., SessionInfo],
-    engine: AutomationEngine,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    home: HomeMode,
+@pytest.mark.usefixtures("host")
+def test_the_exit_unmounts_what_a_killed_session_left() -> None:
+    with Server() as server, Server() as other:
+        first, second = server.session_start(), other.session_start()
+        mounts = [_session_mount(first), _session_mount(second)]
+        os.kill(supervisor(server.process.pid), signal.SIGKILL)
+        server.leave(signal.SIGTERM)
+        assert [mount_type(mount) for mount in mounts] == ["", "fuse.portal"]
+        assert not service_dir(first.wayland_socket).exists()
+
+
+@pytest.mark.usefixtures("host")
+def test_a_stop_does_not_follow_a_replaced_service_directory(
+    engine: AutomationEngine, tmp_path: Path
 ) -> None:
-    # The images have no portal backend of KDE. The portal exports what a backend claims to have.
-    backends = tmp_path / "data/xdg-desktop-portal/portals"
-    backends.mkdir(parents=True)
-    interfaces = "".join(
-        f"org.freedesktop.impl.portal.{name};"
-        for name in ("Access", "Account", "Background", "Email")
-    )
-    (backends / "e2e.portal").write_text(
-        f"[portal]\nDBusName=org.example.NoSuchPortal\nInterfaces={interfaces}\nUseIn=KDE\n"
-    )
-    # The desktop's own preferences still apply.
-    (backends.parent / "kde-portals.conf").write_text(
-        "[preferred]\ndefault=e2e\norg.freedesktop.impl.portal.Account=none\n"
-    )
-    data_dirs = os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share")
-    monkeypatch.setenv("XDG_DATA_DIRS", f"{tmp_path / 'data'}:{data_dirs}")
-    info = start_session(home=home)
-    services = service_dir(info.wayland_socket)
-    # Where Flatpak registers an app that ``app_launch`` started, as the portals see it.
-    for name in (".flatpak", "app"):
-        assert (services / name).samefile(RUNTIME / name)
-    instance = RUNTIME / ".flatpak" / "kwin-mcp-e2e"
-    instance.mkdir()
-    try:
-        portal = connect(info.dbus_address).get_object(
-            "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", introspect=False
-        )
-        exported = str(portal.Introspect(dbus_interface="org.freedesktop.DBus.Introspectable"))
-        assert "org.freedesktop.portal.Email" in exported
-        assert "org.freedesktop.portal.Account" not in exported
-        # It kills Flatpak apps without a window in its compositor, such as those of the host.
-        assert "org.freedesktop.portal.Background" not in exported
-        assert engine.session_stop().warnings == []
-        assert instance.is_dir(), "the stop deleted what Flatpak apps of the host registered"
-    finally:
-        instance.rmdir()
-
-
-def test_a_portal_config_that_hangs_its_reader_does_not_hold_the_start(
-    start_session: Callable[..., SessionInfo], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """As on a dead network mount. The Background portal must be off all the same."""
-    config = tmp_path / "data/xdg-desktop-portal/kde-portals.conf"
-    config.parent.mkdir(parents=True)
-    os.mkfifo(config)
-    data_dirs = os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share")
-    monkeypatch.setenv("XDG_DATA_DIRS", f"{tmp_path / 'data'}:{data_dirs}")
-    info = start_session(home="isolated")
-    assert info.home_dir is not None
-    written = Path(info.home_dir) / ".config/xdg-desktop-portal/portals.conf"
-    assert written.read_text() == "[preferred]\norg.freedesktop.impl.portal.Background=none\n"
-
-
-def test_stop_unmounts_what_a_killed_portal_left(
-    host_portal: HostDesktop, start_session: Callable[..., SessionInfo], engine: AutomationEngine
-) -> None:
-    info = start_session()
-    mount = _session_mount(info)
-    portal = owner_pid(connect(info.dbus_address), DOCUMENTS[0])
-    assert portal is not None
-    # Its fusermount3, the child of one of its threads, unmounts when the portal dies.
-    children = [
-        int(pid)
-        for thread in Path(f"/proc/{portal}/task").iterdir()
-        for pid in (thread / "children").read_text().split()
-    ]
-    assert children
-    for pid in (*children, portal):
-        os.kill(pid, signal.SIGKILL)
-    wait_until(lambda: is_gone(portal), "the portal survived")
-    assert mount_type(mount) == "fuse.portal", "nothing is left to unmount"
-
-    assert engine.session_stop().warnings == []
-    assert mount_type(mount) == ""
-    assert not service_dir(info.wayland_socket).exists()
-    assert mount_type(RUNTIME / "doc") == "fuse.portal"
-
-
-def test_stop_does_not_follow_a_replaced_service_directory(
-    host_portal: HostDesktop,
-    start_session: Callable[..., SessionInfo],
-    engine: AutomationEngine,
-    tmp_path: Path,
-) -> None:
-    portal = host_portal.portal_pid()
-    services = service_dir(start_session().wayland_socket)
+    services = service_dir(engine.session_start().wayland_socket)
+    assert engine._server is not None
+    leader = supervisor(engine._server.pid)
     # Killed, because the session's own portal would unmount through the symlink as it exits.
-    server = engine._server
-    assert server is not None
-    leader = _session_pgid(server.pid)
-    assert leader is not None
     os.killpg(leader, signal.SIGKILL)
-    wait_until(lambda: not _group_pids(leader), "the session survived")
+    wait_until(lambda: not group(leader), "the session survived")
     if mount_type(services / "doc"):
         subprocess.run(["fusermount3", "-u", "-z", services / "doc"], check=True)
     services.rename(tmp_path / "moved")
     services.symlink_to(RUNTIME)
     engine.session_stop()
-    assert mount_type(RUNTIME / "doc") == "fuse.portal", "the stop unmounted the host's portal"
-    assert host_portal.portal_pid() == portal
     assert not services.is_symlink()
 
 
-def test_permissions_of_the_host_are_neither_read_nor_overwritten(
-    host: HostDesktop, start_session: Callable[..., SessionInfo], engine: AutomationEngine
+def test_a_portal_config_that_hangs_its_reader_does_not_hold_the_start(
+    engine: AutomationEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def grant(store: Any, entry: str) -> None:
-        args = ("kwin-mcp-e2e", True, entry, "app.x", ["yes"])
-        store.SetPermission(*args, signature="sbssas")
-
-    store = interface(host.bus, PERMISSIONS)
-    grant(store, "host-1")
-    database = host.data_home / "flatpak/db/kwin-mcp-e2e"
-    wait_until(database.exists, "the host's store did not save")
-
-    info = start_session()
-    session_store = interface(connect(info.dbus_address), PERMISSIONS)
-    grant(session_store, "session-1")
-    assert list(session_store.List("kwin-mcp-e2e")) == ["session-1"]
-    engine.session_stop()
-
-    saved = database.read_bytes()
-    assert b"host-1" in saved
-    assert b"session-1" not in saved
+    """As on a dead network mount. The Background portal must be off all the same."""
+    config = tmp_path / "xdg-desktop-portal/kde-portals.conf"
+    config.parent.mkdir()
+    os.mkfifo(config)
+    prepend_data_dir(monkeypatch, tmp_path)
+    info = engine.session_start(home="isolated")
+    assert info.home_dir is not None
+    written = Path(info.home_dir) / ".config/xdg-desktop-portal/portals.conf"
+    assert written.read_text() == "[preferred]\norg.freedesktop.impl.portal.Background=none\n"
 
 
-def _activated_report(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, start: Callable[[], SessionInfo]
-) -> tuple[SessionInfo, dict]:
-    """Have the session's bus activate service_probe.py; return what it saw."""
-    out = tmp_path / "service.json"
-    services = tmp_path / "data/dbus-1/services"
-    services.mkdir(parents=True)
+def test_only_activated_services_get_private_directories(
+    engine: AutomationEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out, activatable = tmp_path / "service.json", tmp_path / "dbus-1/services"
+    activatable.mkdir(parents=True)
     command = shlex.join([sys.executable, service_probe.__file__, str(out)])
-    (services / f"{service_probe.NAME}.service").write_text(
-        f"[D-BUS Service]\nName={service_probe.NAME}\nExec={command}\n"
-    )
-    data_dirs = os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share")
-    monkeypatch.setenv("XDG_DATA_DIRS", f"{tmp_path / 'data'}:{data_dirs}")
-    info = start()
+    service = f"[D-BUS Service]\nName={service_probe.NAME}\nExec={command}\n"
+    (activatable / f"{service_probe.NAME}.service").write_text(service)
+    prepend_data_dir(monkeypatch, tmp_path)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    info = engine.session_start()
     connect(info.dbus_address).start_service_by_name(service_probe.NAME)
     wait_until(out.exists, "the activated service did not report")
-    return info, json.loads(out.read_text())
+    report = json.loads(out.read_text())
+    assert report["wayland"] == 0, "an activated service cannot reach the compositor"
 
-
-@pytest.mark.parametrize("home", ["host", "isolated"])
-def test_only_activated_services_get_private_directories(
-    data_home: Path,
-    start_session: Callable[..., SessionInfo],
-    launch: Callable[..., AppLaunchResult],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    home: HomeMode,
-) -> None:
-    info, service = _activated_report(tmp_path, monkeypatch, lambda: start_session(home=home))
-    private = service_dir(info.wayland_socket)
-    env = service["env"]
-    assert env["XDG_RUNTIME_DIR"] == str(private)
+    private, env, app = service_dir(info.wayland_socket), report["env"], app_env(engine)
     assert private.stat().st_mode & 0o777 == 0o700
     assert env["WAYLAND_DISPLAY"] == str(RUNTIME / info.wayland_socket)
-    assert service["wayland"] == 0, "an activated service cannot reach the compositor"
-
-    out = tmp_path / "app.env"
-    launch(f"sh -c 'env > {out}.tmp; mv {out}.tmp {out}'")
-    wait_until(out.exists, "the app did not report")
-    app = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
-    assert app["XDG_RUNTIME_DIR"] == str(RUNTIME)
-    if home == "host":
-        assert env["XDG_DATA_HOME"] == str(private / "data")
-        assert app["XDG_DATA_HOME"] == str(data_home)
-    else:
-        assert env["XDG_DATA_HOME"] == app["XDG_DATA_HOME"] == f"{info.home_dir}/.local/share"
+    assert (env["XDG_RUNTIME_DIR"], app["XDG_RUNTIME_DIR"]) == (str(private), str(RUNTIME))
+    directories = (env["XDG_DATA_HOME"], app["XDG_DATA_HOME"])
+    assert directories == (str(private / "data"), str(tmp_path / "home"))
     # One sound server for all of them.
     for name in ("PIPEWIRE_REMOTE", "PULSE_SERVER"):
-        assert str(private) in env[name]
-        assert app[name] == env[name]
-
-
-DCONF_READER = """
-import sys
-from gi.repository import Gio, GLib
-settings = Gio.Settings.new("org.gtk.Settings.FileChooser")
-assert "DConf" in type(settings.props.backend).__name__
-print(settings.get_boolean("show-hidden"), flush=True)
-# No main loop runs, so the change signal cannot help: only the flag shows the new value.
-sys.stdin = open(sys.argv[1])
-sys.stdin.readline()
-print(settings.get_boolean("show-hidden"), flush=True)
-"""
-DCONF_WRITER = """
-from gi.repository import Gio
-Gio.Settings.new("org.gtk.Settings.FileChooser").set_boolean("show-hidden", True)
-Gio.Settings.sync()
-"""
-
-
-def test_apps_see_settings_that_another_app_changed(
-    start_session: Callable[..., SessionInfo],
-    launch: Callable[..., AppLaunchResult],
-    engine: AutomationEngine,
-    tmp_path: Path,
-) -> None:
-    reader, writer, fifo = tmp_path / "reader.py", tmp_path / "writer.py", tmp_path / "go"
-    reader.write_text(DCONF_READER)
-    writer.write_text(DCONF_WRITER)
-    os.mkfifo(fifo)
-    start_session(home="isolated")
-    app = launch(shlex.join([sys.executable, str(reader), str(fifo)]))
-
-    def lines() -> list[str]:
-        return [x for x in engine.app_log(app.pid).lines if x in ("True", "False")]
-
-    wait_until(lambda: lines() == ["False"], "the reader did not start")
-    pid = launch(shlex.join([sys.executable, str(writer)])).pid
-    wait_until(
-        lambda: not next(a for a in engine.session_info().apps if a.pid == pid).running,
-        "the writer did not finish",
-    )
-    fifo.write_text("\n")
-    wait_until(lambda: len(lines()) == 2, "the reader did not answer")
-    assert lines() == ["False", "True"]
-
-
-def test_two_sessions_do_not_share_services(
-    host_portal: HostDesktop, start_session: Callable[..., SessionInfo], engine: AutomationEngine
-) -> None:
-    first = start_session()
-    other = AutomationEngine()
-    try:
-        second = other.session_start()
-        mounts = [_session_mount(info) for info in (first, second)]
-        assert len({*mounts, RUNTIME / "doc"}) == 3
-        other.session_stop()
-        assert mount_type(mounts[0]) == "fuse.portal"
-        assert mount_type(mounts[1]) == ""
-        assert mount_type(RUNTIME / "doc") == "fuse.portal"
-    finally:
-        other.close()
-
-
-def test_server_exit_after_a_killed_session_unmounts(
-    host_portal: HostDesktop, start_session: Callable[..., SessionInfo], engine: AutomationEngine
-) -> None:
-    info = start_session()
-    mount = _session_mount(info)
-    server = engine._server
-    assert server is not None
-    leader = _session_pgid(server.pid)
-    assert leader is not None
-    os.kill(leader, signal.SIGKILL)
-    server.send_signal(signal.SIGTERM)
-    assert server.wait(30) == 128 + signal.SIGTERM
-    engine._server = None
-    assert mount_type(mount) == ""
-    assert not service_dir(info.wayland_socket).exists()
-    assert mount_type(RUNTIME / "doc") == "fuse.portal"
+        assert env[name] == app[name] and str(private) in env[name]

@@ -1,566 +1,323 @@
-"""End-to-end coverage for ``session_start`` (virtual KWin sessions).
+"""``session_start``: its environment, what makes it fail, and two sessions at once.
 
-Oracles are independent of the tool under test: the process table (``/proc``
-argv, environ and states of ``kwin_wayland``, ``dbus-daemon`` and the AT-SPI
-launcher), the session bus itself (``NameHasOwner``), raw ``wayland-info``
-lines, and the temp/runtime directories on disk.
+``session.rs`` tests the environment and the handshake in detail, ``supervisor.rs`` how the
+supervisor waits for KWin.
 """
 
 from __future__ import annotations
 
-import itertools
 import os
-import re
+import shlex
 import shutil
+import signal
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from _asserts import frame_png
-from host_desktop import service_dir
+from host_desktop import pactl, service_dir, wait_until
 from session_harness import live_kwin
-from test_screen_capture_visual import kwin_screens
-from visual_harness import captures_virtual_outputs
+from session_support import (
+    Server,
+    app_env,
+    assert_nothing_left,
+    child_with,
+    exit_code,
+    group,
+    install_program,
+    neighbour,
+    run_cli,
+    supervisor,
+    tagged,
+    traces,
+)
 
-from driver.core import SESSION_RUNNING_TEXT, AutomationEngine
-from driver.models import NO_RETENTION, Locator, Retention, ScreenSize, SessionInfo, Wait
+from driver.core import SESSION_RUNNING_TEXT, AutomationEngine, EngineError
+from driver.models import ScreenSize
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Iterator
 
-A11Y_BUS_NAME = "org.a11y.Bus"
-PROCESS_TIMEOUT_S = 10.0
-# Every process a virtual session's startup can spawn (matched on argv[0]'s basename,
-# since /proc/<pid>/comm truncates names to 15 bytes).
-SESSION_PROCESS_NAMES = frozenset(
-    {
-        "dbus-daemon",
-        "kwin_wayland",
-        "at-spi-bus-launcher",
-        "at-spi2-registryd",
-    }
-)
-# Temp-dir prefixes a virtual session creates under tempfile.gettempdir().
-SESSION_TEMP_PREFIXES = ("agent-kwin-config-", "agent-kwin-screenshots-", "agent-kwin-home-")
+    from driver.models import SessionInfo
 
-# Golden environment of a launched app in 0.11.0: host environ plus these values, minus DISPLAY,
-# with DBUS_SESSION_BUS_ADDRESS replaced by the session bus.
-GOLDEN_APP_ENV_0_11 = {
-    "QT_QPA_PLATFORM": "wayland",
-    "QT_LINUX_ACCESSIBILITY_ALWAYS_ON": "1",
-    "QT_ACCESSIBILITY": "1",
-}
-GOLDEN_APP_ENV_REMOVED_0_11 = ("DISPLAY",)
-# Golden environment of the compositor in 0.11.0.
-GOLDEN_KWIN_ENV_0_11 = {
-    "XDG_SESSION_TYPE": "wayland",
-    "XDG_CURRENT_DESKTOP": "KDE",
-    "QT_LINUX_ACCESSIBILITY_ALWAYS_ON": "1",
-    "QT_ACCESSIBILITY": "1",
-    "ATSPI_DBUS_IMPLEMENTATION": "dbus-daemon",
-    "KWIN_SCREENSHOT_NO_PERMISSION_CHECKS": "1",
-    "KWIN_WAYLAND_NO_PERMISSION_CHECKS": "1",
-    "KWIN_XKB_DEFAULT_KEYMAP": "1",
-    "XKB_DEFAULT_LAYOUT": "us",
-}
-GOLDEN_KWIN_ENV_REMOVED_0_11 = (
-    "WAYLAND_DISPLAY",
-    "DISPLAY",
-    "QT_QPA_PLATFORM",
-    "KDE_FULL_SESSION",
-    "KDE_SESSION_VERSION",
-    "XKB_DEFAULT_VARIANT",
-    "XKB_DEFAULT_OPTIONS",
-    "XKB_DEFAULT_RULES",
-    "XKB_DEFAULT_MODEL",
-)
-
-RETENTION_HOME_NEEDS_ISOLATED = (
-    "retention.home=true needs home='isolated'.\nPass home='isolated', or drop retention.home."
-)
-RETENTION_HOME_ON_CONNECT = (
-    "retention.home is not available on session_connect: live sessions use "
-    "the host HOME.\nDrop retention.home."
-)
-A11Y_ACTIVATION_WARNING = (
-    "AT-SPI bus activation failed, accessibility tools may be unavailable in this session: "
-)
-
-
-# ── /proc oracles ─────────────────────────────────────────────────────────
-
-
-def _proc_state(pid: int) -> str | None:
-    """Process state letter from /proc/<pid>/stat, or None once the pid is gone."""
-    try:
-        stat = (Path("/proc") / str(pid) / "stat").read_text()
-    except (FileNotFoundError, ProcessLookupError, PermissionError):
-        return None
-    return stat.rpartition(")")[2].split()[0]
-
-
-def _is_live(pid: int) -> bool:
-    """Whether pid still runs; zombies do not count (the container has no reaper)."""
-    return _proc_state(pid) not in (None, "Z", "X")
-
-
-def _cmdline(pid: int) -> list[str]:
-    try:
-        raw = (Path("/proc") / str(pid) / "cmdline").read_bytes()
-    except (FileNotFoundError, ProcessLookupError, PermissionError):
-        return []
-    return [part.decode(errors="replace") for part in raw.split(b"\0") if part]
+KWALLETRC = "[Wallet]\nEnabled=false\nFirst Use=false\nLaunch Manager=false\n"
+# Of the binary: for the whole handshake, and for KWin's bus name after its socket.
+HANDSHAKE_DEADLINE_S = 60
+BUS_NAME_DEADLINE_S = 30
 
 
 def _environ(pid: int) -> dict[str, str]:
-    raw = (Path("/proc") / str(pid) / "environ").read_bytes()
-    env: dict[str, str] = {}
-    for entry in raw.split(b"\0"):
-        if not entry:
-            continue
-        key, _, value = entry.decode(errors="replace").partition("=")
-        env[key] = value
-    return env
-
-
-def _live_pids(names: Iterable[str]) -> dict[int, str]:
-    """Live pids whose argv[0] basename is one of names, mapped to that name."""
-    wanted = frozenset(names)
-    found: dict[int, str] = {}
-    for entry in Path("/proc").iterdir():
-        if not entry.name.isdigit():
-            continue
-        pid = int(entry.name)
-        argv = _cmdline(pid)
-        if argv and Path(argv[0]).name in wanted and _is_live(pid):
-            found[pid] = Path(argv[0]).name
-    return found
-
-
-def _session_kwin_pid(dbus_address: str) -> int:
-    """The live kwin_wayland whose session bus is dbus_address."""
-    matches = [
-        pid
-        for pid in _live_pids({"kwin_wayland"})
-        if _environ(pid).get("DBUS_SESSION_BUS_ADDRESS") == dbus_address
-    ]
-    assert len(matches) == 1, f"kwin_wayland on {dbus_address}: {matches}"
-    return matches[0]
-
-
-def _assert_kwin_argv_size(dbus_address: str, width: int, height: int) -> None:
-    argv = _cmdline(_session_kwin_pid(dbus_address))
-    pairs = list(itertools.pairwise(argv))
-    assert ("--width", str(width)) in pairs, argv
-    assert ("--height", str(height)) in pairs, argv
-
-
-def _wait_until(predicate: Callable[[], bool], timeout: float = PROCESS_TIMEOUT_S) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if predicate():
-            return True
-        time.sleep(0.05)
-    return predicate()
-
-
-def _temp_entries() -> set[str]:
-    return {
-        entry.name
-        for entry in Path(tempfile.gettempdir()).iterdir()
-        if entry.name.startswith(SESSION_TEMP_PREFIXES)
-    }
-
-
-def _runtime_entries() -> set[str]:
-    runtime_dir = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
-    return {
-        entry.name
-        for entry in runtime_dir.iterdir()
-        if entry.name.startswith(("wayland-agent-kwin-", "ak-"))
-    }
-
-
-def _socket_path(info: SessionInfo) -> Path:
-    return Path(os.environ["XDG_RUNTIME_DIR"]) / info.wayland_socket
-
-
-def _install_stub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, script: str) -> None:
-    """Put an executable stub for name first on PATH; monkeypatch restores PATH."""
-    stub_dir = tmp_path / "stub-bin"
-    stub_dir.mkdir(exist_ok=True)
-    stub = stub_dir / name
-    stub.write_text(script)
-    stub.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{stub_dir}{os.pathsep}{os.environ['PATH']}")
-
-
-def _a11y_bus_has_owner(engine: AutomationEngine) -> bool:
-    reply = engine.dbus_call(
-        service="org.freedesktop.DBus",
-        path="/org/freedesktop/DBus",
-        interface="org.freedesktop.DBus",
-        method="NameHasOwner",
-        args=[f"string:{A11Y_BUS_NAME}"],
-    )
-    assert reply.signature == "b", reply
-    assert isinstance(reply.reply, bool), reply
-    return reply.reply
-
-
-def _assert_frame_size(engine: AutomationEngine, max_edge: int | None, size: ScreenSize) -> None:
-    """A full-workspace frame at the session size, or a clean error that leaves the session."""
-    if captures_virtual_outputs():
-        frame = engine.screen_capture(max_edge=max_edge)
-        assert (frame.width, frame.height) == (size.width, size.height), frame
-        assert frame.coverage == "full", frame
-        frame_png(frame)
-        return
-    with pytest.raises(RuntimeError) as excinfo:
-        engine.screen_capture(max_edge=max_edge)
-    assert "ScreenShot2" in str(excinfo.value), excinfo.value
-    assert engine.session_info().session is not None
-
-
-# ── Tests ─────────────────────────────────────────────────────────────────
-
-
-def test_an_inherited_wayland_socket_stays_out_of_the_session(
-    engine: AutomationEngine, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("WAYLAND_SOCKET", "9")
-    engine.session_start(enable_clipboard=True)
-    engine.app_launch("kcalc")
-    found = engine.element_query(Locator(app="kcalc"), wait=Wait(timeout_ms=15000))
-    assert found.wait is not None and found.wait.satisfied, found.render()[:500]
-    engine.clipboard_write("text")
-    assert engine.clipboard_read().text == "text"
-
-
-@pytest.mark.qa("QA-GATE-003")
-def test_double_start_is_require_no_session_error_and_keeps_compositor(
-    engine: AutomationEngine,
-) -> None:
-    assert SESSION_RUNNING_TEXT == "Session already running.\nCall session_stop first."
-
-    # session_start -> session_start, then session_start -> session_connect.
-    info = engine.session_start(screen_width=1280, screen_height=800)
-    kwin_pid = _session_kwin_pid(info.dbus_address)
-    kwin_pids = set(_live_pids({"kwin_wayland"}))
-    before = engine.session_info()
-    assert before.session == info
-
-    with pytest.raises(RuntimeError) as excinfo:
-        engine.session_start(screen_width=640, screen_height=480)
-    assert str(excinfo.value) == SESSION_RUNNING_TEXT
-    with pytest.raises(RuntimeError) as excinfo:
-        engine.session_connect(dbus_address=info.dbus_address, wayland_display=info.wayland_socket)
-    assert str(excinfo.value) == SESSION_RUNNING_TEXT
-
-    assert _is_live(kwin_pid)
-    assert set(_live_pids({"kwin_wayland"})) == kwin_pids
-    assert _socket_path(info).is_socket()
-    assert engine.session_info() == before
-    assert engine.session_stop().stopped
-
-    # session_connect -> session_start.
-    with live_kwin() as live:
-        connected = engine.session_connect(
-            dbus_address=live.dbus_address, wayland_display=live.wayland_display
-        )
-        try:
-            assert connected.kind == "live", connected
-            kwin_pids = set(_live_pids({"kwin_wayland"}))
-            before = engine.session_info()
-            with pytest.raises(RuntimeError) as excinfo:
-                engine.session_start(screen_width=640, screen_height=480)
-            assert str(excinfo.value) == SESSION_RUNNING_TEXT
-            assert live.process.poll() is None
-            assert set(_live_pids({"kwin_wayland"})) == kwin_pids
-            assert live.socket_path.is_socket()
-            assert engine.session_info() == before
-        finally:
-            engine.session_stop()
-
-
-@pytest.mark.qa("QA-GATE-006")
-def test_retention_home_without_isolated_home_is_a_same_call_teaching_error(
-    engine: AutomationEngine,
-) -> None:
-    keep_home = Retention(home=True)
-    calls: list[tuple[Callable[[], object], str]] = [
-        (lambda: engine.session_start(retention=keep_home), RETENTION_HOME_NEEDS_ISOLATED),
-        (
-            lambda: engine.session_start(home="host", retention=keep_home),
-            RETENTION_HOME_NEEDS_ISOLATED,
-        ),
-        (lambda: engine.session_connect(retention=keep_home), RETENTION_HOME_ON_CONNECT),
-    ]
-    for call, expected in calls:
-        processes = _live_pids(SESSION_PROCESS_NAMES)
-        temp_entries = _temp_entries()
-        with pytest.raises(ValueError) as excinfo:
-            call()
-        assert str(excinfo.value) == expected
-        # Rejected before any process or directory exists.
-        assert _live_pids(SESSION_PROCESS_NAMES).keys() <= processes.keys()
-        assert _temp_entries() == temp_entries
-        assert engine.session_info().session is None
-
-    info = engine.session_start(
-        screen_width=1280, screen_height=800, home="isolated", retention=keep_home
-    )
-    assert info.retention == Retention(artifacts=False, home=True), info
-    assert info.home_dir is not None, info
-    home_dir = Path(info.home_dir)
-    assert home_dir.is_dir()
-    assert f"Isolated home: {home_dir}" in info.render().splitlines()
-    assert "Retention: artifacts=false, home=true" in info.render().splitlines()
-    try:
-        stopped = engine.session_stop()
-        assert stopped.kept.home_dir == str(home_dir), stopped
-        assert home_dir.is_dir()
-    finally:
-        shutil.rmtree(home_dir, ignore_errors=True)
+    entries = Path(f"/proc/{pid}/environ").read_bytes().decode().split("\0")
+    return dict(entry.split("=", 1) for entry in entries if entry)
 
 
 @pytest.mark.qa("QA-SES-001")
-def test_session_info_reports_virtual_kind_sockets_screen_and_backend(
-    engine: AutomationEngine,
-) -> None:
-    info = engine.session_start()
-    assert info.kind == "virtual"
-    assert info.screen == ScreenSize(width=1920, height=1080)
-    assert info.clipboard is False
-    assert info.retention == NO_RETENTION
-    assert info.retention.model_dump() == {"artifacts": False, "home": False}
-    assert info.home_dir is None
-    assert info.input_backend == "eis"
-    assert info.wayland_socket
-    assert _socket_path(info).is_socket()
-    assert info.dbus_address.startswith("unix:"), info.dbus_address
-    text = info.render()
-    assert text.startswith(f"Session started. Wayland socket: {info.wayland_socket}\n"), text
-    assert "Input backend: KWin EIS" in text.splitlines(), text
-    assert "Screen: 1920x1080" in text.splitlines(), text
-    assert engine.session_info().session == info
-    _assert_kwin_argv_size(info.dbus_address, 1920, 1080)
-    _assert_frame_size(engine, 0, ScreenSize(width=1920, height=1080))
-    assert engine.session_stop().stopped
-
-    info = engine.session_start(screen_width=1280, screen_height=800)
-    assert info.screen == ScreenSize(width=1280, height=800)
-    assert "Screen: 1280x800" in info.render().splitlines()
-    _assert_kwin_argv_size(info.dbus_address, 1280, 800)
-    _assert_frame_size(engine, None, ScreenSize(width=1280, height=800))
-
-
-def test_custom_screen_geometry_is_reported_by_wayland(engine: AutomationEngine) -> None:
-    expected_width = 937
-    expected_height = 613
-    info = engine.session_start(screen_width=expected_width, screen_height=expected_height)
-    assert info.screen == ScreenSize(width=expected_width, height=expected_height)
-    assert info.render().startswith("Session started."), info.render()
-
-    wayland_output = "\n".join(engine.wayland_list().lines)
-    expected_mode = (
-        rf"(?ms)^interface: 'wl_output'.*?^\s+mode:\s*$"
-        rf".*?^\s+width: {expected_width} px, height: {expected_height} px,"
-        rf".*?^\s+flags:.*\bcurrent\b"
-    )
-    assert re.search(expected_mode, wayland_output), wayland_output[:1000]
-
-
-@pytest.mark.parametrize("count", [2, 3])
-def test_multiple_virtual_outputs_report_workspace_union(
-    engine: AutomationEngine, count: int
-) -> None:
-    info = engine.session_start(screen_width=937, screen_height=613, output_count=count)
-    kwin_pid = _session_kwin_pid(info.dbus_address)
-    argv = _cmdline(kwin_pid)
-    assert ("--output-count", str(count)) in list(itertools.pairwise(argv)), argv
-    _assert_kwin_argv_size(info.dbus_address, 937, 613)
-    # Query KWin directly with the existing independent visual-test oracle,
-    # rather than trusting SessionInfo or inferring KWin's initial layout.
-    screens = kwin_screens(info.dbus_address)
-    assert len(screens) == count, screens
-    assert all(round(s["width"]) == 937 and round(s["height"]) == 613 for s in screens)
-    left = min(s["x"] for s in screens)
-    top = min(s["y"] for s in screens)
-    right = max(s["x"] + s["width"] for s in screens)
-    bottom = max(s["y"] + s["height"] for s in screens)
-    size = ScreenSize(width=round(right - left), height=round(bottom - top))
-    assert info.screen == size, (info, screens)
-    assert engine.session_info().session == info
-    _assert_frame_size(engine, 0, size)
-    assert engine.session_stop().stopped
-    assert _wait_until(lambda: not _is_live(kwin_pid))
-
-
-def test_accessibility_bus_is_owned_when_session_start_returns(
-    engine: AutomationEngine, start_session: Callable[..., SessionInfo]
-) -> None:
-    # Qt apps join the accessibility bus only when org.a11y.Bus already has an
-    # owner; otherwise the first element_query finds no apps. Asking the bus
-    # daemon (no app, no AT-SPI2 query) cannot activate the name itself, so
-    # this observes exactly what session_start left behind.
-    info = start_session()
-    assert info.warnings == [], info.warnings
-    assert info.accessibility == "on", info
-    assert "Warning:" not in info.render(), info.render()
-
-    assert _a11y_bus_has_owner(engine) is True
-
-
-@pytest.mark.qa("QA-SES-004")
-def test_startup_warnings_in_session_info(
-    engine: AutomationEngine,
-    start_session: Callable[..., SessionInfo],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # Mask at-spi-bus-launcher through the environment only: the session bus reads
-    # $XDG_DATA_HOME/dbus-1/services before the system service dirs, so this
-    # org.a11y.Bus service file shadows the distro's and its launcher always fails.
-    data_home = tmp_path / "data-home"
-    services = data_home / "dbus-1" / "services"
-    services.mkdir(parents=True)
-    false_bin = shutil.which("false")
-    assert false_bin is not None
-    (services / "org.a11y.Bus.service").write_text(
-        f"[D-BUS Service]\nName={A11Y_BUS_NAME}\nExec={false_bin}\n"
-    )
-    monkeypatch.setenv("XDG_DATA_HOME", str(data_home))
-    launchers_before = _live_pids({"at-spi-bus-launcher"})
-
-    info = start_session()
-
-    assert info.kind == "virtual"
-    assert info.input_backend == "eis"
-    activation = [w for w in info.warnings if w.startswith(A11Y_ACTIVATION_WARNING)]
-    assert len(activation) == 1, info.warnings
-    assert "org.freedesktop.DBus.Error.Spawn" in activation[0], activation
-    assert info.accessibility == "unavailable", info
-
-    status = engine.session_info()
-    assert status.session == info
-    status_lines = status.render().splitlines()
-    for warning in info.warnings:
-        assert f"Warning: {warning}" in info.render().splitlines()
-        assert f"Warning: {warning}" in status_lines
-
-    # Process table: no accessibility bus launcher came up for this session.
-    assert _live_pids({"at-spi-bus-launcher"}).keys() <= launchers_before.keys()
-    assert _a11y_bus_has_owner(engine) is False
-
-
+@pytest.mark.qa("QA-SES-003")
 @pytest.mark.qa("QA-SES-007")
-def test_virtual_session_env_matches_0_11(
-    engine: AutomationEngine,
-    start_session: Callable[..., SessionInfo],
-    monkeypatch: pytest.MonkeyPatch,
+def test_a_session_ignores_the_environment_of_the_desktop(
+    engine: AutomationEngine, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Host values the session must strip or override, so the golden rules are observable.
-    monkeypatch.setenv("DISPLAY", ":4242")
-    monkeypatch.setenv("WAYLAND_DISPLAY", "host-wayland-0")
-    monkeypatch.setenv("KDE_FULL_SESSION", "host-value")
-    monkeypatch.setenv("KDE_SESSION_VERSION", "5")
-    monkeypatch.setenv("XKB_DEFAULT_VARIANT", "dvorak")
-    monkeypatch.setenv("QT_ACCESSIBILITY", "0")
+    desktop = {
+        "DISPLAY": ":4242",
+        "WAYLAND_DISPLAY": "host-wayland-0",
+        "KDE_FULL_SESSION": "host-value",
+        "KDE_SESSION_VERSION": "5",
+        "XKB_DEFAULT_VARIANT": "dvorak",
+        "QT_ACCESSIBILITY": "0",
+        "QT_QPA_PLATFORM": "xcb",
+    }
+    for name, value in desktop.items():
+        monkeypatch.setenv(name, value)
+    host = dict(os.environ)
+    info = engine.session_start()
+    assert info.screen == ScreenSize(width=1920, height=1080)
+    assert info.home_dir is None and not info.clipboard
 
-    info = start_session()
+    assert engine._server is not None
+    kwin = _environ(group(supervisor(engine._server.pid))["kwin_wayland"])
+    config = Path(kwin.pop("XDG_CONFIG_HOME"))
+    assert config.parent == Path(tempfile.gettempdir())
+    assert (config / "kwalletrc").read_text() == KWALLETRC
+    expected = {
+        "XDG_SESSION_TYPE": "wayland",
+        "XDG_CURRENT_DESKTOP": "KDE",
+        "QT_LINUX_ACCESSIBILITY_ALWAYS_ON": "1",
+        "QT_ACCESSIBILITY": "1",
+        "ATSPI_DBUS_IMPLEMENTATION": "dbus-daemon",
+        "KWIN_SCREENSHOT_NO_PERMISSION_CHECKS": "1",
+        "KWIN_WAYLAND_NO_PERMISSION_CHECKS": "1",
+        "KWIN_XKB_DEFAULT_KEYMAP": "1",
+        "XKB_DEFAULT_LAYOUT": "us",
+        "DBUS_SESSION_BUS_ADDRESS": info.dbus_address,
+        "HOME": host["HOME"],
+    }
+    assert kwin.items() >= expected.items()
+    removed = desktop.keys() - {"QT_ACCESSIBILITY"}
+    assert not removed & kwin.keys()
 
-    # The compositor.
-    kwin_env = _environ(_session_kwin_pid(info.dbus_address))
-    for key, value in GOLDEN_KWIN_ENV_0_11.items():
-        assert kwin_env.get(key) == value, (key, kwin_env.get(key))
-    for key in GOLDEN_KWIN_ENV_REMOVED_0_11:
-        assert key not in kwin_env, (key, kwin_env[key])
-    assert kwin_env["DBUS_SESSION_BUS_ADDRESS"] == info.dbus_address
-    config_home = Path(kwin_env["XDG_CONFIG_HOME"])
-    assert config_home.parent == Path(tempfile.gettempdir()), config_home
-    assert config_home.name.startswith("agent-kwin-config-"), config_home
-
-    # A launched app: the environment 0.11 built, plus the sound server.
-    host_env = dict(os.environ)
-    launched = engine.app_launch("env")
-    assert _wait_until(
-        lambda: any(
-            not app.running and app.pid == launched.pid for app in engine.session_info().apps
-        )
-    )
-    expected = {**host_env, "WAYLAND_DISPLAY": info.wayland_socket, **GOLDEN_APP_ENV_0_11}
-    for key in GOLDEN_APP_ENV_REMOVED_0_11:
-        expected.pop(key, None)
-    expected["DBUS_SESSION_BUS_ADDRESS"] = info.dbus_address
-    # New in 1.0: the session's own sound server.
     services = service_dir(info.wayland_socket)
-    expected["ALSA_CONFIG_PATH"] = f"{services}/sound/config/asound.conf"
-    expected["PIPEWIRE_REMOTE"] = f"{services}/pipewire-0"
-    expected["PULSE_SERVER"] = f"unix:{services}/pulse/native"
-    lines = Path(launched.log_path).read_text().splitlines()
-    actual = dict(line.partition("=")[::2] for line in lines)
-    assert actual == expected
-    assert "DISPLAY" not in actual
-    assert actual["WAYLAND_DISPLAY"] == info.wayland_socket
-    assert actual["DBUS_SESSION_BUS_ADDRESS"] == info.dbus_address
-    assert actual["KDE_FULL_SESSION"] == "host-value"
-    assert actual["QT_ACCESSIBILITY"] == "1"
+    expected = host | {
+        "WAYLAND_DISPLAY": info.wayland_socket,
+        "DBUS_SESSION_BUS_ADDRESS": info.dbus_address,
+        "QT_QPA_PLATFORM": "wayland",
+        "QT_LINUX_ACCESSIBILITY_ALWAYS_ON": "1",
+        "QT_ACCESSIBILITY": "1",
+        "ALSA_CONFIG_PATH": f"{services}/sound/config/asound.conf",
+        "PIPEWIRE_REMOTE": f"{services}/pipewire-0",
+        "PULSE_SERVER": f"unix:{services}/pulse/native",
+    }
+    del expected["DISPLAY"]
+    assert app_env(engine) == expected
+    engine.session_stop()
+    assert not config.exists()
 
 
-def test_a_failed_start_reports_the_end_of_what_kwin_printed(
-    engine: AutomationEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Lives long enough for the session's sound server to be probed.
-    flood = "yes 'kwin noise' | head -n 100000 >&2"
-    _install_stub(
-        tmp_path, monkeypatch, "kwin_wayland", f"#!/bin/sh\nsleep 2\n{flood}\necho 'the end' >&2\n"
-    )
-    probed = tmp_path / "probed"
-    _install_stub(
-        tmp_path,
-        monkeypatch,
-        "wpctl",
-        f"#!/bin/sh\ntouch '{probed}'\necho probe-out\necho probe-err >&2\nexit 1\n",
-    )
-    with pytest.raises(RuntimeError) as excinfo:
-        engine.session_start(screen_width=1280, screen_height=800)
-    message = str(excinfo.value)
-    assert probed.exists()
-    assert "stderr: [...]" in message and "\nkwin noise\n" in message, message[:300]
-    assert "\nthe end\n" in message, message[-300:]
-    assert "probe-" not in message, message
-    assert len(message) < 5000, len(message)
+@pytest.mark.qa("QA-GATE-003")
+def test_a_running_session_refuses_another(engine: AutomationEngine) -> None:
+    info = engine.session_start()
+    with pytest.raises(EngineError) as refused:
+        engine.session_start(screen_width=640, screen_height=480)
+    assert str(refused.value) == SESSION_RUNNING_TEXT
+    with pytest.raises(EngineError) as refused:
+        engine.session_connect(dbus_address=info.dbus_address, wayland_display=info.wayland_socket)
+    assert str(refused.value) == SESSION_RUNNING_TEXT
+    assert engine.session_info().session == info
+    assert engine.window_list().windows == []
+
+    with Server() as client:
+        address, display = info.dbus_address, info.wayland_socket
+        connected = client.session_connect(dbus_address=address, wayland_display=display)
+        with pytest.raises(EngineError) as refused:
+            client.session_start()
+        assert str(refused.value) == SESSION_RUNNING_TEXT
+        assert client.session_info().session == connected
+
+
+def test_two_sessions_share_nothing(engine: AutomationEngine) -> None:
+    with Server() as other:
+        first = engine.session_start(enable_xwayland=True)
+        second = other.session_start(enable_xwayland=True)
+        assert first.warnings == second.warnings == []
+        assert first.x11_display != second.x11_display
+        engine.app_launch("paplay --raw /dev/zero")
+
+        def streams(info: SessionInfo) -> str:
+            server = f"unix:{service_dir(info.wayland_socket)}/pulse/native"
+            return pactl(server, "list", "short", "sink-inputs")
+
+        wait_until(lambda: streams(first), "the app does not play")
+        assert streams(second) == ""
+
+        def opens(display: SessionInfo, key: SessionInfo) -> bool:
+            assert display.x11_display is not None
+            authority = service_dir(key.wayland_socket) / "xauthority"
+            env = {"DISPLAY": display.x11_display, "XAUTHORITY": str(authority)}
+            return exit_code(engine, engine.app_launch("xprop -root", env=env)) == 0
+
+        assert opens(first, key=first) and opens(second, key=second)
+        assert not opens(second, key=first)
+        other.session_stop()
+        assert opens(first, key=first) and streams(first)
+
+
+def test_a_missing_program_is_named(tmp_path: Path) -> None:
+    for name, options in (
+        ("kwin_wayland", ()),
+        ("dbus-daemon", ()),
+        ("Xwayland", ("--enable-xwayland",)),
+    ):
+        failed = run_cli("session", "start", *options, env={"PATH": str(tmp_path)})
+        assert failed.returncode == 1
+        assert f"{name} not found. Install {name} (e.g. 'sudo pacman -S " in failed.stderr
+        (tmp_path / name).symlink_to("/bin/true")
+
+
+# -- A KWin that fails -------------------------------------------------------------------
+
+# Creates the file of the socket that it was asked for.
+EARLY_SOCKET = 'while [ "$1" != --socket ]; do shift; done; : > "$XDG_RUNTIME_DIR/$2"\n'
+
+
+class Start:
+    """A ``session_start`` in the background that has to fail and to leave nothing."""
+
+    def __init__(self, engine: AutomationEngine) -> None:
+        self._engine = engine
+        self._before = traces()
+        self._error: EngineError | None = None
+        self._elapsed = 0.0
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def _run(self) -> None:
+        started = time.monotonic()
+        try:
+            self._engine.session_start()
+        except EngineError as error:
+            self._error = error
+        self._elapsed = time.monotonic() - started
+
+    def begin(self) -> int:
+        """Return the pid of the supervisor."""
+        self._thread.start()
+        wait_until(lambda: self._engine._server, "no server")
+        assert self._engine._server is not None
+        return supervisor(self._engine._server.pid)
+
+    def failure(self) -> tuple[str, float]:
+        self._thread.join(HANDSHAKE_DEADLINE_S + 30)
+        # Looked at before a stop or an exit can clean up.
+        assert_nothing_left(self._before)
+        assert not tagged("kwin-stub")
+        assert self._error is not None, "the start succeeded or still runs"
+        assert self._engine.session_info().session is None
+        return str(self._error), self._elapsed
+
+
+@pytest.fixture
+def start(engine: AutomationEngine) -> Iterator[Start]:
+    with neighbour():
+        yield Start(engine)
 
 
 @pytest.mark.qa("QA-SES-008")
-def test_failed_startup_rolls_back(
+def test_a_kwin_that_exits_fails_the_start_with_its_words(
+    start: Start, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also when a child of it keeps its output open, and without words of sound probes."""
+    probed = tmp_path / "probed"
+    sound = f"touch {probed}\necho probe-out\necho probe-err >&2\nexit 1\n"
+    install_program(tmp_path, monkeypatch, "wpctl", sound)
+    words = "yes 'kwin noise' | head -n 100000 >&2\necho 'the end' >&2\nexit 4\n"
+    holder = "(trap '' TERM; exec -a kwin-stub sleep infinity) &\n"
+    wait = f"while [ ! -e {probed} ]; do sleep 0.05; done\n"
+    install_program(tmp_path, monkeypatch, "kwin_wayland", holder + wait + words)
+    start.begin()
+    text, elapsed = start.failure()
+    assert text.startswith("KWin failed to start. stderr: [...]")
+    assert "\nthe end\nkwin_wayland exited before creating socket" in text
+    assert "probe-" not in text
+    assert len(text) < 5000 and elapsed < BUS_NAME_DEADLINE_S
+
+
+def test_a_kwin_that_dies_before_it_has_its_bus_name_fails_the_start(
+    start: Start, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The socket alone is not a running KWin."""
+    stub = f"{EARLY_SOCKET}exec -a kwin-stub sleep infinity\n"
+    install_program(tmp_path, monkeypatch, "kwin_wayland", stub)
+    start.begin()
+    wait_until(lambda: tagged("kwin-stub"), "the stub did not start")
+    for pid in tagged("kwin-stub"):
+        os.kill(pid, signal.SIGKILL)
+    text, elapsed = start.failure()
+    assert "exited before registering org.kde.KWin on the session bus" in text
+    assert elapsed < BUS_NAME_DEADLINE_S
+
+
+def test_a_killed_supervisor_fails_the_start(
+    start: Start, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install_program(tmp_path, monkeypatch, "kwin_wayland", "exec -a kwin-stub sleep infinity\n")
+    leader = start.begin()
+    wait_until(lambda: tagged("kwin-stub"), "the stub did not start")
+    os.kill(leader, signal.SIGKILL)
+    text, elapsed = start.failure()
+    assert text.startswith("KWin failed to start") and elapsed < BUS_NAME_DEADLINE_S
+
+
+@pytest.mark.slow
+def test_a_kwin_that_never_gets_its_bus_name_fails_the_start(
+    start: Start, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Waits for the 30 s that KWin gets, on a bus that stopped answering."""
+    stub = f"{EARLY_SOCKET}exec -a kwin-stub sleep infinity\n"
+    install_program(tmp_path, monkeypatch, "kwin_wayland", stub)
+    leader = start.begin()
+    wait_until(lambda: tagged("kwin-stub"), "the stub did not start")
+    daemon = child_with(leader, "--session")
+    assert daemon is not None
+    os.kill(daemon, signal.SIGSTOP)
+    text, elapsed = start.failure()
+    assert "did not receive READY signal" in text and "org.kde.KWin" in text
+    assert BUS_NAME_DEADLINE_S - 1 < elapsed < HANDSHAKE_DEADLINE_S
+
+
+@pytest.mark.slow
+@pytest.mark.timeout(180)
+def test_a_supervisor_that_hangs_fails_the_start(
     engine: AutomationEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The product has no compositor-binary hook, so a PATH shim stands in for a
-    # kwin_wayland that exits at once.
-    _install_stub(tmp_path, monkeypatch, "kwin_wayland", "#!/bin/sh\nexit 1\n")
-    processes = _live_pids(SESSION_PROCESS_NAMES)
-    temp_entries = _temp_entries()
-    runtime_entries = _runtime_entries()
+    """Waits for the 60 s of the handshake. A stopped process acts on SIGKILL only."""
+    with live_kwin() as live:
+        start = Start(engine)
+        install_program(tmp_path, monkeypatch, "kwin_wayland", "exec -a kwin-stub sleep infinity\n")
+        leader = start.begin()
+        wait_until(lambda: tagged("kwin-stub"), "the stub did not start")
+        os.kill(leader, signal.SIGSTOP)
+        text, elapsed = start.failure()
+        assert text.startswith("KWin failed to start") and elapsed >= HANDSHAKE_DEADLINE_S
+        assert live.process.poll() is None and live.socket_path.is_socket()
 
-    with pytest.raises(RuntimeError) as excinfo:
-        engine.session_start(screen_width=1280, screen_height=800)
-    message = str(excinfo.value)
-    assert message.startswith("KWin failed to start"), message
-    assert "kwin_wayland exited before creating socket" in message, message
 
-    status = engine.session_info()
-    assert status.session is None
-    assert status.apps == []
-    assert status.render() == "No session running."
-
-    # No orphan dbus-daemon / KWin / AT-SPI processes, no leftover directories or sockets.
-    assert _wait_until(lambda: _live_pids(SESSION_PROCESS_NAMES).keys() <= processes.keys()), {
-        pid: name for pid, name in _live_pids(SESSION_PROCESS_NAMES).items() if pid not in processes
-    }
-    assert _temp_entries() == temp_entries
-    assert _runtime_entries() == runtime_entries
-    assert engine.session_stop().stopped is False
+def test_the_start_waits_for_the_bus_name_of_kwin(
+    engine: AutomationEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The input interface lives under that name, which comes after the socket."""
+    go, waiting = tmp_path / "go", tmp_path / "waiting"
+    real = shlex.quote(shutil.which("kwin_wayland") or "")
+    stub = f'args=("$@")\n{EARLY_SOCKET}touch {waiting}\n'
+    stub += f'while [ ! -e {go} ]; do sleep 0.05; done\nrm "$XDG_RUNTIME_DIR/$2"\n'
+    install_program(tmp_path, monkeypatch, "kwin_wayland", f'{stub}exec {real} "${{args[@]}}"\n')
+    started = []
+    worker = threading.Thread(target=lambda: started.append(engine.session_start()))
+    worker.start()
+    try:
+        wait_until(waiting.exists, "the stub did not start")
+        worker.join(1.5)
+        assert worker.is_alive(), "session_start did not wait"
+    finally:
+        go.touch()
+        worker.join()
+    assert started[0].input_backend == "eis"

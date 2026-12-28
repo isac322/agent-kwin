@@ -619,6 +619,8 @@ pub fn running(child: &mut Child) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bus::test_bus::PrivateBus;
+    use crate::session::fake::{Behaviour, FakeAccessibility};
 
     #[test]
     fn options_survive_the_command_line() {
@@ -633,5 +635,81 @@ mod tests {
             xwayland: true,
         };
         assert_eq!(Options::parse(&options.to_args()), Some(options));
+    }
+
+    fn spawn(script: &str) -> Child {
+        let mut command = child_command(Command::new("sh"));
+        command.args(["-c", script]).spawn().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_name_is_awaited_while_its_owner_to_be_lives() {
+        let bus = PrivateBus::start();
+        let connection = connect(&bus.address, CALL_TIMEOUT).await.unwrap();
+        let short = Duration::from_millis(300);
+        let mut living = spawn("exec sleep 60");
+
+        let started = Instant::now();
+        assert!(!wait_for_name(&connection, KWIN_BUS_NAME, &mut living, short).await);
+        assert!(started.elapsed() >= short);
+
+        let owner = connect(&bus.address, CALL_TIMEOUT).await.unwrap();
+        let (found, ()) = tokio::join!(
+            wait_for_name(&connection, KWIN_BUS_NAME, &mut living, CALL_TIMEOUT),
+            async {
+                sleep(short).await;
+                owner.request_name(KWIN_BUS_NAME).await.unwrap();
+            }
+        );
+        assert!(found);
+
+        // A bus that stops answering does not hold the wait either.
+        let pid = call_daemon(&connection, "GetConnectionUnixProcessID", &DBUS_NAME, CALL_TIMEOUT);
+        let pid: u32 = pid.await.unwrap().body().deserialize().unwrap();
+        let daemon = Pid::from_raw(pid.cast_signed()).unwrap();
+        kill_process(daemon, Signal::STOP).unwrap();
+        let started = Instant::now();
+        assert!(!wait_for_name(&connection, "org.example.Name", &mut living, short).await);
+        assert!(started.elapsed() < CALL_TIMEOUT / 2);
+        kill_process(daemon, Signal::CONT).unwrap();
+
+        let started = Instant::now();
+        let mut ending = spawn("exit 3");
+        assert!(!wait_for_name(&connection, "org.example.Name", &mut ending, CALL_TIMEOUT).await);
+        assert!(started.elapsed() < CALL_TIMEOUT);
+        terminate([&mut living].into_iter(), KILL_GRACE, KILL_GRACE).await;
+    }
+
+    #[tokio::test]
+    async fn an_error_of_a_call_is_one_line() {
+        let bus = FakeAccessibility::start(|_| Behaviour::Refuse);
+        let connection = connect(bus.address(), CALL_TIMEOUT).await.unwrap();
+        let target = (A11Y_BUS_NAME, A11Y_BUS_PATH, "org.freedesktop.DBus.Properties");
+        let body = (A11Y_STATUS_INTERFACE, "IsEnabled", Variant::from(true));
+        let error = call(&connection, target, "Set", &body, CALL_TIMEOUT).await.unwrap_err();
+        assert_eq!(error, "Error org.freedesktop.DBus.Error.AccessDenied: stub refuses");
+    }
+
+    #[tokio::test]
+    async fn children_share_one_grace_and_then_are_killed() {
+        let mut stubborn = [(); 3].map(|()| spawn("trap '' TERM; echo >&2; exec sleep 60"));
+        let mut willing = spawn("exec sleep 60");
+        // Until each shell has set its trap.
+        for child in &stubborn {
+            let status = format!("/proc/{}/comm", child.id());
+            while fs::read_to_string(&status).unwrap().trim() != "sleep" {
+                sleep(Duration::from_millis(5)).await;
+            }
+        }
+        let grace = Duration::from_millis(500);
+        let started = Instant::now();
+        terminate(stubborn.iter_mut().chain([&mut willing]), grace, KILL_GRACE).await;
+        assert!((grace..3 * grace).contains(&started.elapsed()));
+        assert!(!stubborn.iter_mut().any(running) && !running(&mut willing));
+        // The one that honours SIGTERM alone uses no grace up.
+        let mut willing = spawn("exec sleep 60");
+        let started = Instant::now();
+        terminate([&mut willing].into_iter(), KILL_GRACE, KILL_GRACE).await;
+        assert!(started.elapsed() < KILL_GRACE);
     }
 }

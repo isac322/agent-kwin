@@ -281,6 +281,17 @@ fn unquote(token: &str) -> Option<String> {
 /// `Exec=` line on a private bus.
 #[cfg(test)]
 mod tests {
+    use std::fs::Permissions;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::process::{Command, Output};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, mpsc};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use rustix::fs::{CWD, FileType, RenameFlags, mknodat, renameat_with};
+    use tempfile::TempDir;
+
     use super::*;
 
     const NAME: &str = "org.example.Test";
@@ -420,5 +431,244 @@ mod tests {
         assert_eq!(lookup(&["missing", "good"]), Some(to_strings(&["/bin/x"])));
         assert_eq!(lookup(&["broken", "good"]), None);
         assert_eq!(lookup(&["missing"]), None);
+    }
+
+    fn make_fifo(path: &Path) {
+        mknodat(CWD, path, FileType::Fifo, Mode::RWXU, 0).unwrap();
+    }
+
+    /// The argv found with the service file in the second data root and `prepare`d in the first.
+    fn lookup_past(prepare: impl Fn(&Path)) -> Option<Vec<String>> {
+        let root = tempfile::tempdir().unwrap();
+        let dirs = ["first", "second"].map(|dir| root.path().join(dir));
+        let [first, second] =
+            dirs.each_ref().map(|dir| dir.join(format!("dbus-1/services/{NAME}.service")));
+        fs::create_dir_all(first.parent().unwrap()).unwrap();
+        fs::create_dir_all(second.parent().unwrap()).unwrap();
+        fs::write(&second, service("/bin/second")).unwrap();
+        prepare(&first);
+        service_argv("services", NAME, &env::join_paths(&dirs).unwrap())
+    }
+
+    #[test]
+    fn only_what_is_no_service_file_is_passed_over() {
+        let passed_over: [fn(&Path); 6] = [
+            |_| (),
+            |path| {
+                fs::remove_dir(path.parent().unwrap()).unwrap();
+                fs::write(path.parent().unwrap(), "no directory").unwrap();
+            },
+            |path| symlink("missing", path).unwrap(),
+            |path| symlink(path, path).unwrap(),
+            |path| fs::create_dir(path).unwrap(),
+            make_fifo,
+        ];
+        for (index, prepare) in passed_over.into_iter().enumerate() {
+            assert_eq!(lookup_past(prepare), Some(to_strings(&["/bin/second"])), "{index}");
+        }
+
+        let linked = lookup_past(|path| {
+            let target = path.with_file_name("target");
+            fs::write(&target, service("/bin/first")).unwrap();
+            symlink(target, path).unwrap();
+        });
+        assert_eq!(linked, Some(to_strings(&["/bin/first"])));
+
+        if rustix::process::geteuid().is_root() {
+            return;
+        }
+        let deny = |path: &Path| fs::set_permissions(path, Permissions::from_mode(0o0)).unwrap();
+        let unreadable = lookup_past(|path| {
+            fs::write(path, service("/bin/first")).unwrap();
+            deny(path);
+        });
+        assert_eq!(unreadable, None);
+        let unsearchable = lookup_past(|path| {
+            fs::write(path, service("/bin/first")).unwrap();
+            deny(path.parent().unwrap());
+        });
+        assert_eq!(unsearchable, None);
+    }
+
+    #[test]
+    fn a_huge_file_is_read_to_just_past_the_limit() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        file.as_file().set_len(1 << 40).unwrap();
+        let data = read_service_file(file.path()).unwrap().unwrap();
+        assert_eq!(data.len(), MAX_SERVICE_FILE_BYTES + 1);
+    }
+
+    /// Between the look at the path and the opening of it, the file can become a FIFO.
+    #[test]
+    fn a_fifo_that_replaces_the_file_does_not_block() {
+        let root = tempfile::tempdir().unwrap();
+        let [path, fifo] = ["service", "fifo"].map(|name| root.path().join(name));
+        fs::write(&path, "text").unwrap();
+        make_fifo(&fifo);
+
+        let (sender, finished) = mpsc::channel();
+        let swapped = Arc::new(AtomicBool::new(false));
+        let (read_path, done) = (path.clone(), Arc::clone(&swapped));
+        // Never joined: a reader that is stuck stays so.
+        thread::spawn(move || {
+            while !done.load(Ordering::Relaxed) {
+                let read = read_service_file(&read_path).unwrap();
+                assert!(read.is_none_or(|data| data == b"text"));
+            }
+            sender.send(()).unwrap();
+        });
+        // Long enough for many swaps at the one moment that matters.
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_millis(500) {
+            renameat_with(CWD, &path, CWD, &fifo, RenameFlags::EXCHANGE).unwrap();
+        }
+        swapped.store(true, Ordering::Relaxed);
+        finished.recv_timeout(Duration::from_secs(10)).expect("the reader is stuck or failed");
+    }
+
+    const ROLES: [(&str, &str, &str); 2] = [
+        ("launcher", "services", A11Y_BUS_NAME),
+        ("registry", "accessibility-services", ATSPI_REGISTRY_BUS_NAME),
+    ];
+
+    /// The service files of both roles, and programs that record how they were executed.
+    struct Services {
+        root: TempDir,
+    }
+
+    impl Services {
+        fn new() -> Self {
+            let services = Self { root: tempfile::tempdir().unwrap() };
+            fs::create_dir_all(services.path("elsewhere")).unwrap();
+            for (role, subdir, _) in ROLES {
+                fs::create_dir_all(services.path(&format!("dbus-1/{subdir}"))).unwrap();
+                services.write_exec(role, &services.path(role).display().to_string());
+                services.write_program(role, "#!/bin/sh\n");
+            }
+            services
+        }
+
+        fn path(&self, name: &str) -> std::path::PathBuf {
+            self.root.path().join(name)
+        }
+
+        fn service_file(&self, role: &str) -> std::path::PathBuf {
+            let (_, subdir, name) = ROLES.into_iter().find(|entry| entry.0 == role).unwrap();
+            self.path(&format!("dbus-1/{subdir}/{name}.service"))
+        }
+
+        fn write_exec(&self, role: &str, command: &str) {
+            let (_, _, name) = ROLES.into_iter().find(|entry| entry.0 == role).unwrap();
+            let text = format!("[D-BUS Service]\nName={name}\nExec={command}\n");
+            fs::write(self.service_file(role), text).unwrap();
+        }
+
+        /// A program that writes its arguments and descriptors to `<name>.record`.
+        fn write_program(&self, name: &str, first_line: &str) {
+            let record = self.path(&format!("{name}.record")).display().to_string();
+            let text = format!(
+                "{first_line}printf '%s\\n' \"$@\" > '{record}'\n\
+                 for fd in /proc/$$/fd/*; do readlink $fd; done > '{record}.fds'\nexit 23\n"
+            );
+            // The shell writes the file: one that this process has open for writing may be
+            // inherited by the child of another test, and could not be executed then.
+            let script = r#"printf %s "$2" > "$1" && chmod 755 "$1""#;
+            let path = self.path(name);
+            let status = Command::new("sh").args(["-c", script, "sh"]).arg(path).arg(text).status();
+            assert!(status.unwrap().success());
+        }
+
+        /// The arguments that the program `name` was executed with since the last question.
+        fn executed(&self, name: &str) -> Option<String> {
+            let record = self.path(&format!("{name}.record"));
+            let text = fs::read_to_string(&record).ok()?;
+            fs::remove_file(record).unwrap();
+            Some(text)
+        }
+
+        /// Run [`main`] in a process of its own, which the service replaces.
+        fn run(&self, role: &str) -> Output {
+            Command::new(env::current_exe().unwrap())
+                .args(["--nocapture", "--exact"])
+                .arg("service_file::tests::a_role_executes_its_own_service")
+                .env(ROLE, role)
+                .env("XDG_DATA_DIRS", self.root.path())
+                .env("PATH", format!("{}:/usr/bin:/bin", self.path("elsewhere").display()))
+                .current_dir(self.root.path())
+                .output()
+                .unwrap()
+        }
+    }
+
+    const ROLE: &str = "AGENT_KWIN_TEST_ROLE";
+
+    #[test]
+    fn a_role_executes_its_own_service() {
+        if let Some(role) = env::var_os(ROLE) {
+            std::process::exit(main(&[role.into_string().unwrap()]));
+        }
+        let services = Services::new();
+        for (role, other) in [("launcher", "registry"), ("registry", "launcher")] {
+            let program = services.path(role).display().to_string();
+            services.write_exec(role, &format!("{program} 'two words' $HOME ; *"));
+            let output = services.run(role);
+            // The exit code is the one of the service.
+            assert_eq!(output.status.code(), Some(23), "{role}: {output:?}");
+            assert_eq!(services.executed(role).as_deref(), Some("two words\n$HOME\n;\n*\n"));
+            assert_eq!(services.executed(other), None);
+            let descriptors = fs::read_to_string(services.path(&format!("{role}.record.fds")));
+            let descriptors = descriptors.unwrap();
+            assert!(!descriptors.is_empty() && !descriptors.contains("dbus-1"), "{descriptors}");
+        }
+    }
+
+    #[test]
+    fn a_launcher_needs_both_services() {
+        for (role, broken) in
+            [("launcher", "launcher"), ("launcher", "registry"), ("registry", "registry")]
+        {
+            let services = Services::new();
+            services.write_exec(broken, "'unterminated");
+            assert_eq!(services.run(role).status.code(), Some(1), "{role} {broken}");
+            fs::remove_file(services.service_file(broken)).unwrap();
+            assert_eq!(services.run(role).status.code(), Some(1), "{role} {broken}");
+            assert_eq!([services.executed(role), services.executed(broken)], [None, None]);
+        }
+        for args in [&[][..], &[""], &["unknown"], &["--help"], &["launcher", "registry"]] {
+            assert_eq!(main(&to_strings(args)), 2, "{args:?}");
+        }
+    }
+
+    /// No builtin, no `PATH` lookup, and no shell for a file without `#!`.
+    #[test]
+    fn a_service_is_executed_without_a_shell() {
+        let services = Services::new();
+        services.write_program("elsewhere/helper", "#!/bin/sh\n");
+        services.write_program("plain", "");
+        let program = services.path("elsewhere/helper").display().to_string();
+        for (command, error) in [
+            ("helper".to_owned(), "No such file"),
+            (format!("eval {program}"), "No such file"),
+            (services.path("plain").display().to_string(), "Exec format error"),
+        ] {
+            services.write_exec("registry", &command);
+            let output = services.run("registry");
+            assert_eq!(output.status.code(), Some(1), "{command}: {output:?}");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains("AT-SPI direct start failed: "), "{stderr}");
+            assert!(stderr.contains(error), "{stderr}");
+        }
+        assert_eq!(
+            [services.executed("elsewhere/helper"), services.executed("plain")],
+            [None, None]
+        );
+
+        // Like dbus-daemon, relative to the working directory.
+        services.write_program("eval", "#!/bin/sh\n");
+        for command in ["./eval a", "eval a"] {
+            services.write_exec("registry", command);
+            assert_eq!(services.run("registry").status.code(), Some(23), "{command}");
+            assert_eq!(services.executed("eval").as_deref(), Some("a\n"), "{command}");
+        }
     }
 }

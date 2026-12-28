@@ -1343,6 +1343,158 @@ pub fn set_accessibility_enabled(dbus_address: &str, on: bool) -> Result<()> {
     a11y_property(dbus_address, "Set", &body).map(drop)
 }
 
+#[cfg(test)]
+pub(crate) mod fake {
+    use std::sync::{Arc, Mutex, mpsc};
+
+    use futures_util::StreamExt;
+    use zbus::MessageStream;
+    use zbus::message::Type;
+
+    use super::*;
+    use crate::bus::test_bus::PrivateBus;
+
+    const TIMEOUT: Duration = Duration::from_secs(10);
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum SwitchCall {
+        Get,
+        Set(bool),
+    }
+
+    /// What the bus does with one call.
+    pub(crate) enum Behaviour {
+        /// Do what is asked and answer.
+        Obey,
+        /// Obey after a while.
+        ObeyLate(Duration),
+        /// Do what is asked, but never answer.
+        LoseReply,
+        Refuse,
+        /// Answer a `Get` with something else than a boolean in a variant.
+        Answer(OwnedVariant),
+        AnswerNothing,
+    }
+
+    #[derive(Default)]
+    struct Log {
+        calls: Vec<SwitchCall>,
+        enabled: bool,
+    }
+
+    /// An `org.a11y.Bus` with a script, on a session bus of its own.
+    pub(crate) struct FakeAccessibility {
+        bus: PrivateBus,
+        log: Arc<Mutex<Log>>,
+    }
+
+    impl FakeAccessibility {
+        pub(crate) fn start(
+            behaviour: impl FnMut(SwitchCall) -> Behaviour + Send + 'static,
+        ) -> Self {
+            let bus = PrivateBus::start();
+            let log = Arc::new(Mutex::new(Log::default()));
+            let (sender, ready) = mpsc::channel();
+            let (address, seen) = (bus.address.clone(), Arc::clone(&log));
+            thread::spawn(move || serve(&address, &seen, &sender, behaviour));
+            ready.recv_timeout(TIMEOUT).expect("the fake bus starts");
+            Self { bus, log }
+        }
+
+        pub(crate) fn address(&self) -> &str {
+            &self.bus.address
+        }
+
+        /// The values that clients asked for, in order.
+        pub(crate) fn sets(&self) -> Vec<bool> {
+            let log = self.log.lock().expect("no panic");
+            let value = |call: &SwitchCall| match call {
+                SwitchCall::Get => None,
+                SwitchCall::Set(on) => Some(*on),
+            };
+            log.calls.iter().filter_map(value).collect()
+        }
+
+        pub(crate) fn enabled(&self) -> bool {
+            self.log.lock().expect("no panic").enabled
+        }
+    }
+
+    fn serve(
+        address: &str,
+        log: &Mutex<Log>,
+        ready: &mpsc::Sender<()>,
+        mut behaviour: impl FnMut(SwitchCall) -> Behaviour,
+    ) {
+        let bus = Bus::connect(address, TIMEOUT).expect("connect the fake bus");
+        let connection = bus.connection();
+        let mut messages = MessageStream::from(connection);
+        let dbus = "org.freedesktop.DBus";
+        let name = (A11Y_BUS_NAME, 4_u32);
+        bus.call(dbus, "/org/freedesktop/DBus", dbus, "RequestName", &name, TIMEOUT)
+            .expect("own the name");
+        ready.send(()).expect("the test waits");
+        // Ends with an error when the test stops the bus.
+        let _ = bus.block_on(Duration::from_secs(600), async {
+            while let Some(message) = messages.next().await {
+                let message = message?;
+                if message.message_type() != Type::MethodCall {
+                    continue;
+                }
+                let header = message.header();
+                let body = message.body();
+                let status = "org.a11y.Status".to_owned();
+                let property = "IsEnabled".to_owned();
+                let call = if header.member().is_some_and(|member| member == "Get") {
+                    let asked: (String, String) = body.deserialize()?;
+                    assert_eq!(asked, (status, property));
+                    SwitchCall::Get
+                } else {
+                    let (interface, name, value): (String, String, OwnedVariant) =
+                        body.deserialize()?;
+                    assert_eq!((interface, name), (status, property));
+                    SwitchCall::Set(bool::try_from(value).expect("a boolean in a variant"))
+                };
+                log.lock().expect("no panic").calls.push(call);
+                let does = behaviour(call);
+                match does {
+                    Behaviour::Refuse => {
+                        let error = "org.freedesktop.DBus.Error.AccessDenied";
+                        let text = "stub refuses\nand says more";
+                        let error = Message::error(&header, error).build(&text)?;
+                        connection.send(&error).await?;
+                        continue;
+                    }
+                    Behaviour::Answer(value) => {
+                        connection.reply(&header, &value).await?;
+                        continue;
+                    }
+                    Behaviour::AnswerNothing => {
+                        connection.reply(&header, &()).await?;
+                        continue;
+                    }
+                    Behaviour::ObeyLate(delay) => tokio::time::sleep(delay).await,
+                    Behaviour::Obey | Behaviour::LoseReply => {}
+                }
+                if let SwitchCall::Set(on) = call {
+                    log.lock().expect("no panic").enabled = on;
+                }
+                if matches!(does, Behaviour::LoseReply) {
+                    continue;
+                }
+                match call {
+                    SwitchCall::Get => {
+                        let enabled = log.lock().expect("no panic").enabled;
+                        connection.reply(&header, &Variant::from(enabled)).await?;
+                    }
+                    SwitchCall::Set(_) => connection.reply(&header, &()).await?,
+                }
+            }
+            Ok(())
+        });
+    }
+}
+
 /// Sessions run against a stand-in supervisor, a shell that prints the handshake and sleeps;
 /// nothing starts KWin or a D-Bus daemon. Each test has its own registry and directories.
 #[cfg(test)]
@@ -1350,6 +1502,7 @@ mod tests {
     use rustix::process::{Pid, Signal, kill_process, test_kill_process};
     use tempfile::TempDir;
 
+    use super::fake::{Behaviour, FakeAccessibility, SwitchCall};
     use super::*;
 
     const SOCKET_NAME: &str = "wayland-agent-kwin-unit";
@@ -1697,6 +1850,7 @@ mod tests {
             compositor_vars(host, Some(home), &home.join(".config"), Path::new("/run/s"), &extra);
         assert_eq!(get(&env, "HOME"), Some("/tmp/home"));
         assert_eq!(get(&env, "XDG_CONFIG_HOME"), Some("/tmp/home/.config"));
+        assert_eq!(get(&env, "XDG_DATA_HOME"), Some("/tmp/home/.local/share"));
         assert_eq!(get(&env, "XKB_DEFAULT_LAYOUT"), Some("de"));
     }
 
@@ -1729,6 +1883,25 @@ mod tests {
         assert_eq!(get(&env, "WAYLAND_DISPLAY"), Some("wayland-other"));
         assert_eq!(get(&env, "DBUS_SESSION_BUS_ADDRESS"), Some("unix:path=/session"));
 
+        // The session's own X display comes with its key, one that was asked for with the host's.
+        let with_x11 = RunningInfo {
+            x11_display: Some(":3".to_owned()),
+            service_dir: Some("/run/s".into()),
+            ..info.clone()
+        };
+        let x11_host = vars(&[
+            ("DISPLAY", ":0"),
+            ("XAUTHORITY", "/host/key"),
+            ("SESSION_MANAGER", "local/host:/x"),
+        ]);
+        for (extra, display, key) in
+            [(&BTreeMap::new(), ":3", "/run/s/xauthority"), (&displays, ":9", "/host/key")]
+        {
+            let env = virtual_app_vars(x11_host.clone(), &with_x11, extra);
+            assert_eq!(get(&env, "DISPLAY"), Some(display));
+            assert_eq!(get(&env, "XAUTHORITY"), Some(key));
+            assert_eq!(get(&env, "SESSION_MANAGER"), None);
+        }
         // On the user's own desktop the caller decides.
         let env = live_app_vars(host, &info, &extra);
         assert_eq!(get(&env, "DISPLAY"), Some(":0"));
@@ -1988,5 +2161,144 @@ mod tests {
         assert_eq!(split_lines("10%\r20%\r\nend\u{2028}x"), ["10%", "20%", "end", "x"]);
         assert_eq!(split_lines("a\n\nb\n"), ["a", "", "b"]);
         assert!(split_lines("").is_empty());
+    }
+
+    #[test]
+    fn an_unreadable_accessibility_switch_is_never_guessed() {
+        let mut answers = vec![
+            Behaviour::Answer(OwnedVariant::try_from(Variant::from("yes")).unwrap()),
+            Behaviour::Answer(OwnedVariant::try_from(Variant::from(1_i32)).unwrap()),
+            Behaviour::AnswerNothing,
+            Behaviour::Refuse,
+            Behaviour::Obey,
+        ];
+        let bus = FakeAccessibility::start(move |_| answers.pop().unwrap());
+        let read = || accessibility_enabled(bus.address());
+        assert_eq!(read(), Ok(false));
+        let refused = "org.a11y.Bus call failed: Error \
+                       org.freedesktop.DBus.Error.AccessDenied: stub refuses";
+        assert!(read().unwrap_err().to_string().starts_with(refused));
+        for _ in 0..3 {
+            let error = read().unwrap_err().to_string();
+            let unreadable = "org.a11y.Bus replied with an unreadable IsEnabled value: ";
+            assert!(error.starts_with(unreadable), "{error}");
+        }
+        let plain = crate::bus::test_bus::PrivateBus::start();
+        let error = accessibility_enabled(&plain.address).unwrap_err().to_string();
+        assert!(error.contains("Error org.freedesktop.DBus.Error.ServiceUnknown: "), "{error}");
+    }
+
+    #[test]
+    fn the_last_client_turns_accessibility_off_if_any_turned_it_on() {
+        let bus = FakeAccessibility::start(|_| Behaviour::Obey);
+        let dir = tempfile::tempdir().unwrap();
+        let claim = || AccessibilityClaim::new(bus.address(), dir.path()).unwrap();
+        let locks = || fs::read_dir(dir.path()).unwrap().count();
+
+        // It was on already, so nobody turned it on.
+        let (first, second) = (claim(), claim());
+        first.release();
+        second.release();
+        assert_eq!((bus.sets(), locks()), (vec![], 0));
+
+        let (mut first, second) = (claim(), claim());
+        first.switch_on().unwrap();
+        first.release();
+        assert_eq!(bus.sets(), [true], "the second client still needs it");
+        second.release();
+        assert_eq!((bus.sets(), locks()), (vec![true, false], 0));
+
+        // A killed client releases nothing; whoever comes later does it.
+        let mut killed = claim();
+        killed.switch_on().unwrap();
+        drop(killed);
+        claim().release();
+        assert_eq!((bus.sets(), locks()), (vec![true, false, true, false], 0));
+
+        // Without a lock file a claim knows only of itself.
+        let missing = dir.path().join("missing");
+        let mut alone = AccessibilityClaim::new(bus.address(), &missing).unwrap();
+        alone.switch_on().unwrap();
+        alone.release();
+        assert_eq!(bus.sets().len(), 6);
+        assert!(!bus.enabled());
+    }
+
+    #[test]
+    fn a_switch_without_an_answer_may_have_applied_and_is_undone() {
+        let bus = FakeAccessibility::start(|call| match call {
+            SwitchCall::Set(true) => Behaviour::LoseReply,
+            _ => Behaviour::Refuse,
+        });
+        let dir = tempfile::tempdir().unwrap();
+        // Without a lock file the claim alone remembers it, with one the file does as well.
+        let missing = dir.path().join("missing");
+        thread::scope(|scope| {
+            for runtime_dir in [dir.path(), &missing] {
+                let mut claim = AccessibilityClaim::new(bus.address(), runtime_dir).unwrap();
+                scope.spawn(move || {
+                    let started = Instant::now();
+                    let error = claim.switch_on().unwrap_err().to_string();
+                    assert_eq!(error, "org.a11y.Bus call timed out after 5 s");
+                    assert!(started.elapsed() < 2 * A11Y_CALL_TIMEOUT);
+                    claim.release();
+                });
+            }
+        });
+        assert!(bus.enabled(), "the refused calls changed nothing");
+        assert_eq!(bus.sets(), [true, true, false, false]);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn an_exit_waits_for_a_switch_in_progress_and_allows_no_later_one() {
+        let bus = FakeAccessibility::start(|call| match call {
+            SwitchCall::Set(false) => Behaviour::ObeyLate(Duration::from_millis(300)),
+            _ => Behaviour::Obey,
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Registry::new();
+        let claim = || AccessibilityClaim::new(bus.address(), dir.path()).unwrap();
+        registry.claim_accessibility(claim()).unwrap();
+        registry.switch_accessibility_on(bus.address()).unwrap();
+        thread::scope(|scope| {
+            scope.spawn(|| registry.release_accessibility(bus.address()));
+            while bus.sets() != [true, false] {
+                thread::sleep(Duration::from_millis(5));
+            }
+            registry.close();
+            registry.terminate_all();
+            assert!(!bus.enabled(), "the exit did not wait");
+        });
+
+        assert!(registry.claim_accessibility(claim()).is_err());
+        assert!(registry.switch_accessibility_on(bus.address()).is_err());
+        assert_eq!(bus.sets(), [true, false]);
+    }
+
+    /// A connect that is busy when the exit begins has claimed the switch but not turned it on.
+    #[test]
+    fn a_claim_that_the_exit_took_cannot_switch() {
+        let bus = FakeAccessibility::start(|_| Behaviour::Obey);
+        let dir = tempfile::tempdir().unwrap();
+        let registry = Registry::new();
+        let claim = AccessibilityClaim::new(bus.address(), dir.path()).unwrap();
+        registry.claim_accessibility(claim).unwrap();
+        registry.close();
+        registry.terminate_all();
+        assert!(registry.switch_accessibility_on(bus.address()).is_err());
+        assert!(bus.sets().is_empty());
+    }
+
+    #[test]
+    fn an_app_that_ended_is_no_zombie() {
+        let harness = Harness::new();
+        let (mut session, pid, _) = logged_app(&harness);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while session.apps()[0].running {
+            assert!(Instant::now() < deadline, "the app did not end");
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!Path::new(&format!("/proc/{pid}")).exists());
     }
 }

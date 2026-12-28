@@ -733,4 +733,57 @@ mod tests {
         assert!(registry.owned(&[child.pid]).1.is_empty());
         assert!(registry.lock().leaders.is_empty());
     }
+
+    /// A group whose leader exits at once and whose other member runs `sleep`.
+    fn orphaned_group(registry: &Registry, prelude: &str) -> Child {
+        let mut command = Command::new("sh");
+        command.args(["-c", &format!("{prelude} sleep 60 & exit 7")]);
+        let mut child = registry.spawn(&mut command).unwrap();
+        assert_eq!(registry.wait(&mut child, KILL_GRACE), Some(7));
+        child
+    }
+
+    fn state(child: &Child) -> Option<String> {
+        let stat = fs::read_to_string(format!("/proc/{}/stat", child.pid())).ok()?;
+        Some(stat.rsplit_once(") ").unwrap().1[..1].to_owned())
+    }
+
+    #[test]
+    fn a_leader_is_reaped_after_its_whole_group() {
+        let registry = Registry::new();
+        let neighbour = Registry::new();
+        let mut other = neighbour.spawn(Command::new("sleep").arg("60")).unwrap();
+        let mut child = orphaned_group(&registry, "trap '' TERM;");
+        // Asking for its state neither reaps it nor gives up the group.
+        assert_eq!(registry.poll(&mut child), Some(7));
+        assert_eq!(state(&child).as_deref(), Some("Z"));
+        assert_eq!(registry.lock().leaders, [child.pid]);
+
+        let grace = Duration::from_millis(200);
+        let started = Instant::now();
+        registry.terminate(&mut [&mut child], grace, KILL_GRACE);
+        assert!(started.elapsed() >= grace, "SIGKILL came without the grace of SIGTERM");
+        assert!(!any_group_alive(&[child.pid]));
+        assert_eq!(state(&child), None);
+        assert!(registry.lock().leaders.is_empty());
+
+        assert_eq!(neighbour.poll(&mut other), None, "an unrelated process was killed");
+        // One that honours SIGTERM ends long before the grace does.
+        let started = Instant::now();
+        neighbour.terminate(&mut [&mut other], TERM_GRACE, KILL_GRACE);
+        assert!(started.elapsed() < TERM_GRACE);
+        assert_eq!(state(&other), None);
+    }
+
+    #[test]
+    fn the_exit_stops_all_groups_in_one_grace() {
+        let registry = Registry::new();
+        let groups = [(); 3].map(|()| orphaned_group(&registry, "trap '' TERM;").pid);
+        assert!(any_group_alive(&groups));
+        registry.close();
+        let started = Instant::now();
+        registry.terminate_all();
+        assert!((TERM_GRACE..TERM_GRACE + KILL_GRACE).contains(&started.elapsed()));
+        assert!(!any_group_alive(&groups));
+    }
 }

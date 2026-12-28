@@ -8,7 +8,7 @@ title = "app_launch returns pid, command, log_path, log_uri with 0.11 text lines
 priority = "P1"
 check = "test"
 file = "tests/integration/test_app_launch_log.py"
-test = "test_launch_returns_pid_command_log_path_uri"
+test = "test_an_app_has_a_log_a_group_and_no_input"
 extra_tests = []
 
 # stale-name-scan: allow-begin
@@ -17,9 +17,10 @@ title = "shlex split: empty/whitespace/unbalanced/NUL are errors; quoted args pr
 priority = "P1"
 check = "test"
 file = "tests/integration/test_app_launch_log.py"
-test = "test_launch_app_rejects_empty_and_unbalanced_command"
+test = "test_no_shell_reads_a_command"
 extra_tests = [
     "crates/agent-kwin/src/engine.rs::app_launch_checks_its_arguments_before_the_session",
+    "crates/agent-kwin/src/engine.rs::commands_split_like_shlex",
 ]
 # stale-name-scan: allow-end
 
@@ -28,7 +29,7 @@ title = "env applied after DISPLAY handling, before DBUS forcing (G1); WAYLAND_D
 priority = "P0"
 check = "test"
 file = "tests/integration/test_app_launch_log.py"
-test = "test_env_reaches_only_this_process"
+test = "test_env_reaches_only_one_app"
 extra_tests = [
     "crates/agent-kwin/src/session.rs::apps_cannot_leave_a_virtual_session_by_accident",
     "crates/agent-kwin/src/engine.rs::app_launch_checks_its_arguments_before_the_session",
@@ -39,7 +40,7 @@ title = "stdin /dev/null, own process group, log captures stdout+stderr"
 priority = "P1"
 check = "test"
 file = "tests/integration/test_app_launch_log.py"
-test = "test_stdin_devnull_own_pgid_log_captures_both"
+test = "test_an_app_has_a_log_a_group_and_no_input"
 extra_tests = []
 
 [items."QA-APP-005"]
@@ -47,7 +48,7 @@ title = "Live launch keeps DISPLAY"
 priority = "P1"
 check = "test"
 file = "tests/integration/test_app_launch_log.py"
-test = "test_virtual_display_stripped_live_display_kept"
+test = "test_an_app_on_a_desktop_keeps_its_display"
 extra_tests = []
 
 [items."QA-APP-006"]
@@ -55,7 +56,7 @@ title = "No shell: metacharacters are literal argv"
 priority = "P0"
 check = "test"
 file = "tests/integration/test_app_launch_log.py"
-test = "test_no_shell_metacharacters_literal"
+test = "test_no_shell_reads_a_command"
 extra_tests = []
 
 [items."QA-APP-007"]
@@ -63,7 +64,7 @@ title = "Failed launch keeps the session; error names session_stop rollback; two
 priority = "P0"
 check = "test"
 file = "tests/integration/test_app_launch_log.py"
-test = "test_failed_app_launch_keeps_the_session_and_names_session_stop"
+test = "test_a_failed_launch_keeps_the_session"
 extra_tests = []
 
 [items."QA-APP-008"]
@@ -71,23 +72,25 @@ title = "Huge command line (E2BIG) is a ToolError; session stays"
 priority = "P2"
 check = "test"
 file = "tests/integration/test_app_launch_log.py"
-test = "test_e2big_command_is_tool_error"
+test = "test_a_failed_launch_keeps_the_session"
 extra_tests = []
 
 [items."QA-APP-009"]
 title = "app_log tail semantics: default 50, N, 0 = whole log"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_app_launch_log.py"
-test = "test_app_log_tail_default_and_zero"
-extra_tests = []
+file = "crates/agent-kwin/src/session.rs"
+test = "apps_are_listed_in_launch_order_and_their_logs_tailed"
+extra_tests = [
+    "crates/agent-kwin/src/session.rs::a_whole_log_is_bounded_and_says_what_is_left_out",
+]
 
 [items."QA-APP-010"]
 title = "app_log unknown pid lists known pids; empty log placeholder"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_app_launch_log.py"
-test = "test_app_log_tail_zero_unknown_pid_and_empty"
+file = "crates/agent-kwin/src/session.rs"
+test = "apps_are_listed_in_launch_order_and_their_logs_tailed"
 extra_tests = []
 
 [items."QA-CAP-001"]
@@ -311,7 +314,7 @@ extra_tests = [
     "tests/integration/test_surface_native.py::test_only_the_first_line_of_a_validation_error_has_the_prefix",
     "tests/integration/test_surface_native.py::test_unknown_commands_are_answered_on_stdout",
     "tests/integration/test_surface_native.py::test_results_and_launch_errors_of_a_session",
-    "tests/integration/test_exit_cleanup_virtual.py::test_cli_sigterm_during_session_stop_still_stops_launched_apps",
+    "tests/integration/test_session_exit.py::test_a_signal_during_a_stop_cannot_skip_an_app",
     "tests/unit/test_repl_signals.py::test_a_shutdown_signal_ends_the_repl",
 ]
 
@@ -966,15 +969,15 @@ title = "Session-already-running gate"
 priority = "P0"
 check = "test"
 file = "tests/integration/test_session_start.py"
-test = "test_double_start_is_require_no_session_error_and_keeps_compositor"
+test = "test_a_running_session_refuses_another"
 extra_tests = []
 
 [items."QA-GATE-004"]
 title = "Exempt tools work with no session"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_session_stop.py"
-test = "test_stop_without_session_is_stopped_false_not_error"
+file = "crates/agent-kwin/src/engine.rs"
+test = "without_a_session_stop_and_info_report_none"
 extra_tests = []
 
 [items."QA-GATE-005"]
@@ -989,8 +992,8 @@ extra_tests = []
 title = "Retention.home is virtual-only and needs home='isolated': same-call teaching error, nothing spawned"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_session_start.py"
-test = "test_retention_home_without_isolated_home_is_a_same_call_teaching_error"
+file = "crates/agent-kwin/src/engine.rs"
+test = "session_start_checks_its_arguments_first"
 extra_tests = []
 
 [items."QA-GATE-007"]
@@ -2090,32 +2093,36 @@ extra_tests = []
 title = "Virtual session defaults and explicit size"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_session_start.py"
-test = "test_session_info_reports_virtual_kind_sockets_screen_and_backend"
-extra_tests = []
+file = "tests/e2e/test_distro_session.py"
+test = "test_a_session_starts_whole_and_leaves_nothing"
+extra_tests = [
+    "tests/integration/test_session_start.py::test_a_session_ignores_the_environment_of_the_desktop",
+]
 
 [items."QA-SES-002"]
 title = "home='isolated' builds temp HOME with XDG dirs and kwalletrc"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_session_retention.py"
-test = "test_isolated_home_xdg_dirs_and_kwalletrc"
-extra_tests = []
+file = "tests/integration/test_session_directories.py"
+test = "test_a_session_keeps_the_directories_it_is_told_to"
+extra_tests = [
+    "tests/e2e/test_distro_session.py::test_apps_in_an_isolated_home_share_its_settings",
+]
 
 [items."QA-SES-003"]
 title = "home='host' still gets temp XDG_CONFIG_HOME with kwalletrc (P*)"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_session_native.py"
-test = "test_host_home_gives_only_kwin_a_temporary_config"
+file = "tests/integration/test_session_start.py"
+test = "test_a_session_ignores_the_environment_of_the_desktop"
 extra_tests = []
 
 [items."QA-SES-004"]
 title = "Startup warnings surface in SessionInfo.warnings"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_session_start.py"
-test = "test_startup_warnings_in_session_info"
+file = "tests/integration/test_session_accessibility.py"
+test = "test_a_refusing_accessibility_bus_is_one_warning"
 extra_tests = []
 
 [items."QA-SES-005"]
@@ -2139,7 +2146,7 @@ title = "Virtual session environment variables match 0.11"
 priority = "P1"
 check = "test"
 file = "tests/integration/test_session_start.py"
-test = "test_virtual_session_env_matches_0_11"
+test = "test_a_session_ignores_the_environment_of_the_desktop"
 extra_tests = []
 
 [items."QA-SES-008"]
@@ -2147,15 +2154,15 @@ title = "Failed startup rolls itself back"
 priority = "P0"
 check = "test"
 file = "tests/integration/test_session_start.py"
-test = "test_failed_startup_rolls_back"
+test = "test_a_kwin_that_exits_fails_the_start_with_its_words"
 extra_tests = []
 
 [items."QA-SES-009"]
 title = "Attach to a live KWin with explicit address and socket"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_session_connect.py"
-test = "test_connect_reports_live_kind_clipboard_true_and_eis"
+file = "tests/e2e/test_distro_session.py"
+test = "test_connecting_to_a_desktop_changes_nothing_for_good"
 extra_tests = []
 
 [items."QA-SES-010"]
@@ -2163,7 +2170,7 @@ title = "Live defaults from environment; relative socket resolves under XDG_RUNT
 priority = "P1"
 check = "test"
 file = "tests/integration/test_session_connect.py"
-test = "test_dbus_address_and_wayland_display_defaults"
+test = "test_the_environment_names_the_desktop"
 extra_tests = []
 
 [items."QA-SES-011"]
@@ -2171,24 +2178,28 @@ title = "Live connect errors: missing bus, not-a-socket, dead socket, KWin not o
 priority = "P1"
 check = "test"
 file = "tests/integration/test_session_connect.py"
-test = "test_connect_errors_leave_no_session"
+test = "test_an_unreachable_desktop_leaves_no_session"
 extra_tests = []
 
 [items."QA-SES-012"]
 title = "Live accessibility four-state with remedy lines"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_session_accessibility_switch.py"
-test = "test_accessibility_four_states_with_remedy_lines"
-extra_tests = []
+file = "tests/integration/test_session_accessibility.py"
+test = "test_every_state_has_its_remedy"
+extra_tests = [
+    "tests/integration/test_session_accessibility.py::test_only_the_operator_allows_a_direct_start",
+]
 
 [items."QA-SES-013"]
 title = "enable_accessibility restored at session_stop"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_session_accessibility_switch.py"
-test = "test_accessibility_restored_after_stop"
-extra_tests = []
+file = "tests/integration/test_session_accessibility.py"
+test = "test_every_state_has_its_remedy"
+extra_tests = [
+    "crates/agent-kwin/src/session.rs::the_last_client_turns_accessibility_off_if_any_turned_it_on",
+]
 
 [items."QA-SES-014"]
 title = "session_connect progress: 3 steps"
@@ -2202,8 +2213,8 @@ extra_tests = []
 title = "Live retention: artifacts kept after stop"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_session_retention.py"
-test = "test_live_artifacts_retention"
+file = "tests/integration/test_session_directories.py"
+test = "test_a_connection_keeps_its_artifacts_if_told_to"
 extra_tests = []
 
 [items."QA-SES-016"]
@@ -2211,39 +2222,45 @@ title = "Virtual stop terminates apps (SIGTERM group 3 s then SIGKILL), KWin and
 priority = "P0"
 check = "test"
 file = "tests/integration/test_session_stop.py"
-test = "test_virtual_stop_terminates_apps_kwin_and_bus"
-extra_tests = []
+test = "test_a_stop_ends_every_process_of_the_session"
+extra_tests = [
+    "crates/agent-kwin/src/process.rs::a_leader_is_reaped_after_its_whole_group",
+]
 
 [items."QA-SES-017"]
 title = "Retention decides what survives stop (artifacts x home matrix)"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_session_retention.py"
-test = "test_retention_matrix_on_stop"
-extra_tests = []
+file = "crates/agent-kwin/src/session.rs"
+test = "stop_keeps_exactly_the_retained_dirs"
+extra_tests = [
+    "tests/integration/test_session_directories.py::test_a_session_keeps_the_directories_it_is_told_to",
+]
 
 [items."QA-SES-018"]
 title = "Live stop kills only kwin-mcp-launched apps"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_session_stop.py"
-test = "test_live_stop_kills_only_launched_apps_and_restores_a11y"
-extra_tests = []
+file = "tests/e2e/test_distro_session.py"
+test = "test_connecting_to_a_desktop_changes_nothing_for_good"
+extra_tests = [
+    "tests/integration/test_session_stop.py::test_a_live_stop_releases_input_and_ends_only_its_own_apps",
+]
 
 [items."QA-SES-019"]
 title = "session_stop releases held input and reports it (virtual and live)"
 priority = "P0"
 check = "test"
 file = "tests/integration/test_session_stop.py"
-test = "test_stop_releases_held_buttons_and_keys_and_reports_them"
+test = "test_a_live_stop_releases_input_and_ends_only_its_own_apps"
 extra_tests = []
 
 [items."QA-SES-020"]
 title = "Server exit (stdin EOF / SIGTERM) runs serialized session_stop honouring retention and releasing holds"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_session_retention.py"
-test = "test_server_exit_honours_retention"
+file = "tests/integration/test_session_exit.py"
+test = "test_the_exit_releases_held_input_and_keeps_what_it_should"
 extra_tests = ["tests/integration/test_held_input.py::test_server_exit_releases_everything"]
 
 # stale-name-scan: allow-begin
@@ -2251,9 +2268,11 @@ extra_tests = ["tests/integration/test_held_input.py::test_server_exit_releases_
 title = "Busy-exit registry path keeps retained artifacts"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_exit_cleanup_virtual.py"
-test = "test_virtual_keep_screenshots_busy_exit_keeps_screenshot_dir_removes_home"
-extra_tests = []
+file = "tests/integration/test_session_exit.py"
+test = "test_a_busy_server_ends_the_session_as_well"
+extra_tests = [
+    "crates/agent-kwin/src/session.rs::the_exit_path_keeps_the_same_dirs_as_stop",
+]
 # stale-name-scan: allow-end
 
 [items."QA-SES-022"]
@@ -2262,23 +2281,25 @@ priority = "P2"
 check = "test"
 file = "tests/unit/test_readme_tables.py"
 test = "test_readme_documents_sigkill_retention_limit"
-extra_tests = ["tests/integration/test_exit_cleanup_virtual.py::test_sigkill_retained_artifacts_survive"]
+extra_tests = ["tests/integration/test_session_exit.py::test_a_killed_server_leaves_its_session_to_the_user"]
 
 [items."QA-SES-023"]
 title = "Signals: exit 128+signum after cleanup; second SIGTERM during cleanup still exits"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_exit_cleanup_virtual.py"
-test = "test_signal_exit_codes_after_cleanup"
+file = "tests/integration/test_session_exit.py"
+test = "test_the_exit_code_tells_how_the_server_ended"
 extra_tests = []
 
 [items."QA-SES-024"]
 title = "session_info lists launched apps with running/exit_code/log_path"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_session_native.py"
-test = "test_session_info_reaps_exited_apps_and_keeps_running_ones"
-extra_tests = []
+file = "crates/agent-kwin/src/session.rs"
+test = "apps_are_listed_in_launch_order_and_their_logs_tailed"
+extra_tests = [
+    "crates/agent-kwin/src/session.rs::an_app_that_ended_is_no_zombie",
+]
 
 [items."QA-SES-025"]
 title = "Live session against a real KDE Plasma 6 desktop (release smoke)"
@@ -2954,11 +2975,11 @@ extra_tests = []
 title = "Direct AT-SPI startup opt-in via KWIN_MCP_ATSPI_DIRECT_START=1 when D-Bus activation fails"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_atspi_start_native.py"
-test = "test_only_the_exact_server_opt_in_allows_a_direct_start"
+file = "tests/integration/test_session_accessibility.py"
+test = "test_only_the_operator_allows_a_direct_start"
 extra_tests = [
-    "tests/integration/test_atspi_start_native.py::test_a_client_cannot_opt_in_through_session_start",
-    "tests/integration/test_atspi_start_native.py::test_denied_activation_starts_the_accessibility_bus_directly",
+    "tests/integration/test_session_accessibility.py::test_a_direct_start_runs_the_service_files",
+    "tests/e2e/test_distro_session.py::test_the_accessibility_bus_starts_without_dbus_activation",
 ]
 
 [items."QA-SES-027"]
@@ -2973,10 +2994,10 @@ extra_tests = ["crates/agent-kwin/src/service_file.rs::argv_matches_dbus_activat
 title = "Direct AT-SPI execution security: no PATH search, no shell builtins, owned process cleanup on exit"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_atspi_start_native.py"
-test = "test_direct_start_rejects_commands_only_a_shell_would_run"
+file = "crates/agent-kwin/src/service_file.rs"
+test = "a_service_is_executed_without_a_shell"
 extra_tests = [
-    "tests/integration/test_session_exit_native.py::test_sigterm_during_a_stalled_direct_accessibility_start",
+    "tests/integration/test_session_accessibility.py::test_the_exit_ends_a_stalled_direct_start",
 ]
 
 [items."QA-ELEM-045"]
