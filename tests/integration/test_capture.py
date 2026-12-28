@@ -1,605 +1,239 @@
-"""Post-action ``capture`` frames on the 15 GUI-state mutators (S §3.3, G4).
+"""screen_capture and the ``capture`` option of the actions, against one real KWin.
 
-Frames come from the installed KWin's real visual backend: legacy releases use
-a nested Xvfb/X11 compositor and scrot; native virtual releases use ScreenShot2.
-``visual_harness.nested_visual_kwin`` selects the backend and its environment.
-
-Engine tests share one module-scoped KCalc session; the stdio tests
-(QA-CAP-010/011/017) start their own server against their own nested KWin.
+The mapping, regions, sizes, the backend chain and bursts are tested in ``screenshot.rs`` and
+``engine.rs`` with a scripted KWin.
 """
 
 from __future__ import annotations
 
-import functools
-import itertools
-import json
+import os
 import re
-import sys
 import time
-from contextlib import contextmanager
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import anyio
 import pytest
-from _asserts import frame_png, has_kcalc_binary
-from kwin_oracle import KWinOracle
-from kwin_oracle import Rect as OracleRect
-from mcp_harness import ProgressLog, running_mcp_server
+from _asserts import CoordinateSpace, coordinate_spaces, frame_png, screenshot_path
+from mcp.types import ImageContent, TextContent
+from mcp_harness import ScriptedUser, images, render_structured, running_mcp_server, text_of
+from media_support import entry_text, wait_for_entry
 from PIL import Image, ImageChops
-from visual_harness import nested_visual_kwin
+from probe_session import Probe, launch_probe, of_kind, start_probe_session
+from visual_harness import nested_visual_kwin, screenshot_provider_unavailable
 
 from driver.core import AutomationEngine
-from driver.models import (
-    Capture,
-    Frame,
-    Locator,
-    PartialRect,
-    Point,
-    PointerClickResult,
-    Rect,
-    StrictAddr,
-    Wait,
-    Window,
-    WindowSelector,
-)
+from driver.models import Capture, ImageMapping, Point, Rect
 from driver.server import published_tools
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterator
+    from collections.abc import Iterator
 
-    from mcp_harness import McpTestClient
     from visual_harness import NestedVisualKWin
 
-# Server/engine default --screenshot-max-edge for the module session (QA-CAP-012).
-SERVER_MAX_EDGE = 640
-SCREEN_SIZE = (1280, 800)
-APP_WAIT = Wait(timeout_ms=15_000)
-QT_ACCESSIBILITY_ENV = {"QT_ACCESSIBILITY": "1", "QT_LINUX_ACCESSIBILITY_ALWAYS_ON": "1"}
-PROBE_COMMAND = f"{sys.executable} /app/tests/support/interaction_probe.py"
-PROBE_APP = "interaction_probe.py"
-PROBE_ENV = {
-    "GDK_BACKEND": "wayland",
-    "GTK_MODULES": "gail:atk-bridge",
-    "NO_AT_BRIDGE": "0",
-    "XDG_SESSION_TYPE": "wayland",
-}
-FRAME_NAME = re.compile(r"^frame_\d{8}_\d{6}_(\d{3})_(\d+)ms(?:_\d+)?\.png$")
-PROGRESS_FRAME = re.compile(r"^Frame (\d+)/(\d+) at (\d+)ms$")
-
-# S §3.3: the 15 tools that mutate GUI-visible state take ``capture``.
-CARRIERS = (
-    "pointer_click",
-    "pointer_move",
-    "pointer_scroll",
-    "pointer_drag",
-    "pointer_hold",
-    "keyboard_press",
-    "keyboard_type",
-    "keyboard_hold",
-    "touch_tap",
-    "touch_swipe",
-    "touch_pinch",
-    "element_act",
-    "window_focus",
-    "window_place",
-    "window_close",
-)
+SCREEN = (1280, 800)
+MAX_EDGE = 640
+SCREENSHOT_NAME = re.compile(r"screenshot_\d{8}_\d{6}(_\d+)?\.png")
+FRAME_NAME = re.compile(r"frame_\d{8}_\d{6}_000_200ms(_\d+)?\.png")
 
 
-@dataclass
-class KCalcScene:
-    """One nested KWin with KCalc, driven by one engine."""
+class TestCapture:
+    @pytest.fixture(scope="class")
+    def visual(self) -> Iterator[NestedVisualKWin]:
+        with nested_visual_kwin() as visual:
+            yield visual
 
-    engine: AutomationEngine
-    visual: NestedVisualKWin
-    oracle: KWinOracle
-    artifacts_dir: Path
-
-    def kcalc_window(self) -> Window:
-        windows = [w for w in self.engine.window_list().windows if "kcalc" in w.app_id.lower()]
-        assert len(windows) == 1, windows
-        return windows[0]
-
-    def button(self, name: str) -> Point:
-        """Centre of a KCalc button, read live over AT-SPI2."""
-        found = self.engine.element_query(Locator(app="kcalc", query=name, role="button"))
-        rects = [el.rect for el in found.elements if el.name == name and el.rect is not None]
-        assert len(rects) == 1, found.render()
-        rect = rects[0]
-        return Point(x=rect.x + rect.width // 2, y=rect.y + rect.height // 2)
-
-    def wait_binary(self, expected: str) -> None:
-        deadline = time.monotonic() + 10
-        found = self.engine.element_query(Locator(app="kcalc", role="label"))
-        while not has_kcalc_binary(found, expected):
-            assert time.monotonic() < deadline, f"KCalc never showed {expected}:\n{found.render()}"
-            time.sleep(0.2)
-            found = self.engine.element_query(Locator(app="kcalc", role="label"))
-
-    def clear(self) -> None:
-        self.engine.element_act(
-            StrictAddr(strict=Locator(app="kcalc", query="Clear All", role="button")), "Press"
-        )
-        self.wait_binary("0")
-
-    def frame_files(self) -> set[Path]:
-        return {p for p in self.artifacts_dir.rglob("*") if p.is_file()}
-
-
-@pytest.fixture(scope="module")
-def scene() -> Iterator[KCalcScene]:
-    """Module-scoped nested KWin + KCalc using the fixture's real capture backend."""
-    with pytest.MonkeyPatch.context() as patch, nested_visual_kwin() as visual:
-        for key, value in visual.capture_env.items():
-            patch.setenv(key, value)
-        engine = AutomationEngine(screenshot_max_edge=SERVER_MAX_EDGE)
-        try:
-            info = engine.session_connect(
+    @pytest.fixture(scope="class")
+    def probe(
+        self, visual: NestedVisualKWin, tmp_path_factory: pytest.TempPathFactory
+    ) -> Iterator[Probe]:
+        engine = AutomationEngine(screenshot_max_edge=MAX_EDGE)
+        with pytest.MonkeyPatch.context() as patch:
+            for name, value in visual.capture_env.items():
+                patch.setenv(name, value)
+            engine.session_connect(
                 dbus_address=visual.dbus_address, wayland_display=visual.wayland_display
             )
-            engine.app_launch("kcalc", env=QT_ACCESSIBILITY_ENV)
-            ready = engine.element_query(
-                Locator(app="kcalc", query="Seven", role="button"), wait=APP_WAIT
-            )
-            assert ready.wait is not None and ready.wait.satisfied, ready.render()
-            built = KCalcScene(
-                engine=engine,
-                visual=visual,
-                oracle=KWinOracle(visual.dbus_address),
-                artifacts_dir=Path(info.artifacts_dir),
-            )
-            built.wait_binary("0")
-            yield built
-        finally:
-            engine.session_stop()
+        yield launch_probe(engine, tmp_path_factory.mktemp("probe"))
+        engine.session_stop()
+        engine.close()
 
+    @pytest.mark.qa("QA-CAP-001")
+    @pytest.mark.qa("QA-CAP-003")
+    def test_a_frame_describes_its_file(self, visual: NestedVisualKWin, probe: Probe) -> None:
+        frame = probe.engine.screen_capture(max_edge=0)
+        path = frame_png(frame)
+        assert SCREENSHOT_NAME.fullmatch(path.name), path.name
+        assert frame.uri == f"kwin://screenshots/{path.name}"
+        assert frame.size_kb == round(path.stat().st_size / 1024, 1)
+        assert (frame.width, frame.height) == SCREEN
+        assert frame.mapping == ImageMapping(scale=1.0, origin=Point(x=0, y=0))
+        assert (frame.coverage, frame.delay_ms) == ("full", None)
+        text = frame.render()
+        assert screenshot_path(text) == path
+        assert coordinate_spaces(text) == [
+            CoordinateSpace((0, 0), SCREEN, visual.capture_backend, "full")
+        ]
+        assert text.splitlines()[2] == f"Image: 1280x800 px; scale 1; resource {frame.uri}"
 
-def _frame_name(path: Path) -> tuple[int, int]:
-    """``(index, delay_ms)`` from a ``frame_<ts>_<i>_<delay>ms.png`` name."""
-    match = FRAME_NAME.match(path.name)
-    assert match is not None, path.name
-    return int(match.group(1)), int(match.group(2))
+        # Only 100x100 of this region is on the screen.
+        cut = probe.engine.screen_capture(region=Rect(x=1180, y=700, width=300, height=200))
+        assert cut.path != frame.path
+        assert cut.mapping == ImageMapping(scale=1.0, origin=Point(x=1180, y=700))
+        with Image.open(path) as whole, Image.open(frame_png(cut)) as part:
+            expected = whole.convert("RGB").crop((1180, 700, *SCREEN))
+            assert ImageChops.difference(expected, part.convert("RGB")).getbbox() is None
 
-
-def _assert_frame(frame: Frame, delay_ms: int) -> Path:
-    """A published burst frame: PNG on disk, sized as reported, size_kb from the file."""
-    path = frame_png(frame)
-    assert frame.delay_ms == delay_ms, frame
-    assert _frame_name(path)[1] == delay_ms, path.name
-    assert frame.size_kb == round(path.stat().st_size / 1024, 1), (frame, path.stat().st_size)
-    assert frame.size_kb > 0, frame
-    assert frame.uri == f"kwin://screenshots/{path.name}", frame
-    return path
-
-
-def _material_difference(first: Image.Image, second: Image.Image) -> int:
-    """Pixels whose RGB difference exceeds 32 on any channel."""
-    diff = ImageChops.difference(first.convert("RGB"), second.convert("RGB"))
-    red, green, blue = diff.split()
-    mask = ImageChops.lighter(ImageChops.lighter(red, green), blue)
-    return sum(mask.point(lambda v: 255 if v > 32 else 0).histogram()[255:])
-
-
-# ── QA-CAP-015: every carrier takes capture; the others do not ───────────
-
-
-@functools.cache
-def _capture_parameters() -> dict[str, bool]:
-    """Whether each published tool's input schema has a ``capture`` property."""
-    return {
-        tool["name"]: "capture" in tool["inputSchema"].get("properties", {})
-        for tool in published_tools()
-    }
-
-
-def _run_carrier(scene: KCalcScene, name: str, capture: Capture) -> Any:
-    engine = scene.engine
-    window = scene.kcalc_window()
-    seven = scene.button("Seven")
-    eight = scene.button("Eight")
-    if name == "pointer_click":
-        return engine.pointer_click(seven, capture=capture)
-    if name == "pointer_move":
-        return engine.pointer_move(eight, capture=capture)
-    if name == "pointer_scroll":
-        return engine.pointer_scroll(seven, 1, capture=capture)
-    if name == "pointer_drag":
-        return engine.pointer_drag(seven, eight, capture=capture)
-    if name == "pointer_hold":
-        try:
-            return engine.pointer_hold("press", seven, capture=capture)
-        finally:
-            engine.pointer_hold("release", seven)
-    if name == "keyboard_press":
-        return engine.keyboard_press("Escape", capture=capture)
-    if name == "keyboard_type":
-        return engine.keyboard_type("1", capture=capture)
-    if name == "keyboard_hold":
-        try:
-            return engine.keyboard_hold("press", "shift", capture=capture)
-        finally:
-            engine.keyboard_hold("release", "shift")
-    if name == "touch_tap":
-        return engine.touch_tap(seven, capture=capture)
-    if name == "touch_swipe":
-        return engine.touch_swipe(seven, eight, capture=capture)
-    if name == "touch_pinch":
-        return engine.touch_pinch(seven, 40, 80, capture=capture)
-    if name == "element_act":
-        return engine.element_act(
-            StrictAddr(strict=Locator(app="kcalc", query="Seven", role="button")),
-            "Press",
-            capture=capture,
+    @pytest.mark.qa("QA-CAP-004")
+    @pytest.mark.qa("QA-CAP-010")
+    def test_frames_follow_the_end_of_the_action(self, probe: Probe) -> None:
+        mark = probe.mark()
+        clicked = probe.engine.pointer_click(
+            probe.center("Click Target"), hold_ms=500, capture=Capture(delays_ms=[200])
         )
-    if name == "window_focus":
-        return engine.window_focus(WindowSelector(id=window.id), capture=capture)
-    if name == "window_place":
-        return engine.window_place(
-            WindowSelector(id=window.id),
-            frame=PartialRect(x=window.frame.x, y=window.frame.y),
-            capture=capture,
-        )
-    msg = f"unhandled carrier {name}"
-    raise AssertionError(msg)
+        [frame] = clicked.frames
+        path = frame_png(frame)
+        assert FRAME_NAME.fullmatch(path.name), path.name
+        # The bound of --screenshot-max-edge.
+        assert (frame.width, frame.height) == (MAX_EDGE, 400)
+        events = of_kind(probe.settle(since=mark), "button_press", "button_release")
+        assert [event["kind"] for event in events] == ["button_press", "button_release"]
+        delay_ms = (path.stat().st_mtime_ns - events[1]["real_ns"]) / 1e6
+        # Counted from the start of the call, the frame would be there before the release.
+        assert delay_ms >= 0.9 * 200, delay_ms
 
+    # The last one of the class, because window_close closes the probe.
+    @pytest.mark.qa("QA-CAP-015")
+    @pytest.mark.qa("QA-CAP-018")
+    @pytest.mark.qa("QA-MCP-005")
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("anyio_backend", ["asyncio"])
+    async def test_every_action_returns_its_frames_as_images(
+        self, visual: NestedVisualKWin, probe: Probe
+    ) -> None:
+        click, entry = probe.center("Click Target"), probe.center("Keyboard Target")
+        window = {"id": probe.window_id}
+        at, away = click.model_dump(), entry.model_dump()
+        button = {"app": "interaction_probe.py", "query": "Click Target", "role": "button"}
+        actions: dict[str, dict[str, Any]] = {
+            "pointer_click": {"target": at},
+            "pointer_move": {"target": away},
+            "pointer_scroll": {"target": at, "delta": 1},
+            "pointer_drag": {"from": at, "to": away},
+            "pointer_hold": {"phase": "press", "target": at},
+            "keyboard_press": {"keys": "shift"},
+            "keyboard_type": {"text": "a"},
+            "keyboard_hold": {"phase": "press", "keys": "shift"},
+            "touch_tap": {"target": at},
+            "touch_swipe": {"from": at, "to": away},
+            "touch_pinch": {"center": at, "start_distance": 40, "end_distance": 80},
+            "element_act": {"element": {"strict": button}, "action": "click"},
+            "window_focus": {"window": window},
+            "window_place": {"window": window, "frame": {"x": 20, "y": 20}},
+            "window_close": {"window": window},
+        }
+        published = {
+            tool["name"]
+            for tool in published_tools()
+            if "capture" in tool["inputSchema"].get("properties", {})
+        }
+        assert published == set(actions)
 
-@contextmanager
-def _probe_window(scene: KCalcScene) -> Generator[Window]:
-    """A second, closeable window (the interaction probe)."""
-    launched = scene.engine.app_launch(PROBE_COMMAND, env=PROBE_ENV)
-    deadline = time.monotonic() + 15
-    while True:
-        windows = [w for w in scene.engine.window_list().windows if PROBE_APP in w.app_id]
-        if windows:
-            break
-        assert time.monotonic() < deadline, scene.engine.app_log(launched.pid).render()
-        time.sleep(0.2)
-    try:
-        yield windows[0]
-    finally:
-        scene.oracle.close(windows[0].id)
-
-
-@pytest.mark.qa("QA-CAP-015")
-# test_capture_native.py covers window_close, which needs a client that answers the confirmation.
-@pytest.mark.parametrize("carrier", [name for name in CARRIERS if name != "window_close"])
-def test_capture_on_all_15_carriers(scene: KCalcScene, carrier: str) -> None:
-    published = _capture_parameters()
-    carriers = {name for name, has in published.items() if has}
-    assert carriers == set(CARRIERS), sorted(carriers)
-    for name in ("clipboard_write", "app_launch", "screen_capture", "element_query"):
-        assert not published[name], name
-
-    capture = Capture(delays_ms=[0])
-    if carrier == "window_focus":
-        window = scene.kcalc_window()
-        title = (
-            window.frame.x,
-            window.frame.y,
-            window.frame.x + window.frame.width,
-            window.client.y,
-        )
-        assert title[3] > title[1], window
-        # Newer Breeze draws active and inactive windows alike, so activation alone
-        # changes no pixel there. Focusing also raises: cover KCalc's titlebar with
-        # the probe window, then the frame after window_focus must show KCalc on top.
-        with _probe_window(scene) as probe:
-            # The probe is fixed-size: KWin moves it to the titlebar but keeps its size.
-            cover = OracleRect(window.frame.x, window.frame.y, window.frame.width, 200)
-            assert scene.oracle.set_frame(probe.id, cover)
-            assert scene.oracle.activate(probe.id)
-            scene.oracle.wait_for_windows(
-                lambda ws: any(
-                    w.id == probe.id
-                    and w.active
-                    and w.frame is not None
-                    and (round(w.frame.x), round(w.frame.y)) == (round(cover.x), round(cover.y))
-                    for w in ws
-                )
+        user = ScriptedUser("confirm")
+        async with running_mcp_server(
+            "--screenshot-images", env=visual.capture_env, elicitation_callback=user
+        ) as client:
+            await client.call_structured(
+                "session_connect",
+                {"dbus_address": visual.dbus_address, "wayland_display": visual.wayland_display},
             )
-            covered = scene.engine.screen_capture(max_edge=0)
-            result = scene.engine.window_focus(
-                WindowSelector(id=window.id), capture=Capture(delays_ms=[100], max_edge=0)
-            )
-            assert result.window is not None and result.window.active, result
-            [frame] = result.frames
-            path = _assert_frame(frame, 100)
-            with Image.open(covered.path) as before, Image.open(path) as after:
-                changed = _material_difference(before.crop(title), after.crop(title))
-        assert changed >= 50, (changed, title)
-        return
-    else:
-        result = _run_carrier(scene, carrier, capture)
-    assert not result.warnings, result
-    [frame] = result.frames
-    _assert_frame(frame, 0)
-    assert frame.mapping is not None, frame
-    assert frame.coverage == "full", frame
-
-
-# ── QA-CAP-012: capture options are screen_capture's ─────────────────────
-
-
-@pytest.mark.qa("QA-CAP-012")
-def test_capture_options_match_screen_capture(scene: KCalcScene) -> None:
-    engine = scene.engine
-    region = Rect(x=10, y=20, width=300, height=200)
-    cursor = Point(x=100, y=100)
-    engine.pointer_move(cursor)
-    # The button an earlier test left the pointer on fades out of its hover colour.
-    time.sleep(0.5)
-
-    burst = engine.keyboard_press(
-        "a", capture=Capture(delays_ms=[0], region=region, max_edge=100, include_cursor=True)
-    )
-    assert not burst.warnings, burst
-    [framed] = burst.frames
-    framed_path = _assert_frame(framed, 0)
-    shot = engine.screen_capture(region=region, max_edge=100, include_cursor=True)
-    bare = engine.screen_capture(region=region, max_edge=100, include_cursor=False)
-
-    for frame in (framed, shot, bare):
-        assert frame.width == 100, frame
-        assert frame.height == round(100 * region.height / region.width), frame
-        assert frame.mapping is not None, frame
-        assert frame.mapping.origin == Point(x=10, y=20), frame
-        assert frame.mapping.scale == pytest.approx(100 / 300), frame
-        assert frame.coverage == "full", frame
-    assert framed.coordinate_space == shot.coordinate_space, (framed, shot)
-
-    # Cursor drawn in both: each with-cursor image differs from the bare one near
-    # the pointer, and the burst frame equals the screen_capture image there.
-    scale = 100 / 300
-    cx = round((cursor.x - region.x) * scale)
-    cy = round((cursor.y - region.y) * scale)
-    box = (max(0, cx - 8), max(0, cy - 8), min(100, cx + 12), min(67, cy + 12))
-    with Image.open(framed_path) as a, Image.open(shot.path) as b, Image.open(bare.path) as c:
-        assert _material_difference(a.crop(box), c.crop(box)) >= 3, box
-        assert _material_difference(b.crop(box), c.crop(box)) >= 3, box
-        assert _material_difference(a, b) <= 10
-
-    # Omitted options: whole workspace, no cursor, the engine's (server's) max_edge.
-    default = engine.keyboard_press("a", capture=Capture(delays_ms=[0]))
-    [plain] = default.frames
-    plain_path = _assert_frame(plain, 0)
-    full = engine.screen_capture()
-    assert (plain.width, plain.height) == (SERVER_MAX_EDGE, 400), plain
-    assert (full.width, full.height) == (plain.width, plain.height), full
-    assert plain.mapping is not None and full.mapping is not None
-    assert plain.mapping.origin == Point(x=0, y=0), plain
-    assert plain.mapping.scale == pytest.approx(SERVER_MAX_EDGE / SCREEN_SIZE[0]), plain
-    assert plain.coverage == "full", plain
-    with Image.open(plain_path) as a, Image.open(full.path) as b:
-        assert _material_difference(a, b) <= 10
-
-
-# ── QA-CAP-013: [] = no frames ───────────────────────────────────────────
-
-
-@pytest.mark.qa("QA-CAP-013")
-def test_empty_delays_means_no_frames(scene: KCalcScene) -> None:
-    before = scene.frame_files()
-    empty = scene.engine.keyboard_press("a", capture=Capture(delays_ms=[]))
-    assert empty.frames == [], empty
-    assert empty.warnings == [], empty
-    assert "Captured" not in empty.render(), empty.render()
-    none = scene.engine.keyboard_press("a", capture=None)
-    assert none.frames == [], none
-    assert none.warnings == [], none
-    assert scene.frame_files() == before
-
-
-# ── stdio tests ──────────────────────────────────────────────────────────
-
-
-class TimedProgress(ProgressLog):
-    """ProgressLog that also stamps each notification with CLOCK_REALTIME on receipt."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.received_ns: list[int] = []
-
-    async def __call__(self, progress: float, total: float | None, message: str | None) -> None:
-        self.received_ns.append(time.clock_gettime_ns(time.CLOCK_REALTIME))
-        await super().__call__(progress, total, message)
-
-
-async def _connect(client: McpTestClient, visual: NestedVisualKWin) -> None:
-    info, _ = await client.call_structured(
-        "session_connect",
-        {"dbus_address": visual.dbus_address, "wayland_display": visual.wayland_display},
-    )
-    assert info["kind"] == "live", info
-
-
-def _probe_events(log_path: Path) -> list[dict[str, Any]]:
-    if not log_path.exists():
-        return []
-    return [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
-
-
-@pytest.mark.qa("QA-CAP-010")
-@pytest.mark.anyio
-async def test_capture_returns_frames_sorted_with_duplicates(tmp_path: Path) -> None:
-    log_path = tmp_path / "probe-events.jsonl"
-    with nested_visual_kwin() as visual:
-        async with running_mcp_server(env=visual.capture_env) as client:
-            await _connect(client, visual)
-            try:
-                await client.call_structured(
-                    "app_launch",
-                    {
-                        "command": PROBE_COMMAND,
-                        "env": {**PROBE_ENV, "KWIN_MCP_PROBE_EVENT_LOG": str(log_path)},
-                    },
-                )
-                found, _ = await client.call_structured(
-                    "element_query",
-                    {
-                        "locator": {"app": PROBE_APP, "query": "Click Target"},
-                        "wait": {"timeout_ms": 15_000},
-                    },
-                )
-                [target] = [
-                    el
-                    for el in found["elements"]
-                    if el["name"] == "Click Target" and el["rect"] is not None
+            calls = [("screen_capture", {})]
+            calls += [
+                (name, {**args, "capture": {"delays_ms": [0, 1]}}) for name, args in actions.items()
+            ]
+            for name, arguments in calls:
+                result = await client.call_result(name, arguments)
+                assert not result.is_error, (name, text_of(result))
+                structured = result.structured_content
+                assert structured is not None
+                frames = [structured] if name == "screen_capture" else structured["frames"]
+                assert len(frames) == (1 if name == "screen_capture" else 2), (name, structured)
+                assert [type(part) for part in result.content] == [
+                    TextContent,
+                    *[ImageContent] * len(frames),
                 ]
-                rect = target["rect"]
-                point = {"x": rect["x"] + rect["width"] // 2, "y": rect["y"] + rect["height"] // 2}
-                progress = TimedProgress()
-                started_ns = time.clock_gettime_ns(time.CLOCK_REALTIME)
-                structured, text = await client.call_structured(
-                    "pointer_click",
-                    {"target": point, "capture": {"delays_ms": [300, 0, 300, 1200]}},
-                    progress_callback=progress,
-                )
-                await progress.settle()
-                frames = PointerClickResult.model_validate(structured).frames
-                assert [f.delay_ms for f in frames] == [0, 300, 300, 1200], text
-                # Session files are removed by session_stop; check them while they exist.
-                paths = [_assert_frame(f, f.delay_ms or 0) for f in frames]
-                mtimes = [path.stat().st_mtime_ns for path in paths]
-
-                # Anchor check: delays run from the end of the action, not the call. A
-                # 1.5 s hold puts a call-anchored 2.5 s frame only ~1 s after the release.
-                held_ns = time.clock_gettime_ns(time.CLOCK_REALTIME)
-                held, _ = await client.call_structured(
-                    "pointer_click",
-                    {"target": point, "hold_ms": 1500, "capture": {"delays_ms": [2500]}},
-                )
-                [held_frame] = PointerClickResult.model_validate(held).frames
-                held_mtime = _assert_frame(held_frame, 2500).stat().st_mtime_ns
-            finally:
-                await client.call_structured("session_stop")
-    # The two 300 ms frames are two distinct files.
-    assert len(set(paths)) == 4, paths
-    indexes = [_frame_name(path)[0] for path in paths]
-    assert indexes == [0, 1, 2, 3], paths
-    assert "Captured 4 frames:" in text.splitlines(), text
-    assert [line.split(": ", 1)[0].strip() for line in text.splitlines() if "ms: " in line] == [
-        "0ms",
-        "300ms",
-        "300ms",
-        "1200ms",
-    ], text
-
-    # Oracle: the probe stamps every raw event with CLOCK_REALTIME; each frame's
-    # capture time is its PNG mtime (published by hard link, so scrot's write time).
-    events = _probe_events(log_path)
-    clicked = [e for e in events if started_ns <= e["real_ns"] < held_ns]
-    kinds = [e["kind"] for e in clicked if e["kind"] != "motion"]
-    assert kinds == ["button_press", "button_release"], clicked
-    last_event_ns = max(e["real_ns"] for e in clicked)
-    # Frames are captured one after another, never batched: strictly increasing,
-    # including the two 300 ms duplicates, and each frame's progress arrives in order.
-    assert all(a < b for a, b in itertools.pairwise(mtimes)), mtimes
-    assert all(a <= b for a, b in itertools.pairwise(progress.received_ns)), progress.received_ns
-    offsets_ms = [(m - last_event_ns) / 1e6 for m in mtimes]
-    # A15 timing: lower bound = requested delay - 10 %; upper bound = 3x the delay plus
-    # the backend's one-frame latency (the 0 ms frame's offset: topology observation
-    # and capture), so a drifting schedule fails without a fixed +-N ms window.
-    latency_ms = offsets_ms[0]
-    for delay, offset in zip([0, 300, 300, 1200], offsets_ms, strict=True):
-        assert offset >= 0.9 * delay, (delay, offsets_ms)
-        assert offset <= 3 * (delay + latency_ms), (delay, offsets_ms)
-    held_events = [e for e in events if e["real_ns"] >= held_ns]
-    held_kinds = [e["kind"] for e in held_events if e["kind"] != "motion"]
-    assert held_kinds == ["button_press", "button_release"], held_events
-    press_ns, release_ns = (e["real_ns"] for e in held_events if e["kind"] != "motion")
-    assert (release_ns - press_ns) / 1e6 >= 0.9 * 1500, held_events
-    assert (held_mtime - release_ns) / 1e6 >= 0.9 * 2500, (held_mtime, release_ns)
-
-    frame_messages = [m for _, _, m in progress.events if m and PROGRESS_FRAME.match(m)]
-    assert frame_messages == [
-        "Frame 1/4 at 0ms",
-        "Frame 2/4 at 300ms",
-        "Frame 3/4 at 300ms",
-        "Frame 4/4 at 1200ms",
-    ], progress.events
-
-
-@pytest.mark.qa("QA-CAP-011")
-@pytest.mark.slow
-@pytest.mark.timeout(600)
-@pytest.mark.anyio
-async def test_large_burst_no_cap() -> None:
-    delays = list(range(51))
-    with nested_visual_kwin() as visual:
-        async with running_mcp_server(env=visual.capture_env) as client:
-            await _connect(client, visual)
-            try:
-                progress = ProgressLog()
-                structured, text = await client.call_structured(
-                    "keyboard_press",
-                    {"keys": "a", "capture": {"delays_ms": delays}},
-                    progress_callback=progress,
-                )
-                await progress.settle()
-                started = time.monotonic()
-                late, _ = await client.call_structured(
-                    "keyboard_press", {"keys": "a", "capture": {"delays_ms": [40_000]}}
-                )
-                elapsed = time.monotonic() - started
-                late_files = [Path(f["path"]).is_file() for f in late["frames"]]
-                burst_files = [Path(f["path"]).is_file() for f in structured["frames"]]
-            finally:
-                await client.call_structured("session_stop")
-    frames = structured["frames"]
-    assert [f["delay_ms"] for f in frames] == delays, text
-    assert len({f["path"] for f in frames}) == 51
-    assert "Captured 51 frames:" in text.splitlines(), text
-    messages = [m for _, _, m in progress.events]
-    assert messages == [f"Frame {i + 1}/51 at {d}ms" for i, d in enumerate(delays)], messages
-    assert progress.values == sorted(progress.values), progress.values
-    assert all(total == 51 for _, total, _ in progress.events), progress.events
-    [late_frame] = late["frames"]
-    assert late_frame["delay_ms"] == 40_000, late
-    assert late_files == [True], late
-    assert burst_files == [True] * 51
-    assert elapsed >= 36.0, elapsed
-
-
-@pytest.mark.qa("QA-CAP-017")
-@pytest.mark.anyio
-async def test_negative_and_huge_delays() -> None:
-    with nested_visual_kwin() as visual:
-        async with running_mcp_server(env=visual.capture_env) as client:
-            await _connect(client, visual)
-            try:
-                # SPEC-GAP-10 pin: a negative delay is clamped to 0, not rejected.
-                negative, text = await client.call_structured(
-                    "keyboard_press", {"keys": "a", "capture": {"delays_ms": [-100]}}
-                )
-                timings: dict[str, float] = {}
-
-                async def burst() -> None:
-                    start = time.monotonic()
-                    held, _ = await client.call_structured(
-                        "keyboard_press", {"keys": "a", "capture": {"delays_ms": [3000]}}
+                assert text_of(result) == render_structured(name, structured)
+                files = [Path(frame["path"]).read_bytes() for frame in frames]
+                assert images(result) == files, name
+                if name in {"pointer_hold", "keyboard_hold"}:
+                    await client.call_structured(
+                        name, {**arguments, "phase": "release", "capture": None}
                     )
-                    timings["burst"] = time.monotonic() - start
-                    timings["frames"] = len(held["frames"])
+            assert len(user.requests) == 1
 
-                async def info() -> None:
-                    await anyio.sleep(0.05)
-                    start = time.monotonic()
-                    await client.call_structured("session_info")
-                    timings["info"] = time.monotonic() - start
+            failed = await client.call_result(
+                "window_focus", {"window": {"id": "none"}, "capture": {"delays_ms": [0]}}
+            )
+            assert failed.is_error and images(failed) == []
+            await client.call_structured("session_stop")
 
-                async with anyio.create_task_group() as group:
-                    group.start_soon(burst)
-                    group.start_soon(info)
-            finally:
-                await client.call_structured("session_stop")
-    [frame] = negative["frames"]
-    assert frame["delay_ms"] == 0, negative
-    assert _frame_name(Path(frame["path"])) == (0, 0), frame
-    assert negative["warnings"] == [], negative
-    assert "  0ms: " in text, text
-    assert timings["frames"] == 1, timings
-    assert timings["burst"] >= 2.7, timings
-    # A15: the stated 2.9 s lower bound minus 10 %.
-    assert timings["info"] >= 0.9 * 2.9, timings
+
+def _resources(process: int) -> tuple[int, int]:
+    root = Path(f"/proc/{process}")
+    return len(os.listdir(root / "task")), len(os.listdir(root / "fd"))
+
+
+@pytest.mark.qa("QA-CAP-005")
+@pytest.mark.qa("QA-CAP-014")
+def test_a_failed_capture_names_each_attempt_and_keeps_the_action(
+    engine: AutomationEngine, tmp_path: Path
+) -> None:
+    probe = start_probe_session(engine, tmp_path)
+    session = engine.session_info().session
+    assert session is not None and engine._server is not None
+    with screenshot_provider_unavailable(probe.dbus_address):
+        for attempt in (1, 2):
+            with pytest.raises(RuntimeError) as failed:
+                engine.screen_capture()
+            assert re.match(
+                r"Screenshot capture failed: ScreenShot2 \(.+\); Spectacle \(spectacle ",
+                str(failed.value),
+            ), failed.value
+
+            pressed = engine.keyboard_press("a", capture=Capture(delays_ms=[0, 1]))
+            assert pressed.frames == []
+            [warning] = pressed.warnings
+            assert warning.startswith(
+                "frame capture failed after the action: Frame burst capture failed: ScreenShot2 ("
+            )
+            assert f"\nWarning: {warning}" in pressed.render()
+            wait_for_entry(probe, "a" * attempt)
+            if attempt == 1:
+                threads, files = _resources(engine._server.pid)
+        after = _resources(engine._server.pid)
+    # The press was sent once each time, although its frames failed.
+    assert entry_text(probe) == "aa"
+    assert after[0] <= threads and after[1] <= files, (threads, files, after)
+    assert list(Path(session.artifacts_dir).rglob("*.png")) == []
+
+
+@pytest.mark.slow
+@pytest.mark.qa("QA-CAP-005")
+def test_a_stuck_spectacle_is_killed_at_the_deadline_of_the_layout(
+    engine: AutomationEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spectacle = tmp_path / "spectacle"
+    spectacle.write_text(f"#!/bin/sh\necho $$ >> {tmp_path / 'pids'}\nexec sleep 3600\n")
+    spectacle.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    info = engine.session_start(screen_width=SCREEN[0], screen_height=SCREEN[1])
+    with screenshot_provider_unavailable(info.dbus_address):
+        started = time.monotonic()
+        with pytest.raises(RuntimeError) as failed:
+            engine.screen_capture()
+        elapsed = time.monotonic() - started
+    found = re.search(r"Spectacle \(spectacle timed out after ([\d.]+)s", str(failed.value))
+    assert found is not None, failed.value
+    # A healthy capture under emulation took 11.3 s.
+    assert 12 < float(found[1]) <= elapsed <= float(found[1]) + 10, elapsed
+    [pid] = (tmp_path / "pids").read_text().split()
+    assert not Path(f"/proc/{pid}").exists()

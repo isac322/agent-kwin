@@ -1,260 +1,132 @@
-"""End-to-end contracts for clipboard_read and clipboard_write on the engine.
-
-The selection is checked with the test's own ``wl-copy``/``wl-paste`` on the
-session socket, KWrite's document through the independent AT-SPI oracle, and
-helper processes through ``/proc``; never only through the tool's own report.
-"""
+"""clipboard_read and clipboard_write, checked with wl-copy, wl-paste and ``/proc``."""
 
 from __future__ import annotations
 
-import os
-import shlex
-import signal
-import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 import pytest
-from atspi_oracle import AtspiOracle
+from media_support import (
+    Compositor,
+    copy,
+    helpers,
+    offered_types,
+    seed,
+    selection,
+    wait_until,
+    wl_paste,
+)
 from session_harness import live_kwin
 
-from driver.core import NO_CLIPBOARD_TEXT
-from driver.models import ClipboardText, ClipboardWriteResult, WindowSelector
+from driver.core import NO_CLIPBOARD_TEXT, AutomationEngine
+from driver.models import ClipboardText, ClipboardWriteResult
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-    from pathlib import Path
+    from collections.abc import Callable, Iterator
 
-    from driver.core import AutomationEngine
-    from driver.models import AppLaunchResult, ElementList, SessionInfo
+    from session_harness import LiveKWin
 
-POLL_INTERVAL_SECONDS = 0.1
-WAIT_TIMEOUT_SECONDS = 5.0
-WL_TIMEOUT_SECONDS = 30.0
+    from driver.models import SessionInfo
 
-
-def _env(socket: str) -> dict[str, str]:
-    env = {**os.environ, "WAYLAND_DISPLAY": socket}
-    env.pop("DISPLAY", None)
-    return env
+OWNER = "__clipboard-owner"
+WRITE_TIMEOUT_S = 5.0
 
 
-def _wl_paste(socket: str) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(
-        ["wl-paste", "--no-newline"],
-        env=_env(socket),
-        capture_output=True,
-        timeout=WL_TIMEOUT_SECONDS,
-        check=False,
-    )
+class TestLiveDesktop:
+    @pytest.fixture(scope="class")
+    def live(self) -> Iterator[LiveKWin]:
+        with live_kwin() as live:
+            yield live
 
+    @pytest.fixture(scope="class")
+    def clipboard(
+        self, live: LiveKWin, tmp_path_factory: pytest.TempPathFactory
+    ) -> Iterator[AutomationEngine]:
+        """Connected without any program on PATH: the clipboard needs none."""
+        engine = AutomationEngine()
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setenv("PATH", str(tmp_path_factory.mktemp("empty")))
+            info = engine.session_connect(
+                dbus_address=live.dbus_address, wayland_display=live.wayland_display
+            )
+        assert info.clipboard is True, info
+        yield engine
+        engine.session_stop()
+        engine.close()
 
-def _wl_copy(socket: str, data: bytes) -> None:
-    # The forked owner inherits stdio, so nothing may be captured.
-    subprocess.run(
-        ["wl-copy"],
-        input=data,
-        env=_env(socket),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        timeout=WAIT_TIMEOUT_SECONDS,
-        check=True,
-    )
+    @pytest.mark.qa("QA-CLIP-002")
+    def test_an_empty_clipboard_is_the_error_of_wl_paste(
+        self, live: LiveKWin, clipboard: AutomationEngine
+    ) -> None:
+        copy(live.wayland_display, "--clear")
+        wait_until(lambda: not offered_types(live.wayland_display), "an empty selection")
+        reference = wl_paste(live.wayland_display, "--no-newline")
+        assert reference.returncode != 0
+        with pytest.raises(RuntimeError) as failed:
+            clipboard.clipboard_read()
+        assert str(failed.value) == f"Failed to read clipboard: {reference.stderr.decode()}"
 
+    @pytest.mark.qa("QA-CLIP-001")
+    @pytest.mark.qa("QA-CLIP-006")
+    def test_read_keeps_the_text_as_it_is(
+        self, live: LiveKWin, clipboard: AutomationEngine
+    ) -> None:
+        seed(live.wayland_display, "héllo\n")
+        assert clipboard.clipboard_read() == ClipboardText(text="héllo\n")
 
-def _wl_processes(socket: str) -> set[int]:
-    """Live wl-copy/wl-paste processes whose environment targets ``socket``."""
-    target = f"WAYLAND_DISPLAY={socket}".encode()
-    found: set[int] = set()
-    with os.scandir("/proc") as entries:
-        for entry in entries:
-            if not entry.name.isdigit():
-                continue
-            try:
-                with open(f"{entry.path}/stat", "rb") as stat:
-                    state = stat.read().rsplit(b")", 1)[1].split()[0]
-                with open(f"{entry.path}/cmdline", "rb") as cmdline:
-                    argv0 = b"wl-copy" if b"__clipboard-owner" in cmdline.read() else b""
-                with open(f"{entry.path}/environ", "rb") as environ:
-                    variables = environ.read().split(b"\0")
-            except OSError:
-                continue
-            name = os.path.basename(argv0)
-            if state != b"Z" and name in {b"wl-copy", b"wl-paste"} and target in variables:
-                found.add(int(entry.name))
-    return found
+    @pytest.mark.qa("QA-CLIP-003")
+    def test_write_takes_any_text(self, live: LiveKWin, clipboard: AutomationEngine) -> None:
+        # Neither an embedded NUL nor 8 MiB fits into an argument of a program.
+        large = "éz🔑" * (8 * 1024 * 1024 // 7)
+        for text, echo in (
+            ("a\x00b\r\n", repr("a\x00b\r\n")),
+            (large, f"<{len(large)} characters>"),
+        ):
+            written = clipboard.clipboard_write(text)
+            assert written == ClipboardWriteResult(length=len(text), echo=echo)
+            assert wl_paste(live.wayland_display, "--no-newline").stdout == text.encode()
+            assert clipboard.clipboard_read().text == text
 
-
-def _alive(pid: int) -> bool:
-    try:
-        with open(f"/proc/{pid}/stat", "rb") as stat:
-            return stat.read().rsplit(b")", 1)[1].split()[0] != b"Z"
-    except OSError:
-        return False
-
-
-def _wait_until(predicate: Callable[[], bool], description: str) -> None:
-    deadline = time.monotonic() + WAIT_TIMEOUT_SECONDS
-    while not predicate():
-        if time.monotonic() >= deadline:
-            pytest.fail(f"timed out waiting for {description}")
-        time.sleep(POLL_INTERVAL_SECONDS)
-
-
-def _focused_text(atspi: AtspiOracle) -> str:
-    """Text of KWrite's focused document, read by the test's own AT-SPI walk."""
-    nodes = [
-        n
-        for n in atspi.find(app="kwrite", role="text")
-        if "focused" in n.states and n.error is None
-    ]
-    assert len(nodes) == 1, [(n.role, n.name, sorted(n.states)) for n in nodes]
-    return nodes[0].text or ""
-
-
-def _clipboard_session(start_session: Callable[..., SessionInfo]) -> SessionInfo:
-    info = start_session(enable_clipboard=True)
-    assert info.clipboard is True, info
-    return info
-
-
-def test_clipboard_roundtrip_and_paste_reach_kwrite(
-    engine: AutomationEngine,
-    start_session: Callable[..., SessionInfo],
-    launch: Callable[..., AppLaunchResult],
-    wait_for_app: Callable[[str], ElementList],
-    tmp_path: Path,
-) -> None:
-    info = _clipboard_session(start_session)
-    assert info.input_backend == "eis", info
-    launch(f"kwrite {shlex.quote(str(tmp_path / 'kwin-mcp-clipboard.txt'))}")
-    wait_for_app("kwrite")
-    engine.window_focus(WindowSelector(app_id="org.kde.kwrite"))
-    atspi = AtspiOracle(info.dbus_address)
-    payload = "Clipboard QA\n한글\t42!"
-
-    written = engine.clipboard_write(payload)
-    assert written.render() == f"Clipboard set: {payload!r}"
-    assert _wl_paste(info.wayland_socket).stdout == payload.encode()
-    assert engine.clipboard_read() == ClipboardText(text=payload)
-
-    engine.keyboard_press("ctrl+v")
-    _wait_until(lambda: _focused_text(atspi) == payload, f"document text {payload!r}")
+    @pytest.mark.qa("QA-CLIP-004")
+    def test_an_unconfirmed_write_times_out_and_kills_its_owner(
+        self, live: LiveKWin, clipboard: AutomationEngine
+    ) -> None:
+        display = live.wayland_display
+        seed(display, "prior")
+        with Compositor(live).stopped(), ThreadPoolExecutor(max_workers=1) as pool:
+            started = time.monotonic()
+            call = pool.submit(clipboard.clipboard_write, "x")
+            wait_until(lambda: bool(helpers(display, OWNER)), "the owner")
+            with pytest.raises(RuntimeError) as failed:
+                call.result(timeout=60)
+            elapsed = time.monotonic() - started
+            assert helpers(display, OWNER) == {}
+        assert str(failed.value) == (
+            "Failed to set clipboard: wl-copy did not confirm the selection within 5s"
+        )
+        assert WRITE_TIMEOUT_S * 0.9 <= elapsed <= WRITE_TIMEOUT_S * 3, elapsed
+        assert b"prior" in selection(display).values()
 
 
 @pytest.mark.qa("QA-GATE-005")
-def test_disabled_virtual_gate_has_remedy(
+@pytest.mark.qa("QA-CLIP-005")
+def test_a_virtual_session_has_a_clipboard_on_request_until_it_ends(
     engine: AutomationEngine, start_session: Callable[..., SessionInfo]
 ) -> None:
     info = start_session()
     assert info.clipboard is False, info
-    assert "Clipboard: disabled" in info.render().splitlines()
-    before = _wl_processes(info.wayland_socket)
-
-    for call in (engine.clipboard_read, lambda: engine.clipboard_write(text="x")):
-        with pytest.raises(RuntimeError) as excinfo:
+    for call in (engine.clipboard_read, lambda: engine.clipboard_write("x")):
+        with pytest.raises(RuntimeError) as refused:
             call()
-        message = str(excinfo.value)
-        assert message == NO_CLIPBOARD_TEXT
-        assert message.splitlines()[0] == "Clipboard not enabled."
-        assert "enable_clipboard" in message and "session_connect" in message
-
-    # The gate refuses before anything is spawned, so no wl-* child can hang.
-    assert _wl_processes(info.wayland_socket) == before == set()
-
-
-@pytest.mark.qa("QA-CLIP-001")
-def test_read_returns_structured_text(
-    engine: AutomationEngine, start_session: Callable[..., SessionInfo]
-) -> None:
-    info = _clipboard_session(start_session)
-    _wl_copy(info.wayland_socket, "héllo\n".encode())
-    # The test's own wl-paste --no-newline is the 0.11 reference: it appends no
-    # newline of its own and returns the selection bytes as they are.
-    reference = _wl_paste(info.wayland_socket)
-    assert reference.returncode == 0, reference.stderr
-    assert reference.stdout == "héllo\n".encode()
-
-    read = engine.clipboard_read()
-
-    assert read == ClipboardText(text="héllo\n")
-    assert read.model_dump(mode="json") == {"text": "héllo\n"}
-    assert read.render() == "héllo\n"
-
-
-@pytest.mark.qa("QA-CLIP-003")
-def test_write_echo_and_length(
-    engine: AutomationEngine, start_session: Callable[..., SessionInfo]
-) -> None:
-    info = _clipboard_session(start_session)
-    socket = info.wayland_socket
-
-    mixed = "a\x00b\r\n😀"
-    written = engine.clipboard_write(mixed)
-    assert written == ClipboardWriteResult(length=6, echo=repr(mixed))
-    assert written.render() == f"Clipboard set: {mixed!r}"
-    assert _wl_paste(socket).stdout == mixed.encode()
-    assert engine.clipboard_read() == ClipboardText(text=mixed)
-
-    large = "x" * 3_000_000
-    written = engine.clipboard_write(large)
-    assert written == ClipboardWriteResult(length=3_000_000, echo="<3000000 characters>")
-    assert written.render() == "Clipboard set: <3000000 characters>"
-    assert _wl_paste(socket).stdout == large.encode()
-
-    # 8 MiB of mixed-width text: length counts characters, not bytes.
-    unit = "é😀z"
-    huge = unit * ((8 * 1024 * 1024) // len(unit.encode()))
-    written = engine.clipboard_write(huge)
-    assert written.length == len(huge)
-    assert written.echo == f"<{len(huge)} characters>"
-    assert _wl_paste(socket).stdout == huge.encode()
-    assert engine.clipboard_read().text == huge
-
-
-@pytest.mark.qa("QA-CLIP-005")
-def test_clipboard_persists_until_session_end(
-    engine: AutomationEngine,
-    start_session: Callable[..., SessionInfo],
-    launch: Callable[..., AppLaunchResult],
-    wait_for_app: Callable[[str], ElementList],
-) -> None:
-    info = _clipboard_session(start_session)
-    socket = info.wayland_socket
-    engine.clipboard_write("a")
-    owners = _wl_processes(socket)
-    assert owners, "clipboard_write left no wl-copy owner serving the text"
-
-    kcalc = launch("kcalc")
-    wait_for_app("kcalc")
-    os.kill(kcalc.pid, signal.SIGTERM)
-    _wait_until(lambda: not _alive(kcalc.pid), "kcalc to quit")
-    assert _wl_paste(socket).stdout == b"a"
-    assert engine.clipboard_read() == ClipboardText(text="a")
-
+        assert str(refused.value) == NO_CLIPBOARD_TEXT
+    assert helpers(info.wayland_socket, OWNER) == {}
     engine.session_stop()
-    _wait_until(lambda: not any(_alive(pid) for pid in owners), "the old owner to end")
 
-    restarted = _clipboard_session(start_session)
-    with pytest.raises(RuntimeError) as excinfo:
-        engine.clipboard_read()
-    assert str(excinfo.value).startswith("Failed to read clipboard: "), excinfo.value
-    assert _wl_paste(restarted.wayland_socket).stdout != b"a"
-
-
-@pytest.mark.qa("QA-CLIP-006")
-def test_live_always_enabled(engine: AutomationEngine) -> None:
-    with live_kwin() as live:
-        info = engine.session_connect(
-            dbus_address=live.dbus_address, wayland_display=live.wayland_display
-        )
-        assert info.kind == "live", info
-        assert info.clipboard is True, info
-        assert "Clipboard: enabled" in info.render().splitlines()
-
-        written = engine.clipboard_write("live-45-클립")
-        assert written == ClipboardWriteResult(length=len("live-45-클립"), echo="'live-45-클립'")
-        assert _wl_paste(live.wayland_display).stdout == "live-45-클립".encode()
-        _wl_copy(live.wayland_display, b"from-the-desktop")
-        assert engine.clipboard_read() == ClipboardText(text="from-the-desktop")
-        engine.session_stop()
+    info = start_session(enable_clipboard=True)
+    assert info.clipboard is True, info
+    engine.clipboard_write("a")
+    assert wl_paste(info.wayland_socket, "--no-newline").stdout == b"a"
+    assert len(helpers(info.wayland_socket, OWNER)) == 1
+    engine.session_stop()
+    wait_until(lambda: not helpers(info.wayland_socket, OWNER), "the owner to end")

@@ -21,6 +21,8 @@ REQUIRE_ENV: Final = "KWIN_MCP_E2E_REQUIRE"
 HOST_FUSE_SKIP_PREFIX: Final = "the container cannot mount FUSE filesystems"
 # KWin renders a virtual session without a GPU from 6.8 on, and then needs /dev/udmabuf.
 CAPTURE_SKIP_PREFIX: Final = "known KWin limit: no screen capture of a virtual session"
+# From 6.8 on, KWin has X11 windows as outputs only on an X server with DRI3, which Xvfb lacks.
+NESTED_X11_SKIP_PREFIX: Final = "known KWin limit: no X11 windowed outputs without DRI3"
 SCREENCAST_SKIP_PREFIX: Final = "known KWin limit: no screencast without OpenGL"
 
 # The only skip reasons allowed when KWIN_MCP_E2E_STRICT_SKIPS=1. A skip reason
@@ -29,6 +31,7 @@ SCREENCAST_SKIP_PREFIX: Final = "known KWin limit: no screencast without OpenGL"
 KNOWN_LIMIT_PREFIXES: Final[tuple[str, ...]] = (
     CAPTURE_SKIP_PREFIX,
     HOST_FUSE_SKIP_PREFIX,
+    NESTED_X11_SKIP_PREFIX,
     SCREENCAST_SKIP_PREFIX,
     # Directory-permission cases cannot fail as root.
     "root ignores directory permissions",

@@ -1210,7 +1210,180 @@ fn normalize_x11(
 }
 
 #[cfg(test)]
+pub(crate) mod fake {
+    use std::os::fd::AsFd;
+    use std::sync::{Arc, Mutex, mpsc};
+
+    use futures_util::StreamExt;
+    use serde_json::json;
+    use zbus::MessageStream;
+    use zbus::message::Type;
+
+    use super::*;
+    use crate::bus::test_bus::PrivateBus;
+
+    const TIMEOUT: Duration = Duration::from_secs(10);
+
+    /// How the fake answers one ScreenShot2 request.
+    pub(crate) enum Shot {
+        /// The workspace as last reported, see [`pixel_at`].
+        Workspace,
+        /// The same, stated to be at another scale.
+        Scaled(f64),
+        /// The same, and a copy of the pipe stays open.
+        PipeHeld,
+        Refused,
+    }
+
+    /// One ScreenShot2 request.
+    #[derive(Debug, Clone, Copy)]
+    pub(crate) struct Request {
+        pub(crate) at: Instant,
+        pub(crate) include_cursor: bool,
+    }
+
+    /// A KWin that reports its outputs and answers ScreenShot2, on a bus of its own.
+    pub(crate) struct FakeScreen {
+        bus: PrivateBus,
+        requests: Arc<Mutex<Vec<Request>>>,
+    }
+
+    /// The pixel [`Shot::Workspace`] has at `(x, y)` of the image.
+    pub(crate) fn pixel_at(x: usize, y: usize) -> [u8; 4] {
+        [x as u8, y as u8, (x / 256 + y / 256 * 16) as u8, 255]
+    }
+
+    impl FakeScreen {
+        /// `layout` and `shot` get the number of the query or request, from 1.
+        pub(crate) fn start(
+            layout: impl FnMut(usize) -> WorkspaceTopology + Send + 'static,
+            shot: impl FnMut(usize) -> Shot + Send + 'static,
+        ) -> Self {
+            let bus = PrivateBus::start();
+            let requests = Arc::new(Mutex::new(Vec::new()));
+            let (sender, ready) = mpsc::channel();
+            let (address, log) = (bus.address.clone(), requests.clone());
+            thread::spawn(move || serve(&address, &log, &sender, layout, shot));
+            ready.recv_timeout(TIMEOUT).expect("the fake KWin starts");
+            Self { bus, requests }
+        }
+
+        pub(crate) fn address(&self) -> &str {
+            &self.bus.address
+        }
+
+        pub(crate) fn requests(&self) -> Vec<Request> {
+            self.requests.lock().expect("no panic").clone()
+        }
+    }
+
+    fn report(topology: &WorkspaceTopology) -> String {
+        let screens: Vec<_> = topology
+            .outputs
+            .iter()
+            .map(|o| json!({"name": o.name, "scale": o.scale, "geometry": [o.x, o.y, o.width, o.height]}))
+            .collect();
+        let (x, y, width, height) = topology.virtual_rect;
+        json!({"screens": screens, "virtual": [x, y, width, height]}).to_string()
+    }
+
+    fn serve(
+        address: &str,
+        requests: &Mutex<Vec<Request>>,
+        ready: &mpsc::Sender<()>,
+        mut layout: impl FnMut(usize) -> WorkspaceTopology,
+        mut shot: impl FnMut(usize) -> Shot,
+    ) {
+        let bus = Bus::connect(address, TIMEOUT).expect("connect the fake KWin");
+        let connection = bus.connection();
+        let mut calls = MessageStream::from(connection);
+        let dbus = "org.freedesktop.DBus";
+        let name = ("org.kde.KWin", 4_u32);
+        bus.call(dbus, "/org/freedesktop/DBus", dbus, "RequestName", &name, TIMEOUT)
+            .expect("own the name");
+        ready.send(()).expect("the test waits");
+        // Ends with an error when the test stops the bus.
+        let _ = bus.block_on(Duration::from_secs(600), async {
+            let sink = Regex::new(r#"callDBus\("([^"]+)", "([^"]+)""#).expect("a valid pattern");
+            let (mut source, mut queries) = (String::new(), 0);
+            let (mut width, mut height) = (0, 0);
+            let mut held = Vec::new();
+            while let Some(message) = calls.next().await {
+                let message = message?;
+                if message.message_type() != Type::MethodCall {
+                    continue;
+                }
+                let header = message.header();
+                match header.member().expect("calls have a member").as_str() {
+                    "loadScript" => {
+                        let path: String = message.body().deserialize()?;
+                        source = fs::read_to_string(path).expect("a readable script");
+                        assert!(source.contains("workspace.screens"), "not a query for outputs");
+                        connection.reply(&header, &0_i32).await?;
+                    }
+                    "start" => {
+                        connection.reply(&header, &()).await?;
+                        queries += 1;
+                        let topology = layout(queries);
+                        (width, height) = (topology.virtual_rect.2, topology.virtual_rect.3);
+                        let endpoint = sink.captures(&source).expect("a report");
+                        let (name, path) = (&endpoint[1], &endpoint[2]);
+                        let payload = report(&topology);
+                        connection
+                            .call_method(Some(name), path, Some(name), "Report", &payload)
+                            .await?;
+                    }
+                    "CaptureWorkspace" => {
+                        let at = Instant::now();
+                        let body = message.body();
+                        let (options, fd): (HashMap<&str, Variant<'_>>, Fd<'_>) =
+                            body.deserialize()?;
+                        let include_cursor =
+                            matches!(options.get("include-cursor"), Some(Variant::Bool(true)));
+                        let number = {
+                            let mut requests = requests.lock().expect("no panic");
+                            requests.push(Request { at, include_cursor });
+                            requests.len()
+                        };
+                        let shot = shot(number);
+                        if matches!(shot, Shot::Refused) {
+                            let error = "org.kde.KWin.ScreenShot2.Error.Cancelled";
+                            connection.reply_error(&header, error, &"refused").await?;
+                            continue;
+                        }
+                        let mut pipe = File::from(fd.as_fd().try_clone_to_owned().expect("a pipe"));
+                        if matches!(shot, Shot::PipeHeld) {
+                            held.push(pipe.try_clone().expect("a copy"));
+                        }
+                        let mut data = Vec::with_capacity((width * height * 4) as usize);
+                        for y in 0..height as usize {
+                            for x in 0..width as usize {
+                                let [red, green, blue, alpha] = pixel_at(x, y);
+                                data.extend([blue, green, red, alpha]);
+                            }
+                        }
+                        pipe.write_all(&data).expect("the client reads");
+                        let scale = if let Shot::Scaled(scale) = shot { scale } else { 1.0 };
+                        let reply = HashMap::from([
+                            ("width", Variant::from(width as u32)),
+                            ("height", Variant::from(height as u32)),
+                            ("stride", Variant::from(width as u32 * 4)),
+                            ("format", Variant::from(4_u32)),
+                            ("scale", Variant::from(scale)),
+                        ]);
+                        connection.reply(&header, &reply).await?;
+                    }
+                    _ => connection.reply(&header, &true).await?,
+                }
+            }
+            Ok(())
+        });
+    }
+}
+
+#[cfg(test)]
 mod tests {
+    use super::fake::{FakeScreen, Shot, pixel_at};
     use super::*;
     use crate::models::Coverage;
 
@@ -1852,5 +2025,214 @@ mod tests {
         assert_eq!((frame.mapping, frame.delay_ms), (None, None));
         assert_eq!((frame.width, frame.height), (20, 10));
         assert!(frame.coordinate_space.starts_with("Coordinate space: unavailable (moved)"));
+    }
+
+    // ── Against a scripted KWin ─────────────────────────────────────────
+
+    fn workspace(outputs: Vec<OutputGeometry>) -> WorkspaceTopology {
+        WorkspaceTopology::new(outputs, None).unwrap()
+    }
+
+    fn small() -> WorkspaceTopology {
+        workspace(vec![output("Virtual-0", 0.0, 64.0, 48.0)])
+    }
+
+    fn session_on(kwin: &FakeScreen, directory: &Path) -> RunningInfo {
+        RunningInfo {
+            dbus_address: kwin.address().to_owned(),
+            wayland_socket: "/nonexistent/wayland-0".to_owned(),
+            screenshot_dir: directory.to_owned(),
+            ..RunningInfo::default()
+        }
+    }
+
+    #[test]
+    fn a_burst_runs_from_one_start_in_order_with_duplicates() {
+        let kwin = FakeScreen::start(|_| small(), |_| Shot::Workspace);
+        let directory = tempfile::tempdir().unwrap();
+        let info = session_on(&kwin, directory.path());
+        let messages = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = messages.clone();
+        let report: progress::ReportFn = Box::new(move |value, total, message| {
+            log.lock().unwrap().push((value, total, message.unwrap().to_owned()));
+        });
+        let started = Instant::now();
+        let frames = progress::scope(report, || {
+            capture_frame_burst(&info, &[600, -100, 300, 300], true, None, 0).unwrap()
+        });
+
+        assert_eq!(frames.iter().map(|frame| frame.0).collect::<Vec<_>>(), [0, 300, 300, 600]);
+        let expected: Vec<_> = [0, 300, 300, 600]
+            .iter()
+            .zip(1..)
+            .map(|(at, n)| (f64::from(n), Some(4.0), format!("Frame {n}/4 at {at}ms")))
+            .collect();
+        assert_eq!(*messages.lock().unwrap(), expected);
+        assert_eq!(names(directory.path()).len(), 4);
+        let requests = kwin.requests();
+        assert!(requests.iter().all(|request| request.include_cursor));
+        let times: Vec<_> = requests.iter().map(|r| (r.at - started).as_millis()).collect();
+        assert!(times[1] >= 300 && times[3] >= 600, "{times:?}");
+        // Delays that add up would put the last frame at 1200 ms.
+        assert!(times[3] < 1200, "{times:?}");
+    }
+
+    #[test]
+    fn a_burst_has_no_cap() {
+        let kwin = FakeScreen::start(|_| small(), |_| Shot::Workspace);
+        let directory = tempfile::tempdir().unwrap();
+        let info = session_on(&kwin, directory.path());
+        let delays: Vec<i64> = (0..51).collect();
+        let frames = capture_frame_burst(&info, &delays, false, None, 0).unwrap();
+        assert_eq!(frames.iter().map(|frame| frame.0).collect::<Vec<_>>(), delays);
+        assert_eq!(names(directory.path()).len(), 51);
+        // An hour is accepted as well.
+        assert!(check_sleep(Duration::from_secs(3600)).is_ok());
+    }
+
+    #[test]
+    fn a_layout_change_withdraws_the_mapping_of_that_frame_only() {
+        // Each frame is enclosed by two layout queries; the second frame's differ.
+        let rescaled = || workspace(vec![output("Virtual-0", 0.0, 51.0, 38.0)]);
+        let layout = move |query| if query < 4 { small() } else { rescaled() };
+        let kwin = FakeScreen::start(layout, |_| Shot::Workspace);
+        let directory = tempfile::tempdir().unwrap();
+        let info = session_on(&kwin, directory.path());
+        let frames = capture_frame_burst(&info, &[0, 1], false, None, 0).unwrap();
+        assert_eq!(frames[0].2.size, Some((64, 48)));
+        assert_eq!((frames[1].2.origin, frames[1].2.size), (None, None));
+        assert_eq!(
+            frames[1].2.describe(),
+            format!("Coordinate space: unavailable ({TOPOLOGY_CHANGED}); backend screenshot2")
+        );
+        assert_eq!(load_png(&frames[1].1).unwrap().size(), (64, 48));
+        assert_eq!(kwin.requests().len(), 2, "a burst frame is never captured again");
+    }
+
+    #[test]
+    fn a_frame_is_used_although_its_pipe_stays_open() {
+        let kwin = FakeScreen::start(|_| small(), |_| Shot::PipeHeld);
+        let directory = tempfile::tempdir().unwrap();
+        let info = session_on(&kwin, directory.path());
+        let (path, _) = capture_screenshot(&info, false).unwrap();
+        let image = load_png(&path).unwrap();
+        assert_eq!((image.size(), pixel(&image, 63, 47)), ((64, 48), pixel_at(63, 47)));
+    }
+
+    #[test]
+    fn the_gap_beside_a_shorter_output_is_transparent() {
+        let uneven = || {
+            workspace(vec![output("left", 0.0, 100.0, 80.0), output("right", 100.0, 100.0, 56.0)])
+        };
+        let kwin = FakeScreen::start(move |_| uneven(), |_| Shot::Workspace);
+        let directory = tempfile::tempdir().unwrap();
+        let info = session_on(&kwin, directory.path());
+        let (path, mapping) = capture_screenshot(&info, false).unwrap();
+        let burst = capture_frame_burst(&info, &[0], false, None, 0).unwrap();
+        for (path, mapping) in [(&path, &mapping), (&burst[0].1, &burst[0].2)] {
+            // Every output was captured whole.
+            assert_eq!(mapping.coverage, Coverage::Full);
+            assert_eq!((mapping.origin, mapping.size), (Some((0, 0)), Some((200, 80))));
+            let image = load_png(path).unwrap();
+            for (x, y) in [(0, 0), (99, 79), (100, 55), (199, 55)] {
+                assert_eq!(pixel(&image, x, y), pixel_at(x, y), "({x}, {y})");
+            }
+            for (x, y) in [(100, 56), (199, 56), (100, 79), (199, 79)] {
+                assert_eq!(pixel(&image, x, y), CLEAR, "({x}, {y})");
+            }
+        }
+    }
+
+    /// A Spectacle that logs its arguments, then prints `version` or runs `capture`.
+    fn stub_spectacle(directory: &Path, version: &str, capture: &str) -> PathBuf {
+        let (program, log) = (directory.join("spectacle"), directory.join("calls"));
+        let script = format!(
+            "#!/bin/sh\necho \"$@\" >> '{}'\n\
+             if [ \"$1\" = --version ]; then echo 'spectacle {version}'; exit; fi\n{capture}\n",
+            log.display()
+        );
+        // Written by a child, because a concurrent test's child could inherit our descriptor,
+        // and a program that is open for writing cannot be executed.
+        let written = Command::new("sh")
+            .args(["-c", "printf %s \"$1\" > \"$2\" && chmod +x \"$2\"", "sh", &script])
+            .arg(&program)
+            .status();
+        assert!(written.unwrap().success());
+        program
+    }
+
+    fn calls(directory: &Path) -> Vec<String> {
+        let log = fs::read_to_string(directory.join("calls")).unwrap_or_default();
+        log.lines().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn spectacle_captures_a_burst_and_is_asked_for_its_version_once() {
+        let mixed = || {
+            let mut topology = WorkspaceTopology {
+                outputs: vec![output("a", 0.0, 100.0, 50.0), output("b", -200.0, 200.0, 100.0)],
+                virtual_rect: (-200, 0, 300, 100),
+            };
+            topology.outputs[0].scale = 1.5;
+            topology
+        };
+        let kwin = FakeScreen::start(move |_| mixed(), |_| Shot::Refused);
+        let directory = tempfile::tempdir().unwrap();
+        // Screens are drawn at twice their logical position, so "b" lies outside the canvas.
+        let canvas = directory.path().join("canvas.png");
+        save_png(&canvas, &marked((600, 200), (0, 0, 200, 100))).unwrap();
+        let capture = format!("cp '{}' \"$5\"", canvas.display());
+        let target =
+            Target { dbus_address: kwin.address(), wayland_socket: "", include_cursor: true };
+        let shots = |version: &str| {
+            let stub = tempfile::tempdir().unwrap();
+            let program = stub_spectacle(stub.path(), version, &capture);
+            let spectacle = Spectacle { program, target, version: OnceCell::new() };
+            let frames = take_frames(
+                &stub.path().join("frames"),
+                &[0, 1, 2],
+                Instant::now(),
+                &|_, _| (),
+                |path| spectacle_frame(&spectacle, path),
+            );
+            (stub, frames)
+        };
+
+        let (stub, frames) = shots("6.7.90");
+        let frames = frames.unwrap();
+        assert_eq!(frames.len(), 3);
+        for (path, mapping) in &frames {
+            assert_eq!((mapping.origin, mapping.size), (Some((-200, 0)), Some((300, 100))));
+            assert_eq!(mapping.coverage, Coverage::Partial);
+            assert_eq!(mapping.captured, [(0, 0, 100, 50)]);
+            let image = load_png(path).unwrap();
+            assert_eq!(pixel(&image, 199, 0), CLEAR);
+            assert_eq!(pixel(&image, 250, 25), MARKER);
+        }
+        let calls_made = calls(stub.path());
+        assert_eq!(calls_made[0], "--version");
+        let captured = |name| format!("-b -f -n -o {} -p", stub.path().join(name).display());
+        assert_eq!(
+            calls_made[1..],
+            ["frames/frame_000.png", "frames/frame_001.png", "frames/frame_002.png"].map(captured)
+        );
+
+        // An older one is never started for a layout it cannot compose.
+        let (stub, frames) = shots("6.7.5");
+        let error = frames.unwrap_err().to_string();
+        assert!(error.starts_with("Spectacle 6.7.5 cannot capture this layout"), "{error}");
+        assert_eq!(calls(stub.path()), ["--version"]);
+    }
+
+    #[test]
+    fn a_silent_spectacle_failure_reports_its_stderr() {
+        let stub = tempfile::tempdir().unwrap();
+        let program = stub_spectacle(stub.path(), "6.3.5", "echo 'Did not receive a reply' >&2");
+        let target = Target { dbus_address: "", wayland_socket: "", include_cursor: false };
+        let spectacle = Spectacle { program, target, version: OnceCell::new() };
+        assert_eq!(
+            spectacle.capture(None, &stub.path().join("capture.png")),
+            failed("spectacle produced no output: Did not receive a reply")
+        );
     }
 }

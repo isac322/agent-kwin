@@ -16,12 +16,12 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 from xml.etree import ElementTree
 
 import pytest
-from _suite_policy import required_capabilities
+from _suite_policy import CAPTURE_SKIP_PREFIX, NESTED_X11_SKIP_PREFIX, required_capabilities
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -132,7 +132,6 @@ env \
     -u WAYLAND_DISPLAY \
     -u QT_QPA_PLATFORM \
     KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 \
-    KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 \
     LIBGL_ALWAYS_SOFTWARE=1 \
     "$VISUAL_KWIN_WAYLAND" \
         "$@" \
@@ -156,6 +155,7 @@ def _executable(name: str, *fallbacks: str) -> str:
     raise _StartupError(f"required executable not found: {name}")
 
 
+@functools.cache
 def requires_native_capture() -> bool:
     """Inspect installed KWin only when a running test requests its backend."""
     environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
@@ -190,19 +190,6 @@ def captures_virtual_outputs() -> bool:
     if "udmabuf" in required_capabilities(os.environ):
         pytest.fail("required capability 'udmabuf' is unavailable: /dev/udmabuf is not writable")
     return False
-
-
-def _require_native_udmabuf() -> None:
-    """Fail before native startup if the real udmabuf descriptor is unavailable."""
-    try:
-        fd = os.open("/dev/udmabuf", os.O_RDWR | os.O_CLOEXEC)
-    except OSError as error:
-        raise _StartupError(
-            "KWin >= 6.8 native virtual capture requires O_RDWR access to /dev/udmabuf; "
-            f"provide the device and its host supplementary group: {error}"
-        ) from error
-    else:
-        os.close(fd)
 
 
 def _group_exists(process: subprocess.Popen[bytes]) -> bool:
@@ -695,13 +682,18 @@ def nested_visual_kwin(
     scale: float = 1.0,
     screen_size: tuple[int, int] = (_SCREEN_WIDTH, _SCREEN_HEIGHT),
     output_count: int = 1,
+    backend: Literal["x11-scrot", "screenshot2"] | None = None,
+    open_screenshots: bool = True,
 ) -> Generator[NestedVisualKWin]:
     """Run the installed KWin's real visual backend for ``session_connect``.
 
-    KWin >= 6.8 uses native virtual outputs and requires writable udmabuf.
+    KWin >= 6.8 uses native virtual outputs; without udmabuf the test is skipped.
     Older versions retain the nested Xvfb/X11 lifecycle and output placement.
     ``screen_size`` is each output's physical size, and KScreen applies ``scale``
     before yielding, giving a logical size of ``screen_size / scale``.
+    ``backend`` chooses one of the two instead of the KWin version; the test is skipped where KWin
+    cannot do that. Without ``open_screenshots`` KWin lets only programs capture whose desktop
+    file asks for it, like Spectacle, as on a user's desktop.
     """
     if isinstance(output_count, bool) or output_count < 1:
         msg = f"output_count must be a positive integer, got {output_count!r}"
@@ -756,9 +748,12 @@ def nested_visual_kwin(
     log_files: list[BinaryIO] = []
 
     try:
-        native_capture = requires_native_capture()
-        if native_capture:
-            _require_native_udmabuf()
+        backend = backend or ("screenshot2" if requires_native_capture() else "x11-scrot")
+        native_capture = backend == "screenshot2"
+        if native_capture and not captures_virtual_outputs():
+            pytest.skip(CAPTURE_SKIP_PREFIX)
+        if not native_capture and requires_native_capture():
+            pytest.skip(NESTED_X11_SKIP_PREFIX)
         dbus_run_session = _executable("dbus-run-session")
         dbus_update_environment = _executable("dbus-update-activation-environment")
         kwin_wayland = _executable("kwin_wayland")
@@ -834,6 +829,8 @@ def nested_visual_kwin(
         environment.update(isolated_home)
         environment.pop("DBUS_SESSION_BUS_ADDRESS", None)
         environment.pop("WAYLAND_DISPLAY", None)
+        if not open_screenshots:
+            del environment["KWIN_SCREENSHOT_NO_PERMISSION_CHECKS"]
         if x_display:
             environment["DISPLAY"] = x_display
         else:

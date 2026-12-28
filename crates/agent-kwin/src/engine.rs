@@ -1669,8 +1669,10 @@ mod tests {
     use super::*;
     use crate::kwin::RelatedWindow;
     use crate::kwin::fake::{Answer, FakeKWin, record};
-    use crate::models::{ElementPoint, WindowKind};
+    use crate::models::{ElementPoint, ImageMapping, WindowKind};
     use crate::schema::parse_call;
+    use crate::screenshot::fake::{FakeScreen, Shot};
+    use crate::topology::{OutputGeometry, WorkspaceTopology};
 
     const WINDOW_ID: &str = "{k1}";
     const D1: &str = "11111111-1111-1111-1111-111111111111";
@@ -2279,5 +2281,159 @@ mod tests {
         assert_eq!(effective_consent(true, Accepted), Accepted);
         assert_eq!(effective_consent(true, Declined), Declined);
         assert_eq!(effective_consent(false, NotRequired), NotRequired);
+    }
+
+    // ── Capture ─────────────────────────────────────────────────────────
+
+    fn screen(_: usize) -> WorkspaceTopology {
+        let output = OutputGeometry {
+            name: "Virtual-0".to_owned(),
+            x: 0.0,
+            y: 0.0,
+            width: 640.0,
+            height: 400.0,
+            scale: 1.0,
+        };
+        WorkspaceTopology::new(vec![output], None).unwrap()
+    }
+
+    /// An engine whose saved images have at most 320 pixels per edge by default.
+    fn capturing(kwin: &FakeScreen, directory: &Path) -> Engine {
+        let mut engine = Engine::new(320).unwrap();
+        engine.session = Some(Session::connect_live(
+            kwin.address().to_owned(),
+            "/nonexistent/wayland-0".to_owned(),
+            directory.to_owned(),
+            Retention::default(),
+        ));
+        engine
+    }
+
+    fn capture_option(arguments: serde_json::Value) -> Capture {
+        serde_json::from_value(arguments).unwrap()
+    }
+
+    fn screenshot(engine: &mut Engine, arguments: serde_json::Value) -> Result<Frame> {
+        let call = parse_call("screen_capture", arguments.as_object().unwrap()).unwrap();
+        match engine.execute(call, CloseConsent::NotRequired)? {
+            ToolResult::Frame(frame) => Ok(frame),
+            _ => panic!("not a frame"),
+        }
+    }
+
+    #[test]
+    fn capture_options_are_those_of_screen_capture() {
+        let kwin = FakeScreen::start(screen, |_| Shot::Workspace);
+        let directory = tempfile::tempdir().unwrap();
+        let mut engine = capturing(&kwin, directory.path());
+        let region = json!({"x": 10, "y": 20, "width": 300, "height": 200});
+        for (options, size, scale, origin) in [
+            (json!({}), (320, 200), 0.5, (0, 0)),
+            (json!({"max_edge": null}), (320, 200), 0.5, (0, 0)),
+            (json!({"max_edge": 0}), (640, 400), 1.0, (0, 0)),
+            (json!({"max_edge": 160}), (160, 100), 0.25, (0, 0)),
+            (json!({"region": region}), (300, 200), 1.0, (10, 20)),
+            (
+                json!({"region": region, "max_edge": 150, "include_cursor": true}),
+                (150, 100),
+                0.5,
+                (10, 20),
+            ),
+        ] {
+            let shot = screenshot(&mut engine, options.clone()).unwrap();
+            let mut burst = options.clone();
+            burst["delays_ms"] = json!([0]);
+            let mut warnings = Vec::new();
+            let frames = engine.capture(Some(&capture_option(burst)), &mut warnings);
+            assert_eq!((frames.len(), warnings.len()), (1, 0), "{options}");
+            let mapping = ImageMapping { scale, origin: Point { x: origin.0, y: origin.1 } };
+            for frame in [&shot, &frames[0]] {
+                assert_eq!((frame.width, frame.height), size, "{options}");
+                assert_eq!(frame.mapping, Some(mapping), "{options}");
+            }
+            assert_eq!(shot.coordinate_space, frames[0].coordinate_space);
+            assert_eq!(fs::read(&shot.path).unwrap(), fs::read(&frames[0].path).unwrap());
+            assert_eq!((shot.delay_ms, frames[0].delay_ms), (None, Some(0)));
+            let cursor = options.get("include_cursor").is_some();
+            let requests = kwin.requests();
+            assert!(requests.iter().rev().take(2).all(|r| r.include_cursor == cursor));
+        }
+    }
+
+    #[test]
+    fn a_region_outside_the_workspace_leaves_no_file() {
+        let kwin = FakeScreen::start(screen, |_| Shot::Workspace);
+        let directory = tempfile::tempdir().unwrap();
+        let mut engine = capturing(&kwin, directory.path());
+        let region = json!({"x": 640, "y": 0, "width": 10, "height": 10});
+        assert_eq!(
+            invalid(screenshot(&mut engine, json!({"region": region}))),
+            "Region (640, 0, 10x10) is outside the captured workspace (0, 0, 640x400)"
+        );
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
+
+    /// The action is done by then; an error would make the caller repeat it.
+    #[test]
+    fn a_failed_capture_is_a_warning_and_publishes_nothing() {
+        let kwin =
+            FakeScreen::start(screen, |n| if n == 1 { Shot::Workspace } else { Shot::Refused });
+        let directory = tempfile::tempdir().unwrap();
+        let mut engine = capturing(&kwin, directory.path());
+        let mut warnings = vec!["earlier".to_owned()];
+        let frames =
+            engine.capture(Some(&capture_option(json!({"delays_ms": [0, 1]}))), &mut warnings);
+        assert_eq!((frames.len(), warnings.len()), (0, 2));
+        assert!(
+            warnings[1].starts_with(
+                "frame capture failed after the action: Frame burst capture failed: ScreenShot2 ("
+            ),
+            "{}",
+            warnings[1]
+        );
+        assert_eq!(kwin.requests().len(), 2);
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_region_of_an_unproven_mapping_is_never_a_frame() {
+        let kwin = FakeScreen::start(screen, |_| Shot::Scaled(1.5));
+        let directory = tempfile::tempdir().unwrap();
+        let mut engine = capturing(&kwin, directory.path());
+        let region = json!({"x": 0, "y": 0, "width": 10, "height": 10});
+        let error = runtime(screenshot(&mut engine, json!({"region": region})));
+        assert!(error.contains("coordinate mapping cannot be proven"), "{error}");
+        let mut warnings = Vec::new();
+        let options = capture_option(json!({"delays_ms": [0], "region": region}));
+        assert!(engine.capture(Some(&options), &mut warnings).is_empty());
+        assert!(
+            warnings[0].starts_with(
+                "frame capture failed after the action: Cannot crop to a region: Coordinate \
+                 space: unavailable (ScreenShot2 returned 640x400 at scale 1.5"
+            ),
+            "{warnings:?}"
+        );
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn no_delays_take_no_frame() {
+        let kwin = FakeScreen::start(screen, |_| Shot::Workspace);
+        let directory = tempfile::tempdir().unwrap();
+        let mut engine = capturing(&kwin, directory.path());
+        let mut warnings = Vec::new();
+        assert!(engine.capture(None, &mut warnings).is_empty());
+        let empty = capture_option(json!({"delays_ms": []}));
+        assert!(engine.capture(Some(&empty), &mut warnings).is_empty());
+        assert_eq!((warnings.len(), kwin.requests().len()), (0, 0));
+    }
+
+    #[test]
+    fn unicode_text_with_nul_is_refused_before_the_session() {
+        let arguments = json!({"text": "a\0b", "method": "unicode"});
+        assert_eq!(
+            invalid(execute("keyboard_type", arguments)),
+            "text must not contain NUL characters"
+        );
     }
 }
