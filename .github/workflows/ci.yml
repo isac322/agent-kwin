@@ -153,6 +153,7 @@ jobs:
       - run: python3 scripts/third_party_licenses.py --check
       - run: uv build --out-dir sdist
       - run: uv build packaging/agent-kwin --out-dir sdist
+      - run: uvx twine check sdist/*.tar.gz
       - uses: actions/upload-artifact@v7
         with:
           name: sdist
@@ -160,14 +161,14 @@ jobs:
           if-no-files-found: error
 
   package:
-    needs: [wheel, sdist]
+    needs: wheel
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
       - uses: actions/download-artifact@v8
         with:
-          pattern: "{wheel-*,sdist}"
+          pattern: wheel-*
           merge-multiple: true
           path: dist/
       - run: uvx twine check dist/*
@@ -180,11 +181,6 @@ jobs:
         with:
           name: release
           path: release/
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v7
-        with:
-          name: dist
-          path: dist/
           if-no-files-found: error
 
   opencode-plugin:
@@ -245,7 +241,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: dist
+          pattern: "{wheel-*,sdist}"
+          merge-multiple: true
           path: dist/
       - uses: pypa/gh-action-pypi-publish@v1.14.3
 
