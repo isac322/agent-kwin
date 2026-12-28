@@ -20,6 +20,9 @@ jobs:
     # `virtual-session` aggregator below keeps the required check names.
     strategy:
       fail-fast: false
+      # The account runs at most 20 jobs at once across all its repositories.
+      # One run takes at most half of them, so the others do not wait for 35 shards.
+      max-parallel: 10
       matrix:
         shard: [1, 2, 3, 4, 5]
         row: &e2e_rows
