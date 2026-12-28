@@ -25,6 +25,7 @@ from windows_support import (
     zoo_in,
 )
 
+from driver.core import EngineError
 from driver.models import Locator, PartialRect, Wait, WindowSelector
 
 if TYPE_CHECKING:
@@ -141,7 +142,7 @@ class TestWindows:
         for field, limit in (("width", 1280), ("height", 800)):
             frame = PartialRect.model_validate({"x": 0, field: limit + 1})
             expected = rf"frame\.{field} must be at most {limit} .*got {limit + 1}\.$"
-            with pytest.raises(ValueError, match=expected):
+            with pytest.raises(EngineError, match=expected):
                 session.window_place(WindowSelector(id=main.id), frame=frame)
         # The whole workspace is allowed; KWin works requests off in order.
         session.window_place(WindowSelector(id=main.id), frame=PartialRect(width=1280))

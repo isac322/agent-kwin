@@ -40,22 +40,22 @@ def assert_contained(text: str, lines: int) -> None:
     assert len(text.splitlines()) == lines, text
 
 
-def window_command(app_id: str = APP_ID, caption: str = CAPTION) -> str:
+def window_command() -> str:
     """The ``app_launch`` command that opens the window."""
-    return shlex.join([sys.executable, str(Path(__file__).resolve()), app_id, caption])
+    return shlex.join([sys.executable, str(Path(__file__).resolve())])
 
 
-def _main(app_id: str, caption: str) -> None:
+def _main() -> None:
     import gi
 
     gi.require_version("Gtk", "3.0")
     from gi.repository import GLib
 
     # GTK reads the program name, its app_id, when it initialises on import.
-    GLib.set_prgname(app_id)
+    GLib.set_prgname(APP_ID)
     from gi.repository import Gtk
 
-    window = Gtk.Window(title=caption)
+    window = Gtk.Window(title=CAPTION)
     window.set_default_size(300, 200)
     window.connect("destroy", Gtk.main_quit)
     window.show_all()
@@ -63,4 +63,4 @@ def _main(app_id: str, caption: str) -> None:
 
 
 if __name__ == "__main__":
-    _main(*sys.argv[1:])
+    _main()

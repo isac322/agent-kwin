@@ -153,9 +153,9 @@ class ZooProcess:
         self.process.stdin.write(command + "\n")
         self.process.stdin.flush()
 
-    def expect(self, prefix: str, *, timeout_s: float = 15.0, start: int = 0) -> str:
+    def expect(self, prefix: str, *, start: int = 0) -> str:
         """Wait for a stdout line, from index ``start`` on, that starts with ``prefix``."""
-        deadline = time.monotonic() + timeout_s
+        deadline = time.monotonic() + 15
         with self._changed:
             while True:
                 for line in self.lines[start:]:

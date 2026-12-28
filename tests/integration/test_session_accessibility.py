@@ -232,14 +232,14 @@ def test_the_server_itself_never_touches_the_data_directories(
     temporary, report = tmp_path / "server-tmp", tmp_path / "report.json"
     temporary.mkdir()
     monkeypatch.setenv("TMPDIR", str(temporary))
-    trace = (sys.executable, _syscall_trace.__file__, str(report), str(tmp_path), "-", "none")
+    trace = (sys.executable, _syscall_trace.__file__, str(report), str(tmp_path))
     with Server(*trace, BINARY, "mcp") as server:
         info = server.session_start()
         assert info.warnings == ([STARTED_DIRECTLY] if denied else [])
         ((_, activated),) = services.starts("launcher")
         assert activated != denied
         server.leave()
-    accesses = [Path(path) for path in json.loads(report.read_text())["accesses"]]
+    accesses = [Path(path) for path in json.loads(report.read_text())]
     assert Path(info.artifacts_dir) in accesses
     assert not [path for path in accesses if path.is_relative_to(services.data_dir)]
 

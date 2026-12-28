@@ -28,6 +28,7 @@ from session_harness import session_of, virtual_session
 from window_zoo import APP_ID as ZOO
 from windows_support import activate, main_window, zoo_in
 
+from driver.core import EngineError
 from driver.models import ElementPoint, Locator, PartialRect, RefAddr, WindowSelector
 
 if TYPE_CHECKING:
@@ -195,7 +196,7 @@ class TestAgentTasks:
 
         second = engine.desktop_list().desktops[1].id
         frame = PartialRect(x=100, y=100, width=800, height=600)
-        with pytest.raises(ValueError, match=r"\(popup\)") as ambiguous:
+        with pytest.raises(EngineError, match=r"\(popup\)") as ambiguous:
             engine.window_place(WindowSelector(app_id="kcalc"), frame=frame, desktop=second)
         matches, _, remedy = str(ambiguous.value).partition("\n")
         assert kcalc.id in matches

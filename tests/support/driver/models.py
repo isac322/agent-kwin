@@ -139,7 +139,7 @@ class Retention(_Input):
 
 
 class Locator(_Input):
-    """AND-ed filters; app/query/role case-insensitive, states = exact AT-SPI state names; {} = all."""  # noqa: E501
+    """AND-ed filters; ``{}`` is every element."""
 
     app: str | None = None
     query: str | None = None
@@ -180,7 +180,7 @@ class StrictAddr(_Input):
 
 
 class WindowSelector(_Input):
-    """AND-ed filters over all windows; mutators need exactly one match (errors list ids and kinds)."""  # noqa: E501
+    """AND-ed filters over all windows."""
 
     id: str | None = None
     app_id: str | None = None
@@ -223,7 +223,7 @@ def _point(point: Point | None) -> str:
 
 
 class HeldInput(BaseModel):
-    """Mouse buttons and keys kwin-mcp holds pressed."""
+    """Mouse buttons and keys that the program holds pressed."""
 
     buttons: list[str] = Field(default_factory=list)
     keys: list[str] = Field(default_factory=list)
@@ -1048,7 +1048,7 @@ class SessionInfo(BaseModel):
 
 
 class AppEntry(BaseModel):
-    """One app launched through kwin-mcp in the current session."""
+    """One app launched in the current session."""
 
     pid: int
     command: str

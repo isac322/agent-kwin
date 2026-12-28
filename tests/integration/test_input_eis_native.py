@@ -19,7 +19,7 @@ import pytest
 from input_fakes import CAP_TOUCH, CAPABILITIES, FakeKWin, fake_kwin, xkb_keymap
 from input_support import typed_with
 
-from driver.core import AutomationEngine
+from driver.core import AutomationEngine, EngineError
 from driver.models import HeldInput, Point
 
 if TYPE_CHECKING:
@@ -406,7 +406,7 @@ def test_libeis_takes_the_most_fingers_a_swipe_can_have(
     """With one contact more libeis closes the connection (#201)."""
     engine.touch_swipe(A, B, fingers=16, duration_ms=0)
     assert len(kwin.events("touch_down")) == len(kwin.events("touch_up")) == 16
-    with pytest.raises(ValueError, match="fingers must be at most 16, got 17"):
+    with pytest.raises(EngineError, match="fingers must be at most 16, got 17"):
         engine.touch_swipe(A, B, fingers=17)
     engine.touch_tap(A)
     assert len(kwin.events("touch_up")) == 17

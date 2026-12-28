@@ -208,14 +208,14 @@ class Server(AutomationEngine):
         # Nothing outside shows that the call runs; one that waits in the queue is dropped.
         time.sleep(0.3)
 
-    def leave(self, signum: int | None = None, timeout: float = 15) -> str:
+    def leave(self, signum: int | None = None) -> str:
         """Hang up, or send a signal with stdin left open; return the server's stderr."""
         assert self.process.stdin is not None and self.process.stderr is not None
         if signum is None:
             self.process.stdin.close()
         else:
             self.process.send_signal(signum)
-        code = self.process.wait(timeout)
+        code = self.process.wait(15)
         # Ends only once every process that inherited the pipe is gone.
         stderr = self.process.stderr.read().decode()
         assert code == (0 if signum is None else 128 + signum), stderr

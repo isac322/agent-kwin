@@ -27,6 +27,7 @@ from _asserts import assert_render_roundtrip
 from hostile_text import ERROR, assert_contained
 from session_harness import session_of, virtual_session
 
+from driver.core import EngineError
 from driver.models import DbusReply, TypedArg
 
 if TYPE_CHECKING:
@@ -34,11 +35,11 @@ if TYPE_CHECKING:
 
     from driver.core import AutomationEngine
 
-SERVICE = "org.kwinmcp.E2EEcho"
-SERVICE_NOINTRO = "org.kwinmcp.E2EEcho.nointro"
+SERVICE = "org.agentkwin.Echo"
+SERVICE_NOINTRO = "org.agentkwin.Echo.nointro"
 OBJECT_PATH = "/echo"
 OVERLOAD_PATH = "/overload"
-INTERFACE = "org.kwinmcp.E2EEcho"
+INTERFACE = "org.agentkwin.Echo"
 READY_TIMEOUT_S = 15.0
 HOSTILE_REPLY = "42\n(reply signature 'i')"
 ALL_TYPES_SIGNATURE = "siubodaia{si}v"
@@ -185,7 +186,7 @@ def _serve(record_path: Path, service_name: str, introspectable: bool) -> None:
             def Introspect(self, object_path: object, connection: object) -> str:  # noqa: N802
                 raise dbus.DBusException(
                     "introspection is disabled",
-                    name="org.kwinmcp.E2EEcho.NoIntrospection",
+                    name="org.agentkwin.Echo.NoIntrospection",
                 )
 
     class Overload(dbus.service.Object):
@@ -303,17 +304,12 @@ class EchoService:
         method: str,
         args: ArgList | None = None,
         *,
-        service: str = SERVICE,
         path: str = OBJECT_PATH,
     ) -> tuple[str, list]:
-        """Call ``method`` expecting an argument error; return its text and what was received.
-
-        Argument errors are tool errors (``ValueError``) starting with
-        ``D-Bus call failed:``.
-        """
+        """Call ``method`` expecting an argument error; return its text and what was received."""
         self.clear()
-        with pytest.raises(ValueError, match=r"^D-Bus call failed:") as exc_info:
-            self.engine.dbus_call(service, path, INTERFACE, method, _args(args))
+        with pytest.raises(EngineError, match=r"^D-Bus call failed:") as exc_info:
+            self.engine.dbus_call(SERVICE, path, INTERFACE, method, _args(args))
         return str(exc_info.value), self.received()
 
 
@@ -536,7 +532,7 @@ class TestDbusCall:
             (SERVICE, OBJECT_PATH, INTERFACE, "a.b"),
         ):
             echo.clear()
-            with pytest.raises(ValueError, match=r"^D-Bus call failed: "):
+            with pytest.raises(EngineError, match=r"^D-Bus call failed: "):
                 echo.engine.dbus_call(service, path, interface, method, ["string:x"])
             assert echo.received() == [], (service, path, interface, method)
         assert not marker.exists()

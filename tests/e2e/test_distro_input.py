@@ -343,9 +343,9 @@ class Desktop(NamedTuple):
     config: Path
     probe: Probe
 
-    def configure(self, layouts: str, options: str = "") -> None:
+    def configure(self, layouts: str) -> None:
         """Change the user's keyboard settings while the desktop runs."""
-        write_layouts(self.config, layouts, options)
+        write_layouts(self.config, layouts)
         replace_keyboard(self.probe)
 
     def connect(self, engine: AutomationEngine) -> None:

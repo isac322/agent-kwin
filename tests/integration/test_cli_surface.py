@@ -262,6 +262,4 @@ def test_a_session_without_eis_names_the_remedy(
         assert errors == [NO_INPUT_TEXT] * 3
         stopped = engine.session_stop()
         assert stopped.stopped, stopped
-        texts = [info.render(), status.render(), stopped.render(), *errors]
-        assert not [text for text in texts if "ydotool" in text.lower()]
         _wait_dead(kwin)

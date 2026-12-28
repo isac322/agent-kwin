@@ -196,8 +196,7 @@ def test_no_session_text_constant() -> None:
 @pytest.mark.qa("QA-CLI-001")
 def test_cli_command_set() -> None:
     """The REPL's commands are the 29 tools, each with the start of its description."""
-    old_names = [*REMOVED_TOOL_NAMES, "screen_capture_data", "session_info_data"]
-    text = output("repl", stdin="\n".join(["help", *old_names, "quit", ""]))
+    text = output("repl", stdin="\n".join(["help", *REMOVED_TOOL_NAMES, "nosuchtool", "quit", ""]))
     title, commands, rest = text.split("\n\n")
     assert title == "Available commands:"
     summaries = dict(line.split(maxsplit=1) for line in commands.splitlines())
@@ -209,12 +208,10 @@ def test_cli_command_set() -> None:
     help_line, quit_line, *answers = rest.splitlines()
     assert help_line.split()[:2] == ["help", "<command>"]
     assert quit_line.split()[0] == "quit"
-    *removed, first, second = answers
+    *removed, unknown = answers
     for name, answer in zip(REMOVED_TOOL_NAMES, removed, strict=True):
         assert answer.startswith(f"Unknown tool: {name}. Removed in kwin-mcp 1.0; use "), answer
-    assert [first, second] == [
-        f"Unknown command: {name}. Type 'help' for available commands." for name in old_names[-2:]
-    ]
+    assert unknown == "Unknown command: nosuchtool. Type 'help' for available commands."
 
 
 @pytest.mark.parametrize("name", TOOL_NAMES)

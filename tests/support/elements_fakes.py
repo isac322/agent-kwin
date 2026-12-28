@@ -18,40 +18,28 @@ ROOT_PATH = "/org/a11y/atspi/accessible/root"
 ROLES = {"panel": 39, "button": 43, "application": 75}
 EXTENDED_ROLE = 70
 ENABLED_VISIBLE = (1 << 8) | (1 << 30)
-# The method or property whose reply each fault replaces with a D-Bus error.
-FAULTS = {
-    "name": "Name",
-    "role": "GetRole",
-    "description": "Description",
-    "action_iface": "GetInterfaces",
-    "action_count": "NActions",
-    "action_name": "GetName",
-    "child_count": "ChildCount",
-    "child": "GetChildAtIndex",
-}
 
 
 @dataclass
 class Node:
-    """One element. ``fault`` is a key of ``FAULTS``; ``do_action`` is true, false or error.
+    """One element. ``role`` is a role name of the application's own.
 
-    ``role`` is a role name of the application's own; ``error`` is the text of either failure.
+    ``fault`` is a method or property that answers with the D-Bus error ``error``.
     """
 
     name: str
     children: list[Node] = field(default_factory=list)
     actions: list[str] = field(default_factory=list)
-    fault: str = ""
-    do_action: str = "true"
     role: str = ""
+    fault: str = ""
     error: str = ""
 
     def to_json(self) -> dict[str, Any]:
         return {**vars(self), "children": [child.to_json() for child in self.children]}
 
 
-def button(name: str, *, fault: str = "", do_action: str = "true") -> Node:
-    return Node(name, actions=["Press"], fault=fault, do_action=do_action)
+def button(name: str) -> Node:
+    return Node(name, actions=["Press"])
 
 
 def a11y_address(session_bus: str) -> str:
@@ -72,8 +60,8 @@ def a11y_address(session_bus: str) -> str:
 class FakeApp:
     """An application on the accessibility bus of the session at ``session_bus``."""
 
-    def __init__(self, session_bus: str, name: str, children: list[Node], fault: str = "") -> None:
-        root = Node(name, children, fault=fault)
+    def __init__(self, session_bus: str, name: str, children: list[Node]) -> None:
+        root = Node(name, children)
         env = {**os.environ, "DBUS_SESSION_BUS_ADDRESS": session_bus}
         env.pop("AT_SPI_BUS_ADDRESS", None)
         self._process = subprocess.Popen(
@@ -193,9 +181,7 @@ def _serve(root: dict[str, Any]) -> None:
                 return "s", node["actions"][arguments[0]]
             case "DoAction":
                 print(f"act {node['name']}", flush=True)
-                if node["do_action"] == "error":
-                    raise RuntimeError(node["error"] or "injected action failure")
-                return "b", node["do_action"] == "true"
+                return "b", True
         raise KeyError(member)
 
     def on_message(connection: Any, message: Any) -> int:
@@ -205,9 +191,8 @@ def _serve(root: dict[str, Any]) -> None:
         time.sleep(delay)
         member, arguments = message.get_member(), message.get_args_list()
         try:
-            wanted = arguments[1] if member == "Get" else member
-            if node["fault"] and FAULTS[node["fault"]] == wanted:
-                raise RuntimeError(node["error"] or f"injected {node['fault']} read failure")
+            if node["fault"] == (arguments[1] if member == "Get" else member):
+                raise RuntimeError(node["error"])
             signature, value = answer(node, member, arguments)
             reply = dbus.lowlevel.MethodReturnMessage(message)
             if signature:

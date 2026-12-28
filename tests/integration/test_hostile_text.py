@@ -68,7 +68,7 @@ class TestHostileText:
     ) -> None:
         engine = session.engine
         bus = session.info.dbus_address
-        hostile = Node(NAME, role=ROLE, actions=[ACTION], do_action="error", error=ERROR)
+        hostile = Node(NAME, role=ROLE, actions=[ACTION], fault="DoAction", error=ERROR)
         everything = StrictAddr(strict=Locator(app="hostile", query="Cancel"))
         with FakeApp(bus, APP, [hostile, hostile]):
             # Two candidates, then none.
@@ -82,7 +82,7 @@ class TestHostileText:
             assert_contained(sent.render(), 2)
         with FakeApp(bus, APP, [Node(NAME, role=ROLE, actions=[ACTION])]):
             assert_contained(engine.element_act(everything, ACTION).render(), 2)
-        unreadable = Node(NAME, actions=["Press"], fault="name", error=ERROR)
+        unreadable = Node(NAME, actions=["Press"], fault="Name", error=ERROR)
         with FakeApp(bus, APP, [unreadable]):
             assert_contained(
                 refusal(engine, StrictAddr(strict=Locator(app="hostile", query="x")), "Press"), 2

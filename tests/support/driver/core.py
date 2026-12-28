@@ -5,19 +5,15 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import re
 import subprocess
 import threading
 import weakref
-from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, cast
+from typing import Any, ClassVar, TypeVar, cast
 
 from pydantic import BaseModel
 
 from driver import models
 from driver._binary import BINARY
-
-if TYPE_CHECKING:
-    from collections.abc import Sequence
 
 _Model = TypeVar("_Model", bound=BaseModel)
 
@@ -36,17 +32,8 @@ NO_CLIPBOARD_TEXT = (
 )
 
 
-class EngineError(RuntimeError, ValueError):
-    """MCP reports no exception class, so this satisfies tests expecting either.
-
-    An ``[Errno N] reason: 'file'`` in the text becomes the ``OSError`` in ``__cause__``.
-    """
-
-    def __init__(self, text: str) -> None:
-        super().__init__(text)
-        if found := re.search(r"\[Errno (\d+)\] ([^:\n]+)(?:: '([^'\n]*)')?", text):
-            number, reason, file = found.groups()
-            self.__cause__ = OSError(int(number), reason, *([file] if file is not None else []))
+class EngineError(RuntimeError):
+    """The text of a tool error, or of a protocol error."""
 
 
 def _wire(value: object) -> object:
@@ -92,7 +79,7 @@ class AutomationEngine:
                 {
                     "protocolVersion": "2025-11-25",
                     "capabilities": self.capabilities,
-                    "clientInfo": {"name": "kwin-mcp-e2e", "version": "1"},
+                    "clientInfo": {"name": "agent-kwin-tests", "version": "1"},
                 },
             )
             self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -118,9 +105,6 @@ class AutomationEngine:
         Arguments that are ``None`` are left out, so the tool's own defaults apply.
         """
         wired = {k.rstrip("_"): _wire(v) for k, v in arguments.items() if v is not None}
-        # The MCP tool takes the engine's list of fallback actions as one "|"-separated string.
-        if tool == "element_act" and isinstance(actions := wired.get("action"), list):
-            wired["action"] = "|".join(actions)
         result = self._request("tools/call", {"name": tool, "arguments": wired})
         text = "\n".join(c["text"] for c in result["content"] if c["type"] == "text")
         if result.get("isError"):
@@ -220,12 +204,9 @@ class AutomationEngine:
     def element_act(
         self,
         element: models.RefAddr | models.StrictAddr,
-        action: str | Sequence[str],
-        capture: models.Capture | None = None,
+        action: str,
     ) -> models.ElementActResult:
-        return self._call(
-            models.ElementActResult, "element_act", element=element, action=action, capture=capture
-        )
+        return self._call(models.ElementActResult, "element_act", element=element, action=action)
 
     def window_list(
         self,
@@ -239,16 +220,14 @@ class AutomationEngine:
     def window_focus(
         self,
         window: models.WindowSelector,
-        capture: models.Capture | None = None,
     ) -> models.WindowFocusResult:
-        return self._call(models.WindowFocusResult, "window_focus", window=window, capture=capture)
+        return self._call(models.WindowFocusResult, "window_focus", window=window)
 
     def window_place(
         self,
         window: models.WindowSelector,
         frame: models.PartialRect | None = None,
         desktop: str | None = None,
-        capture: models.Capture | None = None,
     ) -> models.WindowPlaceResult:
         return self._call(
             models.WindowPlaceResult,
@@ -256,15 +235,13 @@ class AutomationEngine:
             window=window,
             frame=frame,
             desktop=desktop,
-            capture=capture,
         )
 
     def window_close(
         self,
         window: models.WindowSelector,
-        capture: models.Capture | None = None,
     ) -> models.WindowCloseResult:
-        return self._call(models.WindowCloseResult, "window_close", window=window, capture=capture)
+        return self._call(models.WindowCloseResult, "window_close", window=window)
 
     def pointer_click(
         self,
@@ -289,9 +266,8 @@ class AutomationEngine:
     def pointer_move(
         self,
         target: models.Point | models.ElementPoint,
-        capture: models.Capture | None = None,
     ) -> models.PointerMoveResult:
-        return self._call(models.PointerMoveResult, "pointer_move", target=target, capture=capture)
+        return self._call(models.PointerMoveResult, "pointer_move", target=target)
 
     def pointer_scroll(
         self,
@@ -300,7 +276,6 @@ class AutomationEngine:
         axis: models.ScrollAxis | None = None,
         unit: models.ScrollUnit | None = None,
         steps: int | None = None,
-        capture: models.Capture | None = None,
     ) -> models.PointerScrollResult:
         return self._call(
             models.PointerScrollResult,
@@ -310,29 +285,24 @@ class AutomationEngine:
             axis=axis,
             unit=unit,
             steps=steps,
-            capture=capture,
         )
 
     def pointer_drag(
         self,
         from_: models.Point | models.ElementPoint,
         to: models.Point | models.ElementPoint,
-        button: models.MouseButtonName | None = None,
         modifiers: models.KeyChord | None = None,
         waypoints: list[models.Waypoint] | None = None,
         dwell_ms: int | None = None,
-        capture: models.Capture | None = None,
     ) -> models.PointerDragResult:
         return self._call(
             models.PointerDragResult,
             "pointer_drag",
             from_=from_,
             to=to,
-            button=button,
             modifiers=modifiers,
             waypoints=waypoints,
             dwell_ms=dwell_ms,
-            capture=capture,
         )
 
     def pointer_hold(
@@ -340,7 +310,6 @@ class AutomationEngine:
         phase: models.PointerHoldPhase,
         target: models.Point | models.ElementPoint,
         button: models.MouseButtonName | None = None,
-        capture: models.Capture | None = None,
     ) -> models.PointerHoldResult:
         return self._call(
             models.PointerHoldResult,
@@ -348,7 +317,6 @@ class AutomationEngine:
             phase=phase,
             target=target,
             button=button,
-            capture=capture,
         )
 
     def keyboard_press(
@@ -362,31 +330,22 @@ class AutomationEngine:
         self,
         text: str,
         method: models.TypeMethod | None = None,
-        capture: models.Capture | None = None,
     ) -> models.KeyboardTypeResult:
-        return self._call(
-            models.KeyboardTypeResult, "keyboard_type", text=text, method=method, capture=capture
-        )
+        return self._call(models.KeyboardTypeResult, "keyboard_type", text=text, method=method)
 
     def keyboard_hold(
         self,
         phase: models.KeyboardHoldPhase,
         keys: models.KeyChord,
-        capture: models.Capture | None = None,
     ) -> models.KeyboardHoldResult:
-        return self._call(
-            models.KeyboardHoldResult, "keyboard_hold", phase=phase, keys=keys, capture=capture
-        )
+        return self._call(models.KeyboardHoldResult, "keyboard_hold", phase=phase, keys=keys)
 
     def touch_tap(
         self,
         target: models.Point | models.ElementPoint,
         hold_ms: int | None = None,
-        capture: models.Capture | None = None,
     ) -> models.TouchTapResult:
-        return self._call(
-            models.TouchTapResult, "touch_tap", target=target, hold_ms=hold_ms, capture=capture
-        )
+        return self._call(models.TouchTapResult, "touch_tap", target=target, hold_ms=hold_ms)
 
     def touch_swipe(
         self,
@@ -394,7 +353,6 @@ class AutomationEngine:
         to: models.Point | models.ElementPoint,
         fingers: int | None = None,
         duration_ms: int | None = None,
-        capture: models.Capture | None = None,
     ) -> models.TouchSwipeResult:
         return self._call(
             models.TouchSwipeResult,
@@ -403,7 +361,6 @@ class AutomationEngine:
             to=to,
             fingers=fingers,
             duration_ms=duration_ms,
-            capture=capture,
         )
 
     def touch_pinch(
@@ -411,8 +368,6 @@ class AutomationEngine:
         center: models.Point | models.ElementPoint,
         start_distance: int,
         end_distance: int,
-        duration_ms: int | None = None,
-        capture: models.Capture | None = None,
     ) -> models.TouchPinchResult:
         return self._call(
             models.TouchPinchResult,
@@ -420,8 +375,6 @@ class AutomationEngine:
             center=center,
             start_distance=start_distance,
             end_distance=end_distance,
-            duration_ms=duration_ms,
-            capture=capture,
         )
 
     def clipboard_read(self) -> models.ClipboardText:
