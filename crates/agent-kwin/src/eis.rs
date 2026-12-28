@@ -911,6 +911,8 @@ mod tests {
     enum Command {
         ReplaceKeyboard,
         ReplacePointer,
+        /// Take both devices away for good.
+        RemoveAll,
         Modifiers(u32),
         Disconnect,
     }
@@ -925,11 +927,17 @@ mod tests {
 
     impl FakeKwin {
         fn start() -> (Self, UnixStream) {
+            Self::with_devices(true, true)
+        }
+
+        fn with_devices(pointer: bool, keyboard: bool) -> (Self, UnixStream) {
             let (client, server) = UnixStream::pair().unwrap();
             let (commands, command_queue) = channel();
             let (acknowledge, done) = channel();
             let (log_sender, log) = channel();
-            thread::spawn(move || serve(server, &command_queue, &acknowledge, &log_sender));
+            thread::spawn(move || {
+                serve(server, &command_queue, &acknowledge, &log_sender, (pointer, keyboard));
+            });
             (Self { commands, done, log }, client)
         }
 
@@ -971,6 +979,7 @@ mod tests {
         commands: &Receiver<Command>,
         acknowledge: &Sender<()>,
         log: &Sender<String>,
+        (has_pointer, has_keyboard): (bool, bool),
     ) {
         let context = eis::Context::new(socket).unwrap();
         let mut handshaker = EisHandshaker::new(&context, 1);
@@ -992,6 +1001,12 @@ mod tests {
                     old.destroyed(3);
                     let new = add_pointer(&seat);
                     pointer = Some((seat, new));
+                    context.flush().unwrap();
+                    acknowledge.send(()).unwrap();
+                }
+                Ok(Command::RemoveAll) => {
+                    keyboard.take().unwrap().1.0.destroyed(3);
+                    pointer.take().unwrap().1.destroyed(3);
                     context.flush().unwrap();
                     acknowledge.send(()).unwrap();
                 }
@@ -1040,9 +1055,8 @@ mod tests {
                         continue;
                     }
                     eis::Request::Seat(seat, eis::seat::Request::Bind { capabilities }) => {
-                        pointer = Some((seat.clone(), add_pointer(&seat)));
-                        let device = add_keyboard(&seat);
-                        keyboard = Some((seat, device));
+                        pointer = has_pointer.then(|| (seat.clone(), add_pointer(&seat)));
+                        keyboard = has_keyboard.then(|| (seat.clone(), add_keyboard(&seat)));
                         format!("bind {capabilities}")
                     }
                     eis::Request::Device(_, request) => match request {
@@ -1170,6 +1184,64 @@ mod tests {
         client.pointer_button(0x110, true).unwrap();
         client.pointer_button(0x110, false).unwrap();
         assert_eq!(kwin.take_log(&mut client), [press, "frame", release, "frame"]);
+    }
+
+    #[test]
+    fn a_scroll_is_stopped_on_the_device_that_replaced_its_own() {
+        let (kwin, mut client) = connected();
+        client.pointer_scroll(0.0, 45.0).unwrap();
+        client.pointer_scroll_stop().unwrap();
+        kwin.run(Command::ReplacePointer);
+        client.pointer_scroll_stop().unwrap();
+        let log = kwin.take_log(&mut client);
+        let stops = log.iter().filter(|line| line.starts_with("ScrollStop"));
+        assert_eq!(stops.count(), 2, "{log:?}");
+    }
+
+    #[test]
+    fn a_missing_replacement_fails_once_slowly_then_fast() {
+        let lost = |role: &str| {
+            Err(Error::runtime(format!(
+                "KWin removed the EIS {role} device and no usable replacement arrived within 1 s"
+            )))
+        };
+        let (kwin, mut client) = connected();
+        kwin.run(Command::RemoveAll);
+        let started = Instant::now();
+        assert_eq!(client.keyboard_key(30, true), lost("keyboard"));
+        let waited = started.elapsed();
+        assert!(waited >= Duration::from_millis(900), "{waited:?}");
+        // The other devices were lost at the same time.
+        let started = Instant::now();
+        assert_eq!(client.keyboard_key(30, true), lost("keyboard"));
+        assert_eq!(client.layout().map(drop), lost("keyboard"));
+        assert_eq!(client.pointer_move_absolute(1.0, 1.0), lost("pointer"));
+        assert_eq!(client.pointer_button(0x110, true), lost("pointer"));
+        assert_eq!(client.pointer_scroll(0.0, 15.0), lost("pointer"));
+        assert_eq!(client.pointer_scroll_discrete(0, 120), lost("pointer"));
+        assert_eq!(client.pointer_scroll_stop(), lost("pointer"));
+        assert_eq!(client.touch_down(1.0, 1.0).map(drop), lost("touch"));
+        assert!(started.elapsed() < Duration::from_millis(500), "{:?}", started.elapsed());
+        assert!(!client.disconnected());
+        assert!(kwin.take_log(&mut client).is_empty());
+    }
+
+    #[test]
+    fn a_seat_without_a_pointer_or_keyboard_fails_the_handshake() {
+        let handshakes = [((false, false), "pointer"), ((true, false), "keyboard")];
+        thread::scope(|scope| {
+            for ((pointer, keyboard), missing) in handshakes {
+                scope.spawn(move || {
+                    let (_kwin, socket) = FakeKwin::with_devices(pointer, keyboard);
+                    let started = Instant::now();
+                    let error = EisClient::over(socket, None).err();
+                    let expected = format!("No {missing} device available from EIS");
+                    assert_eq!(error, Some(Error::runtime(expected)));
+                    // A slow KWin gets its time.
+                    assert!(started.elapsed() >= Duration::from_millis(4500), "{missing}");
+                });
+            }
+        });
     }
 
     #[test]

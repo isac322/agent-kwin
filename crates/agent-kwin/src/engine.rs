@@ -1667,6 +1667,8 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::eis::Role;
+    use crate::input::tests::{Event, FakeClient, setup as input_setup};
     use crate::kwin::RelatedWindow;
     use crate::kwin::fake::{Answer, FakeKWin, record};
     use crate::models::{ElementPoint, WindowKind};
@@ -2279,5 +2281,255 @@ mod tests {
         assert_eq!(effective_consent(true, Accepted), Accepted);
         assert_eq!(effective_consent(true, Declined), Declined);
         assert_eq!(effective_consent(false, NotRequired), NotRequired);
+    }
+
+    // -- Input --
+
+    /// An engine whose input goes to a recording client. Nothing asks the KWin of its session.
+    struct WithInput {
+        engine: Engine,
+        client: FakeClient,
+        _kwin: FakeKWin,
+    }
+
+    impl WithInput {
+        fn new() -> Self {
+            let kwin = FakeKWin::start(|_| Answer::Fail("not asked"));
+            let mut engine = connected(&kwin);
+            let (input, client) = input_setup();
+            engine.input = Some(input);
+            Self { engine, client, _kwin: kwin }
+        }
+
+        fn call(&mut self, tool: &str, arguments: serde_json::Value) -> Result<ToolResult> {
+            let call = parse_call(tool, arguments.as_object().unwrap())?;
+            self.engine.execute(call, CloseConsent::NotRequired)
+        }
+
+        /// The structured result, the text, and what was sent.
+        fn done(
+            &mut self,
+            tool: &str,
+            arguments: serde_json::Value,
+        ) -> (serde_json::Value, String, Vec<Event>) {
+            let result = self.call(tool, arguments).unwrap();
+            (result.structured(), result.render(), self.client.take())
+        }
+
+        fn hold_left_and_shift(&mut self) {
+            let target = json!({"x": 10, "y": 10});
+            self.call("pointer_hold", json!({"phase": "press", "target": target})).unwrap();
+            self.call("keyboard_hold", json!({"phase": "press", "keys": "shift"})).unwrap();
+            self.client.take();
+        }
+    }
+
+    #[test]
+    fn every_input_result_reports_what_is_held() {
+        let a = json!({"x": 10, "y": 10});
+        let b = json!({"x": 50, "y": 60});
+        let held = json!({"buttons": ["left"], "keys": ["shift"]});
+        let mut session = WithInput::new();
+        session.hold_left_and_shift();
+        for (tool, arguments) in [
+            ("pointer_click", json!({"target": b, "button": "right"})),
+            ("pointer_scroll", json!({"target": b, "delta": 1})),
+            ("pointer_drag", json!({"from": a, "to": b, "button": "right"})),
+            ("pointer_hold", json!({"phase": "move", "target": b})),
+            ("keyboard_press", json!({"keys": "a"})),
+            ("keyboard_type", json!({"text": "a"})),
+            ("keyboard_hold", json!({"phase": "press", "keys": "shift"})),
+            ("touch_tap", json!({"target": b})),
+            ("touch_swipe", json!({"from": a, "to": b, "duration_ms": 0})),
+            ("touch_pinch", json!({"center": b, "start_distance": 20, "end_distance": 9})),
+        ] {
+            let (result, text, _) = session.done(tool, arguments);
+            assert_eq!((&result["tool"], &result["held"]), (&json!(tool), &held), "{tool}");
+            assert!(text.contains("\nStill held: left, shift"), "{tool}: {text}");
+            // Only a gesture that moves the pointer drags what is held.
+            let moves = ["pointer_click", "pointer_scroll", "pointer_drag"].contains(&tool);
+            let warnings = if moves { json!(["moved while left was held"]) } else { json!([]) };
+            assert_eq!(result["warnings"], warnings, "{tool}");
+        }
+        let (info, text, sent) = session.done("session_info", json!({}));
+        assert_eq!(info["held"], held);
+        assert!(text.ends_with("\nStill held: left, shift"), "{text}");
+        assert!(sent.is_empty());
+
+        for (tool, arguments, held) in [
+            ("pointer_hold", json!({"phase": "release", "target": b}), json!(["shift"])),
+            ("keyboard_hold", json!({"phase": "release", "keys": "shift"}), json!([])),
+        ] {
+            let (result, _, _) = session.done(tool, arguments);
+            assert_eq!(result["held"], json!({"buttons": [], "keys": held}));
+            assert_eq!(result["changed"], json!(true));
+        }
+    }
+
+    #[test]
+    fn refused_input_sends_nothing_and_leaves_the_holds() {
+        let p = json!({"x": 1, "y": 2});
+        let left = "left is held by pointer_hold; release it first.";
+        let shift = "shift is held by keyboard_hold; release it first.";
+        let cases = [
+            ("pointer_move", json!({"target": p}), "pointer_move refused: left is held"),
+            ("pointer_click", json!({"target": p}), left),
+            ("pointer_drag", json!({"from": p, "to": p}), left),
+            ("pointer_click", json!({"target": p, "button": "right", "modifiers": "shift"}), shift),
+            (
+                "pointer_drag",
+                json!({"from": p, "to": p, "button": "right", "modifiers": "ctrl+shift"}),
+                shift,
+            ),
+            ("keyboard_press", json!({"keys": "ctrl+shift+c"}), shift),
+            ("keyboard_type", json!({"text": "aA!"}), shift),
+            (
+                "pointer_hold",
+                json!({"phase": "move", "target": p, "button": "right"}),
+                "refused: right is not held.",
+            ),
+            ("pointer_click", json!({"target": {"ref": "e9.9"}}), "Stale ref e9.9"),
+            ("pointer_click", json!({"target": p, "button": "back"}), "button\n"),
+            ("pointer_click", json!({"target": p, "count": 4}), "count\n"),
+            ("pointer_click", json!({"target": p, "modifiers": "ctrl+"}), "Unknown modifier: ''"),
+            (
+                "pointer_drag",
+                json!({"from": p, "to": p, "modifiers": "hyper"}),
+                "Unknown modifier: 'hyper'",
+            ),
+            ("pointer_scroll", json!({"target": p, "delta": 559_241}), "delta 559241 is too large"),
+            ("keyboard_press", json!({"keys": "ctrl+nokey"}), "Unknown key: ctrl+nokey"),
+            (
+                "keyboard_hold",
+                json!({"phase": "press", "keys": "ctrl+nokey"}),
+                "Unknown key: ctrl+nokey",
+            ),
+            (
+                "keyboard_hold",
+                json!({"phase": "release", "keys": "shift+nokey"}),
+                "Unknown key: shift+nokey",
+            ),
+            (
+                "keyboard_type",
+                json!({"text": "a\rb€"}),
+                "keyboard_type cannot type '\\r', '€'.\nRetry with method=\"unicode\".",
+            ),
+            ("keyboard_type", json!({"text": "a\0b"}), "keyboard_type cannot type '\\x00'."),
+            (
+                "keyboard_type",
+                json!({"text": "a\0b", "method": "unicode"}),
+                "text must not contain NUL characters",
+            ),
+            ("touch_swipe", json!({"from": p, "to": p, "fingers": 17}), "fingers must be at most"),
+        ];
+        let mut session = WithInput::new();
+        session.hold_left_and_shift();
+        for (tool, arguments, expected) in cases {
+            let context = format!("{tool} {arguments}");
+            let error = session.call(tool, arguments).unwrap_err().to_string();
+            assert!(error.contains(expected), "{context}: {error}");
+            assert!(session.client.take().is_empty(), "{context}");
+        }
+        let held = session.engine.held();
+        assert_eq!((held.buttons, held.keys), (vec!["left".to_owned()], vec!["shift".to_owned()]));
+    }
+
+    #[test]
+    fn a_held_key_does_not_keep_the_pointer_from_moving() {
+        let mut session = WithInput::new();
+        session.call("keyboard_hold", json!({"phase": "press", "keys": "?"})).unwrap();
+        session.client.take();
+        let (_, text, sent) = session.done("pointer_move", json!({"target": {"x": 7, "y": 9}}));
+        assert_eq!(text, "Mouse moved to (7, 9)\nStill held: shift, /");
+        assert_eq!(sent, [Event::Motion(6.0, 9.0), Event::Motion(7.0, 9.0)]);
+    }
+
+    #[test]
+    fn a_hold_says_whether_it_changed_anything() {
+        let mut session = WithInput::new();
+        let target = json!({"x": 1, "y": 2});
+        for (tool, control) in
+            [("pointer_hold", json!({"target": target})), ("keyboard_hold", json!({"keys": "a"}))]
+        {
+            for (phase, changed) in
+                [("press", true), ("press", false), ("release", true), ("release", false)]
+            {
+                let mut arguments = control.clone();
+                arguments["phase"] = json!(phase);
+                let (result, text, _) = session.done(tool, arguments);
+                assert_eq!(result["changed"], json!(changed), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn scroll_steps_are_at_least_one_and_reported() {
+        let target = json!({"x": 300, "y": 200});
+        let mut session = WithInput::new();
+        for steps in [0, -4] {
+            let arguments = json!({"target": target, "delta": 1, "steps": steps});
+            let (result, _, sent) = session.done("pointer_scroll", arguments);
+            assert_eq!(result["steps"], json!(1));
+            assert_eq!(sent[2..], [Event::Scroll(0.0, 15.0), Event::ScrollStop]);
+        }
+        let arguments =
+            json!({"target": target, "delta": -2, "axis": "horizontal", "unit": "detent"});
+        let (_, _, sent) = session.done("pointer_scroll", arguments);
+        assert_eq!(sent[2..], [Event::ScrollDiscrete(-240, 0), Event::ScrollStop]);
+    }
+
+    #[test]
+    fn empty_text_presses_nothing() {
+        let mut session = WithInput::new();
+        for method in ["keys", "unicode"] {
+            let (result, _, sent) =
+                session.done("keyboard_type", json!({"text": "", "method": method}));
+            assert_eq!((&result["chars"], &result["echo"]), (&json!(0), &json!("''")));
+            assert!(sent.is_empty(), "{method}: {sent:?}");
+        }
+    }
+
+    #[test]
+    fn a_lost_input_connection_is_reported_by_info_and_by_stop() {
+        let mut session = WithInput::new();
+        session.hold_left_and_shift();
+        let (info, _, _) = session.done("session_info", json!({}));
+        assert_eq!(info["session"]["input_backend"], json!("eis"));
+
+        session.client.state().disconnected = true;
+        let (info, _, _) = session.done("session_info", json!({}));
+        assert_eq!(info["warnings"], json!([EIS_DISCONNECTED_WARNING]));
+        assert_eq!(info["held"], json!({"buttons": [], "keys": []}));
+        assert_eq!(info["session"]["input_backend"], json!(null));
+
+        let (stopped, _, _) = session.done("session_stop", json!({}));
+        assert_eq!(stopped["warnings"], json!([EIS_DISCONNECTED_WARNING]));
+        assert_eq!(stopped["released"], json!({"buttons": [], "keys": []}));
+    }
+
+    #[test]
+    fn a_replaced_device_is_reported_and_nothing_is_sent() {
+        let mut session = WithInput::new();
+        session.hold_left_and_shift();
+        session.client.state().lost_roles = vec![Role::Pointer];
+        let warning = "KWin replaced the EIS pointer device: held left stays pressed";
+        for warnings in [json!([warning]), json!([])] {
+            let (info, _, sent) = session.done("session_info", json!({}));
+            assert_eq!(info["warnings"], warnings);
+            assert_eq!(info["held"], json!({"buttons": ["left"], "keys": ["shift"]}));
+            assert!(sent.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_stop_releases_what_is_held_and_gives_apps_time_to_handle_it() {
+        let mut session = WithInput::new();
+        session.hold_left_and_shift();
+        let (stopped, _, sent) = session.done("session_stop", json!({}));
+        assert_eq!(stopped["released"], json!({"buttons": ["left"], "keys": ["shift"]}));
+        assert_eq!(sent, [Event::Key(42, false), Event::Button(0x110, false)]);
+        // GTK 3 crashes when the accessibility client leaves while it handles a key.
+        let closed = session.client.state().closed.expect("the connection is closed");
+        assert!(closed.elapsed() >= INPUT_SETTLE, "{:?}", closed.elapsed());
     }
 }

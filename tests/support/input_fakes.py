@@ -152,7 +152,7 @@ class _RuleNames(ctypes.Structure):
     ]
 
 
-def xkb_keymap(layouts: str) -> bytes:
+def xkb_keymap(layouts: str, variants: str = "", options: str = "") -> bytes:
     """The keymap of an XKB layout list (``"us,ru"``), as KWin serializes it."""
     lib = ctypes.CDLL("libxkbcommon.so.0")
     ptr = ctypes.c_void_p
@@ -167,7 +167,7 @@ def xkb_keymap(layouts: str) -> bytes:
         function = getattr(lib, name)
         function.restype, function.argtypes = result, arguments
     context = lib.xkb_context_new(0)
-    names = _RuleNames(b"evdev", b"pc105", layouts.encode(), b"", b"")
+    names = _RuleNames(b"evdev", b"pc105", layouts.encode(), variants.encode(), options.encode())
     keymap = lib.xkb_keymap_new_from_names(context, ctypes.byref(names), 0)
     assert keymap, f"no XKB keymap for {layouts!r}"
     text = lib.xkb_keymap_get_as_string(keymap, 1)

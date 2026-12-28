@@ -146,7 +146,7 @@ include = [
     "tests/support/screencast_probe.py",
     "tests/integration/test_capture_native.py",
     "tests/integration/test_dbus_call.py",
-    "tests/integration/test_eis_device_replacement.py",
+    "tests/support/input_support.py",
     "tests/support/transient_probe.py",
     "tests/support/window_zoo.py",
 ]
