@@ -297,13 +297,14 @@ def test_tool_surface_name_sets() -> None:
 
 # -- runner ---------------------------------------------------------------------
 
-# Records its arguments. The containers whose number is in $FAILING exit with status 1.
+# Records its arguments. The containers whose number is in $FAILING exit with status 1; "devices"
+# stands for the one that looks for the devices of the Docker host.
 _DOCKER_STUB = """\
 #!/bin/sh
 printf '%s\\n' "$*" >> "$DOCKER_LOG"
 case "$*" in
     info*) echo 2 ;;
-    */host-dev/udmabuf*) echo "/host-dev/udmabuf 108" ;;
+    *:/host-dev:ro*) [ "$FAILING" != devices ] && echo "udmabuf 108" ;;
     *--name=*-"$FAILING"\\ *) echo "one test failed"; exit 1 ;;
     *) echo "all passed" ;;
 esac
@@ -332,6 +333,13 @@ def _run_docker_tests(
         check=False,
     )
     return result.returncode, result.stdout + result.stderr, log.read_text().splitlines()
+
+
+def test_the_runner_runs_nothing_if_it_cannot_look_for_devices(tmp_path: Path) -> None:
+    """Without them, tests that need one would be skipped."""
+    status, output, commands = _run_docker_tests(tmp_path, failing="devices")
+    assert status != 0, output
+    assert not [command for command in commands if "--claims=/claims" in command]
 
 
 @pytest.mark.qa("QA-PKG-014")
