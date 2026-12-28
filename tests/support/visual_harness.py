@@ -268,55 +268,6 @@ def _wait_for_x_display(display: str, process: subprocess.Popen[bytes], xdpyinfo
     raise _StartupError(f"X display {display} did not become ready")
 
 
-@contextmanager
-def unrelated_x_display(
-    artifact_dir: Path, *, screen_size: tuple[int, int] = (640, 480)
-) -> Generator[str]:
-    """Own a real X display whose root contains no nested KWin output window."""
-    xvfb = _executable("Xvfb")
-    xdpyinfo = _executable("xdpyinfo")
-    process: subprocess.Popen[bytes] | None = None
-    read_fd: int | None = None
-    write_fd: int | None = None
-    width, height = screen_size
-    with (
-        (artifact_dir / "unrelated-xvfb.stdout.log").open("wb") as stdout,
-        (artifact_dir / "unrelated-xvfb.stderr.log").open("wb") as stderr,
-    ):
-        try:
-            read_fd, write_fd = os.pipe()
-            process = subprocess.Popen(
-                [
-                    xvfb,
-                    "-displayfd",
-                    str(write_fd),
-                    "-screen",
-                    "0",
-                    f"{width}x{height}x24",
-                    "-nolisten",
-                    "tcp",
-                    "-noreset",
-                ],
-                stdout=stdout,
-                stderr=stderr,
-                pass_fds=(write_fd,),
-                start_new_session=True,
-            )
-            os.close(write_fd)
-            write_fd = None
-            display = f":{_read_display_number(read_fd, process)}"
-            os.close(read_fd)
-            read_fd = None
-            _wait_for_x_display(display, process, xdpyinfo)
-            yield display
-        finally:
-            if read_fd is not None:
-                os.close(read_fd)
-            if write_fd is not None:
-                os.close(write_fd)
-            _terminate_process_group(process)
-
-
 def _read_dbus_address(path: Path) -> str:
     try:
         return path.read_text(encoding="utf-8", errors="replace").strip()
