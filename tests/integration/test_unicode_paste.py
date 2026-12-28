@@ -30,13 +30,14 @@ from media_support import (
     copy,
     held_selection,
     helpers,
+    konsole_with_cat,
     offered_types,
     seed,
     selection,
     wl_paste,
 )
 from probe_session import KEY_KINDS, Probe, of_kind, probe_session, spawn_probe
-from session_harness import live_kwin, session_of
+from session_harness import live_kwin, session_of, virtual_session
 from session_support import DIRECT_START, deny_activation, stopped
 
 from driver._binary import BINARY
@@ -218,6 +219,22 @@ class TestFailedPaste:
         probe.wait_for_entry(PRIOR)
         probe.engine.keyboard_type("ok")
         probe.wait_for_entry(PRIOR + "ok")
+
+
+@pytest.mark.qa("QA-INP-061")
+@pytest.mark.qa("QA-INP-063")
+def test_a_failed_paste_leaves_the_next_key_of_a_terminal_alone(tmp_path: Path) -> None:
+    """A terminal passes a key on that is no shortcut of its own, and ^V quotes the next one."""
+    with virtual_session() as engine:
+        konsole, received = konsole_with_cat(engine, tmp_path)
+        seed(_display(engine), PRIOR)
+        with stopped(konsole), pytest.raises(RuntimeError) as failed:
+            engine.keyboard_type(SECRET, method="unicode")
+        assert str(failed.value) == f"Failed to type unicode: {SECRET!r}"
+        # Konsole now handles the chord, with what was restored, and then these keys.
+        engine.keyboard_type("\nnext\n")
+        wait_until(lambda: received.read_bytes().endswith(b"next\n"), "the next line", 5)
+        assert received.read_bytes() == f"ready\n{PRIOR}\nnext\n".encode()
 
 
 # ── a helper that misbehaves ──────────────────────────────────────────────
