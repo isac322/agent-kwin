@@ -135,11 +135,10 @@ indent-style = "space"
 python-version = "3.13"
 root = [".", "tests/support"]
 
-# gi.repository and dbus.bus are dynamic modules that cannot be resolved statically
+# The members of gi.repository exist only at run time.
 [[tool.ty.overrides]]
 include = [
     "tests/support/elements_fakes.py",
-    "tests/support/gui_probe.py",
     "tests/support/hostile_text.py",
     "tests/support/input_fakes.py",
     "tests/support/interaction_probe.py",
@@ -150,10 +149,5 @@ include = [
     "tests/support/window_zoo.py",
 ]
 [tool.ty.overrides.rules]
-import-not-found = "ignore"
 missing-module-member = "ignore"
 
-[[tool.ty.overrides]]
-include = ["tests/support/visual_harness.py"]
-[tool.ty.overrides.rules]
-possibly-missing-attribute = "ignore"

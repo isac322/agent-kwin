@@ -16,12 +16,13 @@ import subprocess
 import tempfile
 import time
 from contextlib import ExitStack
-from pathlib import Path
 from typing import TYPE_CHECKING, Self
 
 import pytest
-from kwin_oracle import KWinOracle
-from probe_session import PROBE_APP, Probe, of_kind, start_probe_session
+from _asserts import wait_until
+from probe_session import PROBE_APP, Probe, of_kind, probe_session
+from session_harness import session_of
+from session_support import is_gone, processes
 
 from driver._binary import BINARY
 from driver.core import (
@@ -34,6 +35,7 @@ from driver.models import Locator, Point, TypedArg, WindowSelector
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
 EXIT_TIMEOUT_S = 20
 _REF = re.compile(r"\be\d+\.\d+\b")
@@ -92,45 +94,23 @@ class Repl:
         return rest
 
 
-def _alive(pid: int) -> bool:
-    """Running, and no zombie: the container may have no reaper."""
-    try:
-        return Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0] != "Z"
-    except (FileNotFoundError, ProcessLookupError):
-        return False
-
-
 def _kwin_pids() -> set[int]:
-    pids = set()
-    for comm in Path("/proc").glob("[0-9]*/comm"):
-        try:
-            if comm.read_text().strip() == "kwin_wayland" and _alive(int(comm.parent.name)):
-                pids.add(int(comm.parent.name))
-        except (FileNotFoundError, ProcessLookupError):
-            continue
-    return pids
+    return {process.pid for process in processes() if process.program == "kwin_wayland"}
 
 
 def _wait_dead(pids: set[int]) -> None:
-    deadline = time.monotonic() + 15
-    while alive := {pid for pid in pids if _alive(pid)}:
-        assert time.monotonic() < deadline, alive
-        time.sleep(0.05)
+    wait_until(lambda: all(map(is_gone, pids)), f"{pids} live", 15)
 
 
 @pytest.fixture(scope="class")
 def probe(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Probe]:
-    engine = AutomationEngine()
-    try:
-        yield start_probe_session(engine, tmp_path_factory.mktemp("probe"))
-    finally:
-        engine.session_stop()
+    with probe_session(tmp_path_factory.mktemp("probe")) as probe:
+        yield probe
 
 
 @pytest.fixture(scope="class")
 def repl(probe: Probe) -> Iterator[Repl]:
-    info = probe.engine.session_info().session
-    assert info is not None
+    info = session_of(probe.engine)
     with Repl() as repl:
         text = repl.ok(
             f"session_connect dbus_address={info.dbus_address} "
@@ -195,7 +175,7 @@ class TestConnectedRepl:
             "window_close is disabled in live sessions: it could discard unsaved work "
             "on the real desktop. Close the window through the app's own UI instead."
         )
-        assert KWinOracle(probe.dbus_address).window(probe.window_id) is not None
+        assert probe.oracle().window(probe.window_id) is not None
 
 
 @pytest.mark.qa("QA-CLI-005")

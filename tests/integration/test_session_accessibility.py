@@ -15,8 +15,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from host_desktop import connect, interface, owner_pid, wait_until
-from session_harness import live_kwin
+from _asserts import wait_until
+from host_desktop import connect, interface, owner_pid
+from session_harness import live_kwin, session_of
 from session_support import (
     A11Y_BUS,
     DIRECT_START,
@@ -248,8 +249,7 @@ def test_a_refusing_accessibility_bus_is_one_warning(
         assert warning.endswith(refusal)
     assert "second line" not in warning
     assert info.input_backend == "eis"
-    session = engine.session_info().session
-    assert session is not None and session.warnings == info.warnings
+    assert session_of(engine).warnings == info.warnings
 
 
 @pytest.mark.qa("QA-SES-028")

@@ -7,10 +7,9 @@ a test-owned D-Bus connection in a child process, and the script reports back
 with ``callDBus`` to a well-known name that child owns.
 
 Readers: ``windows()``, ``window(id)``, ``active_window()``, ``desktops()``,
-``current_desktop()``, ``cursor_pos()``. Scene setters (``activate``,
-``clear_active``, ``set_frame``, ``close``) exist only to arrange a situation
-before the tool under test runs; their effect is again verified through the
-readers, never through kwin-mcp.
+``current_desktop()``, ``cursor_pos()``. The scene setters ``activate`` and
+``set_frame`` exist only to arrange a situation before the tool under test runs;
+their effect is again verified through the readers, never through the tool.
 """
 
 from __future__ import annotations
@@ -42,7 +41,6 @@ gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib
 
 address = sys.argv[1]
-timeout_s = float(sys.argv[2])
 request = json.loads(sys.stdin.read())
 
 flags = (
@@ -115,7 +113,7 @@ try:
         sys.exit("KWin refused to load the oracle script")
     scripting("start", None, None)
     context = GLib.MainContext.default()
-    deadline = time.monotonic() + timeout_s
+    deadline = time.monotonic() + 10
     while not received and time.monotonic() < deadline:
         if not context.iteration(False):
             time.sleep(0.005)
@@ -129,7 +127,7 @@ finally:
     directory.rmdir()
 
 if not received:
-    sys.exit(f"KWin did not run the oracle script within {timeout_s:.1f} s")
+    sys.exit("KWin did not run the oracle script within 10 s")
 sys.stdout.write(received[0])
 """
 
@@ -166,11 +164,9 @@ function describe(w) {
     }
     var parent = prop(w, "transientFor");
     var pid = prop(w, "pid");
-    var type = prop(w, "windowType");
     return {
         id: String(w.internalId),
         resourceClass: String(prop(w, "resourceClass") || ""),
-        resourceName: String(prop(w, "resourceName") || ""),
         caption: String(prop(w, "caption") || ""),
         pid: pid === null ? null : Number(pid),
         active: w === workspace.activeWindow,
@@ -178,7 +174,6 @@ function describe(w) {
         frame: rect(prop(w, "frameGeometry")),
         client: rect(prop(w, "clientGeometry")),
         desktops: desktops,
-        windowType: type === null ? null : Number(type),
         flags: flags
     };
 }
@@ -211,6 +206,17 @@ class Rect:
         return round(self.x), round(self.y), round(self.width), round(self.height)
 
 
+_KINDS = (
+    ("normalWindow", "normal"),
+    ("dialog", "dialog"),
+    ("utility", "utility"),
+    ("popupWindow", "popup"),
+    ("desktopWindow", "shell"),
+    ("dock", "shell"),
+    ("notification", "shell"),
+)
+
+
 @dataclass(frozen=True)
 class OracleWindow:
     """One entry of ``workspace.windowList()`` as KWin's scripting API reports it.
@@ -222,7 +228,6 @@ class OracleWindow:
 
     id: str
     resource_class: str
-    resource_name: str
     caption: str
     pid: int | None
     active: bool
@@ -230,28 +235,7 @@ class OracleWindow:
     frame: Rect | None
     client: Rect | None
     desktops: tuple[str, ...]
-    window_type: int | None
     flags: frozenset[str]
-
-    @property
-    def normal(self) -> bool:
-        return "normalWindow" in self.flags
-
-    @property
-    def dialog(self) -> bool:
-        return "dialog" in self.flags
-
-    @property
-    def utility(self) -> bool:
-        return "utility" in self.flags
-
-    @property
-    def popup(self) -> bool:
-        return "popupWindow" in self.flags
-
-    @property
-    def shell(self) -> bool:
-        return bool(self.flags & {"desktopWindow", "dock", "notification"})
 
     @property
     def modal(self) -> bool:
@@ -275,23 +259,8 @@ class OracleWindow:
 
     @property
     def kind(self) -> str:
-        """The 1.0 ``Window.kind`` this window must have, from the design's mapping.
-
-        normalWindow -> normal, dialog -> dialog, utility -> utility,
-        popupWindow -> popup, desktopWindow | dock | notification -> shell,
-        anything else -> other; checked in that order.
-        """
-        if self.normal:
-            return "normal"
-        if self.dialog:
-            return "dialog"
-        if self.utility:
-            return "utility"
-        if self.popup:
-            return "popup"
-        if self.shell:
-            return "shell"
-        return "other"
+        """The ``Window.kind`` this window must have: the first of ``_KINDS`` that it is."""
+        return next((kind for flag, kind in _KINDS if flag in self.flags), "other")
 
 
 @dataclass(frozen=True)
@@ -300,7 +269,7 @@ class OracleDesktop:
 
     id: str
     name: str
-    x11_number: int | None
+    x11_number: int
 
 
 def _rect(raw: object) -> Rect | None:
@@ -314,12 +283,10 @@ def _window(raw: object) -> OracleWindow:
         msg = f"unexpected window record from KWin: {raw!r}"
         raise KWinOracleError(msg)
     pid = raw.get("pid")
-    window_type = raw.get("windowType")
     transient_for = raw.get("transientFor")
     return OracleWindow(
         id=str(raw["id"]),
         resource_class=str(raw["resourceClass"]),
-        resource_name=str(raw["resourceName"]),
         caption=str(raw["caption"]),
         pid=int(pid) if isinstance(pid, int | float) else None,
         active=bool(raw["active"]),
@@ -327,7 +294,6 @@ def _window(raw: object) -> OracleWindow:
         frame=_rect(raw.get("frame")),
         client=_rect(raw.get("client")),
         desktops=tuple(str(d) for d in raw.get("desktops") or []),
-        window_type=int(window_type) if isinstance(window_type, int | float) else None,
         flags=frozenset(str(flag) for flag in raw.get("flags") or []),
     )
 
@@ -335,9 +301,8 @@ def _window(raw: object) -> OracleWindow:
 class KWinOracle:
     """Reads KWin state on the session bus at ``dbus_address`` with test-owned scripts."""
 
-    def __init__(self, dbus_address: str, *, timeout_s: float = 10.0) -> None:
+    def __init__(self, dbus_address: str) -> None:
         self._dbus_address = dbus_address
-        self._timeout_s = timeout_s
 
     def run(self, body: str) -> object:
         """Run ``body`` as a KWin script and return the JSON value it passed to ``report``.
@@ -348,12 +313,12 @@ class KWinOracle:
         """
         try:
             result = subprocess.run(
-                [sys.executable, "-c", _RUNNER, self._dbus_address, str(self._timeout_s)],
+                [sys.executable, "-c", _RUNNER, self._dbus_address],
                 input=json.dumps({"helpers": _HELPERS, "body": body}),
                 capture_output=True,
                 text=True,
-                # The runner's D-Bus calls (5 s, then 3 times 20 s) end first, so it cleans up.
-                timeout=self._timeout_s + 70,
+                # The runner's waits (5 s, 3 times 20 s, 10 s) end first, so it cleans up.
+                timeout=80,
                 check=False,
             )
         except subprocess.TimeoutExpired as exc:
@@ -400,7 +365,7 @@ class KWinOracle:
             "for (var i = 0; i < list.length; i++) {\n"
             "    var d = list[i];\n"
             "    out.push({id: String(d.id), name: String(d.name),"
-            " x11: prop(d, 'x11DesktopNumber')});\n"
+            " x11_number: d.x11DesktopNumber});\n"
             "}\n"
             "var current = workspace.currentDesktop;\n"
             "report({desktops: out, current: current ? String(current.id) : null});"
@@ -408,15 +373,7 @@ class KWinOracle:
         if not isinstance(raw, dict) or not isinstance(raw.get("desktops"), list):
             msg = f"unexpected desktop list from KWin: {raw!r}"
             raise KWinOracleError(msg)
-        desktops = [
-            OracleDesktop(
-                id=str(entry["id"]),
-                name=str(entry["name"]),
-                x11_number=int(entry["x11"]) if isinstance(entry.get("x11"), int | float) else None,
-            )
-            for entry in raw["desktops"]
-        ]
-        return desktops, str(raw.get("current"))
+        return [OracleDesktop(**entry) for entry in raw["desktops"]], str(raw.get("current"))
 
     def desktops(self) -> list[OracleDesktop]:
         """``workspace.desktops`` in KWin's order."""
@@ -468,10 +425,6 @@ class KWinOracle:
         )
         return bool(raw)
 
-    def clear_active(self) -> None:
-        """Set ``workspace.activeWindow`` to null (KWin may refuse; read it back)."""
-        self.run("workspace.activeWindow = null;\nreport(true);")
-
     def set_frame(self, window_id: str, frame: Rect) -> bool:
         """Assign a window's frame geometry; False when no such window exists."""
         geometry = json.dumps(
@@ -480,15 +433,6 @@ class KWinOracle:
         raw = self.run(
             f"var w = findWindow({json.dumps(window_id)});\n"
             f"if (w) {{ w.frameGeometry = {geometry}; }}\n"
-            "report(w !== null);"
-        )
-        return bool(raw)
-
-    def close(self, window_id: str) -> bool:
-        """Ask a window to close like its titlebar button; False when it does not exist."""
-        raw = self.run(
-            f"var w = findWindow({json.dumps(window_id)});\n"
-            "if (w) { w.closeWindow(); }\n"
             "report(w !== null);"
         )
         return bool(raw)

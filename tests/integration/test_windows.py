@@ -9,6 +9,7 @@ import json
 from typing import TYPE_CHECKING
 
 import pytest
+from session_harness import virtual_session
 from window_zoo import APP_ID
 from windows_support import (
     activate,
@@ -20,7 +21,6 @@ from windows_support import (
     open_window,
     oracle_of,
     settled_windows,
-    virtual_session,
     wait_window,
     zoo_in,
 )
@@ -42,7 +42,7 @@ INJECTIONS = [f'"; {CLOSE_ALL} var z = "', f"'; {CLOSE_ALL} var z = '", f"`; {CL
 
 @pytest.fixture(scope="class")
 def session() -> Iterator[AutomationEngine]:
-    with virtual_session(screen_width=1280, screen_height=800) as engine:
+    with virtual_session() as engine:
         yield engine
 
 

@@ -1,180 +1,49 @@
-"""Lifecycle helper for deterministic visual tests against nested KWin."""
+"""A KWin to connect to whose screen can be captured, and what the capture tests do to it."""
 
 from __future__ import annotations
 
-import contextlib
 import functools
 import json
 import os
 import re
-import select
-import shutil
-import signal
 import subprocess
 import tempfile
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
-from uuid import uuid4
-from xml.etree import ElementTree
+from typing import TYPE_CHECKING, Any, Literal
 
+import dbus
+import dbus.bus
 import pytest
+from _asserts import wait_until
 from _suite_policy import CAPTURE_SKIP_PREFIX, NESTED_X11_SKIP_PREFIX, required_capabilities
+from host_desktop import connect
+from session_harness import live_kwin
 
 if TYPE_CHECKING:
     from collections.abc import Generator
-    from typing import BinaryIO
 
-    import dbus
-    import dbus.bus
-
-_SCREEN_WIDTH = 1280
-_SCREEN_HEIGHT = 800
-_X_READY_TIMEOUT = 10.0
-_SCALE_READY_TIMEOUT = 15.0
-_KWIN_READY_TIMEOUT = 30.0
-_SCREENSHOT_BUS_NAME = "org.kde.KWin.ScreenShot2"
-_SCREENSHOT_OBJECT_PATH = "/org/kde/KWin/ScreenShot2"
-_PLUGINS_INTERFACE = "org.kde.KWin.Plugins"
-_PROVIDER_READY_TIMEOUT = 10.0
-_SPECTACLE_TIMEOUT = 30.0
-_REQUIRED_BUS_NAMES = {
-    "org.a11y.Bus",
-    "org.kde.KWin",
-}
-_KWIN_OUTPUT_WINDOW_TITLE = "KDE Wayland Compositor"
-_X_WINDOW_LINE = re.compile(r'^\s*(0x[0-9a-f]+) "([^"]*)".*\s(\d+)x(\d+)\+(-?\d+)\+(-?\d+)\s')
-
-
-@dataclass(frozen=True)
-class NestedVisualKWin:
-    """Connection details and retained evidence for a test-owned compositor."""
-
-    dbus_address: str
-    wayland_display: str
-    artifact_dir: Path
-    x_display: str
-    socket_path: Path
-    xvfb_stdout_path: Path
-    xvfb_stderr_path: Path
-    kwin_stdout_path: Path
-    kwin_stderr_path: Path
-    screenshot_service_available: bool | None = None
-    scale: float = 1.0
-    screen_size: tuple[int, int] = (_SCREEN_WIDTH, _SCREEN_HEIGHT)
-    output_count: int = 1
-
-    @property
-    def capture_backend(self) -> str:
-        """The real frame provider selected by this compositor's lifecycle."""
-        return "x11-scrot" if self.x_display else "screenshot2"
-
-    @property
-    def capture_env(self) -> dict[str, str]:
-        """Override inherited X11 forcing when the compositor is native virtual."""
-        return {
-            "DISPLAY": self.x_display,
-            "AGENT_KWIN_X11_SCREENSHOT": "1" if self.x_display else "0",
-        }
-
-
-class _StartupError(RuntimeError):
-    """Internal error annotated with readiness state before log collection."""
-
-
-_KWIN_SESSION_SCRIPT = r"""
-set -eu
-
-KWIN_PID=
-AT_SPI_PID=
-cleanup() {
-    set +e
-    if [ -n "$KWIN_PID" ]; then
-        kill "$KWIN_PID" 2>/dev/null || true
-    fi
-    if [ -n "$AT_SPI_PID" ]; then
-        kill "$AT_SPI_PID" 2>/dev/null || true
-    fi
-    if [ -n "$KWIN_PID" ]; then
-        wait "$KWIN_PID" 2>/dev/null || true
-    fi
-    if [ -n "$AT_SPI_PID" ]; then
-        wait "$AT_SPI_PID" 2>/dev/null || true
-    fi
-}
-trap cleanup EXIT
-trap 'exit 143' HUP INT TERM
-
-printf '%s\n' "$DBUS_SESSION_BUS_ADDRESS" > "$VISUAL_DBUS_ADDRESS_PATH"
-
-"$VISUAL_AT_SPI_LAUNCHER" --launch-immediately &
-AT_SPI_PID=$!
-
-set --
-if [ -n "${DISPLAY:-}" ]; then
-    set -- "DISPLAY=$DISPLAY"
-fi
-"$VISUAL_DBUS_UPDATE_ENVIRONMENT" "$@" \
-    WAYLAND_DISPLAY="$VISUAL_WAYLAND_DISPLAY" \
-    QT_QPA_PLATFORM=wayland \
-    XDG_CURRENT_DESKTOP=KDE \
-    XDG_SESSION_TYPE=wayland
-
-if [ "$VISUAL_NATIVE_CAPTURE" = 1 ]; then
-    set -- --virtual
-else
-    set -- --x11-display "$DISPLAY"
-fi
-
-env \
-    -u WAYLAND_DISPLAY \
-    -u QT_QPA_PLATFORM \
-    KWIN_WAYLAND_NO_PERMISSION_CHECKS=1 \
-    LIBGL_ALWAYS_SOFTWARE=1 \
-    "$VISUAL_KWIN_WAYLAND" \
-        "$@" \
-        --output-count "$VISUAL_OUTPUT_COUNT" \
-        --width "$VISUAL_SCREEN_WIDTH" \
-        --height "$VISUAL_SCREEN_HEIGHT" \
-        --no-lockscreen \
-        --socket "$VISUAL_WAYLAND_DISPLAY" &
-KWIN_PID=$!
-wait "$KWIN_PID"
-"""
-
-
-def _executable(name: str, *fallbacks: str) -> str:
-    path = shutil.which(name)
-    if path is not None:
-        return path
-    for fallback in fallbacks:
-        if Path(fallback).is_file() and os.access(fallback, os.X_OK):
-            return fallback
-    raise _StartupError(f"required executable not found: {name}")
+_SCREENSHOT2 = "org.kde.KWin.ScreenShot2"
+_PROVIDER_READY_TIMEOUT_S = 10.0
+_READY_BUS_NAMES = {"org.a11y.Bus", "org.kde.KWin"}
 
 
 @functools.cache
 def requires_native_capture() -> bool:
-    """Inspect installed KWin only when a running test requests its backend."""
-    environment = {**os.environ, "QT_QPA_PLATFORM": "offscreen"}
-    try:
-        result = subprocess.run(
-            [_executable("kwin_wayland"), "--version"],
-            env=environment,
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise _StartupError(f"could not inspect installed KWin version: {error}") from error
-    version_text = f"{result.stdout}\n{result.stderr}"
-    match = re.search(r"\bkwin(?:_wayland)?\s+(\d+)\.(\d+)(?:\.\d+)?", version_text)
-    if result.returncode != 0 or match is None:
-        raise _StartupError(f"could not parse installed KWin version: {version_text.strip()}")
-    return tuple(int(part) for part in match.groups()) >= (6, 8)
+    """Whether this KWin, 6.8 or later, captures only its own outputs and no X11 window."""
+    result = subprocess.run(
+        ["kwin_wayland", "--version"],
+        env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=True,
+    )
+    version = re.search(r"\bkwin(?:_wayland)?\s+(\d+)\.(\d+)", result.stdout + result.stderr)
+    assert version is not None, result
+    return (int(version[1]), int(version[2])) >= (6, 8)
 
 
 @functools.cache
@@ -192,106 +61,8 @@ def captures_virtual_outputs() -> bool:
     return False
 
 
-def _group_exists(process: subprocess.Popen[bytes]) -> bool:
-    try:
-        os.killpg(process.pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-def _terminate_process_group(process: subprocess.Popen[bytes] | None) -> None:
-    if process is None:
-        return
-
-    with contextlib.suppress(ProcessLookupError, PermissionError):
-        os.killpg(process.pid, signal.SIGTERM)
-
-    deadline = time.monotonic() + 5.0
-    while time.monotonic() < deadline:
-        process.poll()
-        if not _group_exists(process):
-            break
-        time.sleep(0.05)
-
-    if _group_exists(process):
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(process.pid, signal.SIGKILL)
-
-    with contextlib.suppress(subprocess.TimeoutExpired):
-        process.wait(timeout=3.0)
-
-
-def _read_display_number(fd: int, process: subprocess.Popen[bytes]) -> str:
-    deadline = time.monotonic() + _X_READY_TIMEOUT
-    payload = bytearray()
-    while time.monotonic() < deadline:
-        if process.poll() is not None:
-            raise _StartupError(f"Xvfb exited with status {process.returncode}")
-        remaining = deadline - time.monotonic()
-        readable, _, _ = select.select([fd], [], [], min(remaining, 0.25))
-        if not readable:
-            continue
-        chunk = os.read(fd, 32)
-        if not chunk:
-            break
-        payload.extend(chunk)
-        if b"\n" in payload:
-            break
-
-    value = bytes(payload).splitlines()[0].decode(errors="replace").strip() if payload else ""
-    if not value.isdigit():
-        raise _StartupError("Xvfb did not report an allocated display")
-    return value
-
-
-def _wait_for_x_display(display: str, process: subprocess.Popen[bytes], xdpyinfo: str) -> None:
-    deadline = time.monotonic() + _X_READY_TIMEOUT
-    while time.monotonic() < deadline:
-        if process.poll() is not None:
-            raise _StartupError(f"Xvfb exited with status {process.returncode}")
-        try:
-            result = subprocess.run(
-                [xdpyinfo, "-display", display],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=1.0,
-                check=False,
-            )
-        except subprocess.TimeoutExpired:
-            result = None
-        if result is not None and result.returncode == 0:
-            return
-        time.sleep(0.1)
-    raise _StartupError(f"X display {display} did not become ready")
-
-
-def _read_dbus_address(path: Path) -> str:
-    try:
-        return path.read_text(encoding="utf-8", errors="replace").strip()
-    except FileNotFoundError:
-        return ""
-
-
-def _bus_names(dbus_address: str) -> set[str]:
-    # Keep dbus-python optional until the Linux-only visual context is entered.
-    import dbus
-    import dbus.bus
-
-    bus = dbus.bus.BusConnection(dbus_address)
-    try:
-        return {str(name) for name in bus.list_names()}
-    finally:
-        bus.close()
-
-
-def _screenshot_provider_available(bus: dbus.bus.BusConnection) -> bool:
-    """Inspect the real KWin object rather than inferring readiness from its bus name."""
-    import dbus
-
-    provider = bus.get_object("org.kde.KWin", _SCREENSHOT_OBJECT_PATH, introspect=False)
+def _provides_screenshots(bus: dbus.bus.BusConnection) -> bool:
+    provider = bus.get_object("org.kde.KWin", "/org/kde/KWin/ScreenShot2", introspect=False)
     try:
         xml = provider.Introspect(dbus_interface="org.freedesktop.DBus.Introspectable", timeout=2)
     except dbus.DBusException as error:
@@ -301,563 +72,179 @@ def _screenshot_provider_available(bus: dbus.bus.BusConnection) -> bool:
         }:
             return False
         raise
-    root = ElementTree.fromstring(str(xml))
-    return any(node.get("name") == _SCREENSHOT_BUS_NAME for node in root.findall("interface"))
+    return f'"{_SCREENSHOT2}"' in str(xml)
 
 
-def _wait_for_provider(
-    bus: dbus.bus.BusConnection, *, available: bool, plugins: dbus.Interface | None = None
-) -> None:
-    deadline = time.monotonic() + _PROVIDER_READY_TIMEOUT
-    observed = False
-    loaded: set[str] | None = None
-    while time.monotonic() < deadline:
-        observed = _screenshot_provider_available(bus)
-        service_available = _SCREENSHOT_BUS_NAME in {str(name) for name in bus.list_names()}
-        if plugins is not None:
-            loaded = {
-                str(name)
-                for name in plugins.Get(
-                    _PLUGINS_INTERFACE,
-                    "LoadedPlugins",
-                    dbus_interface="org.freedesktop.DBus.Properties",
-                    timeout=2,
-                )
-            }
-        plugin_matches = loaded is None or ("screenshot" in loaded) == available
-        if observed == available and plugin_matches and (not available or service_available):
-            return
-        time.sleep(0.1)
-    raise _StartupError(
-        f"ScreenShot2 provider did not become available={available}: "
-        f"interface={observed}, loaded_plugins={loaded}"
+def _wait_for_provider(bus: dbus.bus.BusConnection) -> None:
+    wait_until(
+        lambda: _provides_screenshots(bus) and bus.name_has_owner(_SCREENSHOT2),
+        "no ScreenShot2",
+        _PROVIDER_READY_TIMEOUT_S,
     )
 
 
 @contextmanager
 def screenshot_provider_unavailable(dbus_address: str) -> Generator[None]:
-    """Unload the measured KWin screenshot plugin and restore it even after failure."""
-    import dbus
-    import dbus.bus
-
-    bus = dbus.bus.BusConnection(dbus_address)
+    """Unload KWin's screenshot plugin. A KWin that has none stays as it is."""
+    bus = connect(dbus_address)
+    if not _provides_screenshots(bus):
+        yield
+        return
+    plugins = dbus.Interface(
+        bus.get_object("org.kde.KWin", "/Plugins", introspect=False), "org.kde.KWin.Plugins"
+    )
+    plugins.UnloadPlugin("screenshot", timeout=5)
     try:
-        if not _screenshot_provider_available(bus):
-            # Legacy virtual KWin already lacks this object; do not invent an Effect API.
-            _wait_for_provider(bus, available=False)
-            yield
-            return
-        plugins = dbus.Interface(
-            bus.get_object("org.kde.KWin", "/Plugins", introspect=False),
-            _PLUGINS_INTERFACE,
+        wait_until(
+            lambda: not _provides_screenshots(bus),
+            "ScreenShot2 is still there",
+            _PROVIDER_READY_TIMEOUT_S,
         )
-        _wait_for_provider(bus, available=True, plugins=plugins)
-        try:
-            result = plugins.UnloadPlugin("screenshot", timeout=5)
-            if result is not None:
-                raise _StartupError(f"UnloadPlugin must return void, got {result!r}")
-            _wait_for_provider(bus, available=False, plugins=plugins)
-            yield
-        finally:
-            if not plugins.LoadPlugin("screenshot", timeout=5):
-                raise _StartupError("LoadPlugin('screenshot') failed to restore the provider")
-            _wait_for_provider(bus, available=True, plugins=plugins)
+        yield
     finally:
-        bus.close()
+        assert plugins.LoadPlugin("screenshot", timeout=5)
+        _wait_for_provider(bus)
 
 
-def spectacle_oracle(
-    dbus_address: str,
-    wayland_display: str,
-    output_path: Path,
-    *,
-    include_cursor: bool = False,
-) -> Path:
-    """Capture and decode an independent real Spectacle PNG, retaining command and logs."""
-    from PIL import Image
-
-    spectacle = Path("/usr/bin/spectacle")
-    if not spectacle.is_file() or not os.access(spectacle, os.X_OK):
-        raise RuntimeError("the independent PNG oracle requires /usr/bin/spectacle")
-    if output_path.exists():
-        raise RuntimeError(f"oracle output must not already exist: {output_path}")
-    home_dir = output_path.parent / "spectacle-oracle-home"
-    for subdir in (".config", ".local/share", ".local/state"):
-        (home_dir / subdir).mkdir(parents=True, exist_ok=True)
-    environment = {
+def _client_env(dbus_address: str, wayland_display: str) -> dict[str, str]:
+    env = {
         **os.environ,
-        "HOME": str(home_dir),
-        "XDG_CONFIG_HOME": str(home_dir / ".config"),
-        "XDG_DATA_HOME": str(home_dir / ".local/share"),
-        "XDG_STATE_HOME": str(home_dir / ".local/state"),
         "DBUS_SESSION_BUS_ADDRESS": dbus_address,
         "WAYLAND_DISPLAY": wayland_display,
         "QT_QPA_PLATFORM": "wayland",
         "XDG_CURRENT_DESKTOP": "KDE",
         "XDG_SESSION_TYPE": "wayland",
     }
-    environment.pop("DISPLAY", None)
-    command = [str(spectacle), "-b", "-n", "-f", "-o", str(output_path)]
-    if include_cursor:
-        command.append("-p")
-    output_path.with_suffix(".command.log").write_text(
-        f"{' '.join(command)}\ntimeout={_SPECTACLE_TIMEOUT:g}s\n", encoding="utf-8"
-    )
-    process: subprocess.Popen[bytes] | None = None
-    with (
-        output_path.with_suffix(".stdout.log").open("wb") as stdout,
-        output_path.with_suffix(".stderr.log").open("wb") as stderr,
-    ):
-        try:
-            process = subprocess.Popen(
-                command,
-                env=environment,
-                stdout=stdout,
-                stderr=stderr,
-                start_new_session=True,
-            )
-            try:
-                returncode = process.wait(timeout=_SPECTACLE_TIMEOUT)
-            except subprocess.TimeoutExpired as error:
-                raise RuntimeError(
-                    f"independent Spectacle oracle timed out after {_SPECTACLE_TIMEOUT:g}s; "
-                    f"evidence: {output_path.parent}"
-                ) from error
-            if returncode != 0:
-                raise RuntimeError(
-                    f"independent Spectacle oracle exited {returncode}; "
-                    f"evidence: {output_path.parent}"
-                )
-        finally:
-            _terminate_process_group(process)
-    try:
-        with Image.open(output_path) as image:
-            if image.format != "PNG" or min(image.size) <= 0:
-                raise RuntimeError(
-                    f"independent Spectacle oracle produced no valid PNG: {output_path}"
-                )
-            image.load()
-    except OSError as error:
-        raise RuntimeError(
-            f"independent Spectacle oracle PNG cannot be decoded: {output_path}"
-        ) from (error)
-    return output_path
-
-
-def _wait_for_kwin(
-    *,
-    process: subprocess.Popen[bytes],
-    xvfb_process: subprocess.Popen[bytes] | None,
-    address_path: Path,
-    socket_path: Path,
-) -> tuple[str, bool]:
-    deadline = time.monotonic() + _KWIN_READY_TIMEOUT
-    dbus_address = ""
-    socket_ready = False
-    observed_names: set[str] = set()
-    last_bus_error = ""
-
-    while time.monotonic() < deadline:
-        if process.poll() is not None:
-            raise _StartupError(f"KWin session exited with status {process.returncode}")
-        if xvfb_process is not None and xvfb_process.poll() is not None:
-            raise _StartupError(f"Xvfb exited with status {xvfb_process.returncode}")
-
-        if not dbus_address:
-            dbus_address = _read_dbus_address(address_path)
-        socket_ready = socket_path.is_socket()
-        if dbus_address:
-            try:
-                observed_names = _bus_names(dbus_address)
-                last_bus_error = ""
-            except Exception as error:  # D-Bus may reject connections while starting.
-                last_bus_error = f"{type(error).__name__}: {error}"
-                dbus_address = ""
-
-        if socket_ready and observed_names >= _REQUIRED_BUS_NAMES:
-            return dbus_address, _SCREENSHOT_BUS_NAME in observed_names
-        time.sleep(0.1)
-
-    missing_names = sorted(_REQUIRED_BUS_NAMES - observed_names)
-    state = (
-        f"dbus={bool(dbus_address)}, socket={socket_ready}, "
-        f"missing_bus_names={missing_names}, "
-        f"screenshot_service={_SCREENSHOT_BUS_NAME in observed_names}"
-    )
-    if last_bus_error:
-        state += f", bus_error={last_bus_error}"
-    raise _StartupError(f"nested KWin did not become ready ({state})")
-
-
-def _kscreen_outputs(kscreen_doctor: str, env: dict[str, str]) -> list[dict[str, object]]:
-    result = subprocess.run(
-        [kscreen_doctor, "--json"],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
-    if result.returncode != 0:
-        raise _StartupError(f"kscreen-doctor --json failed: {result.stderr.strip()[-500:]}")
-    try:
-        outputs = json.loads(result.stdout)["outputs"]
-    except (KeyError, json.JSONDecodeError) as error:
-        raise _StartupError(f"kscreen-doctor --json was unreadable: {error}") from error
-    return [o for o in outputs if o.get("enabled", True)]
-
-
-def _apply_output_scale(
-    *,
-    dbus_address: str,
-    wayland_display: str,
-    scale: float,
-    log_path: Path,
-    isolated_home: dict[str, str],
-) -> None:
-    """Scale every nested KWin output through KScreen and wait until KWin applies it."""
-    kscreen_doctor = _executable("kscreen-doctor")
-    env = {
-        **os.environ,
-        **isolated_home,
-        "DBUS_SESSION_BUS_ADDRESS": dbus_address,
-        "WAYLAND_DISPLAY": wayland_display,
-        "QT_QPA_PLATFORM": "wayland",
-    }
     env.pop("DISPLAY", None)
-    outputs = _kscreen_outputs(kscreen_doctor, env)
-    if not outputs:
-        raise _StartupError("kscreen-doctor reported no enabled outputs")
-    arguments = [f"output.{output['name']}.scale.{scale:g}" for output in outputs]
-    result = subprocess.run(
-        [kscreen_doctor, *arguments],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
-    log_path.write_text(
-        f"$ kscreen-doctor {' '.join(arguments)}\nexit {result.returncode}\n"
-        f"{result.stdout}{result.stderr}",
-        encoding="utf-8",
-    )
-    if result.returncode != 0:
-        raise _StartupError(f"kscreen-doctor could not set scale {scale:g}: {result.stderr}")
-
-    deadline = time.monotonic() + _SCALE_READY_TIMEOUT
-    scales: list[object] = []
-    while time.monotonic() < deadline:
-        scales = [output.get("scale") for output in _kscreen_outputs(kscreen_doctor, env)]
-        if all(isinstance(s, int | float) and abs(s - scale) < 1e-3 for s in scales):
-            return
-        time.sleep(0.2)
-    raise _StartupError(f"nested KWin output scale stayed {scales}, expected {scale:g}")
+    return env
 
 
-def _output_windows(xwininfo: str, x_display: str) -> list[tuple[int, int, int]]:
-    """``(window id, x, y)`` of every KWin output window on the X root, by window id."""
-    result = subprocess.run(
-        [xwininfo, "-display", x_display, "-root", "-children"],
-        capture_output=True,
-        text=True,
-        timeout=5,
-        check=False,
-    )
-    windows: list[tuple[int, int, int]] = []
-    for line in result.stdout.splitlines():
-        match = _X_WINDOW_LINE.match(line)
-        if match is not None and match.group(2).startswith(_KWIN_OUTPUT_WINDOW_TITLE):
-            windows.append((int(match.group(1), 16), int(match.group(5)), int(match.group(6))))
-    return sorted(windows)
+def _home_env(home: str) -> dict[str, str]:
+    return {
+        "HOME": home,
+        "XDG_CONFIG_HOME": f"{home}/.config",
+        "XDG_DATA_HOME": f"{home}/.local/share",
+        "XDG_STATE_HOME": f"{home}/.local/state",
+    }
 
 
-def _place_output_windows(*, x_display: str, output_count: int, output_width: int) -> None:
-    """Lay KWin's output windows side by side on the X root (window i at x = i * width).
+def spectacle_oracle(dbus_address: str, wayland_display: str, output: Path) -> None:
+    """Have Spectacle write a PNG of the whole screen, with settings nobody changed."""
+    from PIL import Image
 
-    Without a window manager every output window of KWin's X11 windowed backend
-    sits at 0,0. KWin creates output i's window i-th, so ascending X window ids are
-    output order [INFERENCE: X11 backend creates outputs in index order].
-    """
-    xwininfo = _executable("xwininfo")
-    xdotool = _executable("xdotool")
-    deadline = time.monotonic() + _X_READY_TIMEOUT
-    windows = _output_windows(xwininfo, x_display)
-    while len(windows) != output_count:
-        if time.monotonic() >= deadline:
-            raise _StartupError(f"expected {output_count} KWin output windows, saw {windows}")
-        time.sleep(0.1)
-        windows = _output_windows(xwininfo, x_display)
-    env = {**os.environ, "DISPLAY": x_display}
-    for index, (window_id, _, _) in enumerate(windows):
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home:
         subprocess.run(
-            [xdotool, "windowmove", str(window_id), str(index * output_width), "0"],
-            env=env,
-            capture_output=True,
-            timeout=5,
+            ["/usr/bin/spectacle", "-b", "-n", "-f", "-o", str(output)],
+            env=_client_env(dbus_address, wayland_display) | _home_env(home),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=30,
             check=True,
         )
-    expected = [
-        (window_id, index * output_width, 0) for index, (window_id, _, _) in enumerate(windows)
-    ]
-    while (placed := _output_windows(xwininfo, x_display)) != expected:
-        if time.monotonic() >= deadline:
-            raise _StartupError(f"KWin output windows stayed at {placed}, expected {expected}")
-        time.sleep(0.1)
+    with Image.open(output) as image:
+        image.load()
 
 
-def _log_excerpt(path: Path, limit: int = 2000) -> str:
+def set_output_scale(dbus_address: str, wayland_display: str, scale: float) -> None:
+    """Scale every output through KScreen and wait until KWin applied it."""
+    env = _client_env(dbus_address, wayland_display)
+
+    def kscreen_doctor(*args: str) -> str:
+        return subprocess.run(
+            ["kscreen-doctor", *args],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=True,
+        ).stdout
+
+    def outputs() -> list[dict[str, Any]]:
+        listed = json.loads(kscreen_doctor("--json"))["outputs"]
+        return [output for output in listed if output.get("enabled", True)]
+
+    arguments = [f"output.{output['name']}.scale.{scale:g}" for output in outputs()]
+    assert arguments, "no enabled outputs"
+    kscreen_doctor(*arguments)
+    wait_until(
+        lambda: all(abs(output["scale"] - scale) < 1e-3 for output in outputs()),
+        f"the scale is not {scale:g}",
+        15,
+    )
+
+
+@contextmanager
+def _xvfb(width: int, height: int) -> Generator[str]:
+    """An X server for KWin's output window; yields its display."""
+    screen = ["-screen", "0", f"{width}x{height}x24"]
+    process = subprocess.Popen(
+        ["Xvfb", "-displayfd", "1", *screen, "-nolisten", "tcp", "-noreset"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    assert process.stdout is not None
     try:
-        text = path.read_text(encoding="utf-8", errors="replace").strip()
-    except FileNotFoundError:
-        return ""
-    if len(text) <= limit:
-        return text
-    return f"...{text[-limit:]}"
+        # Written once the server accepts connections.
+        number = process.stdout.readline().decode().strip()
+        assert number.isdigit(), "Xvfb did not start"
+        yield f":{number}"
+    finally:
+        process.terminate()
+        process.wait(timeout=10)
+        process.stdout.close()
 
 
-def _startup_message(reason: str, paths: tuple[Path, ...]) -> str:
-    excerpts: list[str] = []
-    for path in paths:
-        excerpt = _log_excerpt(path)
-        if excerpt:
-            excerpts.append(f"{path.name}:\n{excerpt}")
-    if not excerpts:
-        return f"visual KWin startup failed: {reason}"
-    return f"visual KWin startup failed: {reason}\n" + "\n".join(excerpts)
+@dataclass(frozen=True)
+class NestedVisualKWin:
+    dbus_address: str
+    wayland_display: str
+    capture_backend: str
+    capture_env: dict[str, str]
 
 
 @contextmanager
 def nested_visual_kwin(
     *,
     scale: float = 1.0,
-    screen_size: tuple[int, int] = (_SCREEN_WIDTH, _SCREEN_HEIGHT),
-    output_count: int = 1,
+    screen_size: tuple[int, int] = (1280, 800),
     backend: Literal["x11-scrot", "screenshot2"] | None = None,
 ) -> Generator[NestedVisualKWin]:
-    """Run the installed KWin's real visual backend for ``session_connect``.
+    """A KWin to connect to, with a screen that ``backend`` can capture.
 
-    KWin >= 6.8 uses native virtual outputs; without udmabuf the test is skipped.
-    Older versions retain the nested Xvfb/X11 lifecycle and output placement.
-    ``screen_size`` is each output's physical size, and KScreen applies ``scale``
-    before yielding, giving a logical size of ``screen_size / scale``.
-    ``backend`` chooses one of the two instead of the KWin version; the test is skipped where KWin
-    cannot do that.
+    ``x11-scrot`` is a KWin window on an Xvfb, ``screenshot2`` a virtual output; the default is
+    the one this KWin can do. The test is skipped where it cannot do ``backend``. ``screen_size``
+    is in device pixels, so the logical size is ``screen_size / scale``.
     """
-    if isinstance(output_count, bool) or output_count < 1:
-        msg = f"output_count must be a positive integer, got {output_count!r}"
-        raise ValueError(msg)
-    screen_width, screen_height = screen_size
-    artifact_root_value = os.environ.get("KWIN_MCP_ARTIFACT_DIR")
-    if not artifact_root_value:
-        raise RuntimeError("KWIN_MCP_ARTIFACT_DIR is required for visual KWin evidence")
-
-    artifact_root = Path(artifact_root_value)
-    artifact_root.mkdir(parents=True, exist_ok=True)
-    artifact_dir = Path(tempfile.mkdtemp(prefix="visual-kwin-", dir=artifact_root))
-    artifact_dir.chmod(0o755)
-    runtime_dir = Path(os.environ.get("XDG_RUNTIME_DIR", ""))
-    if not runtime_dir.is_dir():
-        raise RuntimeError("XDG_RUNTIME_DIR must name the existing runtime directory")
-    # Isolate KDE state per fixture: kscreen-doctor persists the applied output
-    # scale under $HOME, and the next session's KWin would silently restore it,
-    # shrinking a 1280x800 scale-1.0 workspace to 883x552. XDG_RUNTIME_DIR stays
-    # shared because it owns the Wayland socket directory.
-    home_dir = artifact_dir / "home"
-    for subdir in (".config", ".local/share", ".local/state"):
-        (home_dir / subdir).mkdir(parents=True, exist_ok=True)
-    isolated_home = {
-        "HOME": str(home_dir),
-        "XDG_CONFIG_HOME": str(home_dir / ".config"),
-        "XDG_DATA_HOME": str(home_dir / ".local" / "share"),
-        "XDG_STATE_HOME": str(home_dir / ".local" / "state"),
-    }
-
-    suffix = f"{os.getpid()}-{uuid4().hex[:12]}"
-    wayland_display = f"wayland-visual-{suffix}"
-    socket_path = runtime_dir / wayland_display
-    address_path = artifact_dir / "dbus-address.txt"
-    xvfb_stdout_path = artifact_dir / "xvfb.stdout.log"
-    xvfb_stderr_path = artifact_dir / "xvfb.stderr.log"
-    kwin_stdout_path = artifact_dir / "kwin.stdout.log"
-    kwin_stderr_path = artifact_dir / "kwin.stderr.log"
-    log_paths = (
-        xvfb_stdout_path,
-        xvfb_stderr_path,
-        kwin_stdout_path,
-        kwin_stderr_path,
-        artifact_dir / "startup-oracle.stdout.log",
-        artifact_dir / "startup-oracle.stderr.log",
-    )
-
-    xvfb_process: subprocess.Popen[bytes] | None = None
-    kwin_process: subprocess.Popen[bytes] | None = None
-    display_read_fd: int | None = None
-    display_write_fd: int | None = None
-    log_files: list[BinaryIO] = []
-
-    try:
-        backend = backend or ("screenshot2" if requires_native_capture() else "x11-scrot")
-        native_capture = backend == "screenshot2"
-        if native_capture and not captures_virtual_outputs():
-            pytest.skip(CAPTURE_SKIP_PREFIX)
-        if not native_capture and requires_native_capture():
-            pytest.skip(NESTED_X11_SKIP_PREFIX)
-        dbus_run_session = _executable("dbus-run-session")
-        dbus_update_environment = _executable("dbus-update-activation-environment")
-        kwin_wayland = _executable("kwin_wayland")
-        at_spi_launcher = _executable(
-            "at-spi-bus-launcher",
-            "/usr/libexec/at-spi-bus-launcher",
-            "/usr/lib/at-spi-bus-launcher",
-            "/usr/lib/at-spi2-core/at-spi-bus-launcher",
-            "/usr/libexec/at-spi2/at-spi-bus-launcher",
-        )
-
-        xvfb_stdout = xvfb_stdout_path.open("wb")
-        xvfb_stderr = xvfb_stderr_path.open("wb")
-        kwin_stdout = kwin_stdout_path.open("wb")
-        kwin_stderr = kwin_stderr_path.open("wb")
-        log_files.extend((xvfb_stdout, xvfb_stderr, kwin_stdout, kwin_stderr))
-
-        x_display = ""
-        if not native_capture:
-            xvfb = _executable("Xvfb")
-            xdpyinfo = _executable("xdpyinfo")
-            display_read_fd, display_write_fd = os.pipe()
-            try:
-                xvfb_process = subprocess.Popen(
-                    [
-                        xvfb,
-                        "-displayfd",
-                        str(display_write_fd),
-                        "-screen",
-                        "0",
-                        f"{screen_width * output_count}x{screen_height}x24",
-                        "-nolisten",
-                        "tcp",
-                        "-noreset",
-                    ],
-                    stdout=xvfb_stdout,
-                    stderr=xvfb_stderr,
-                    pass_fds=(display_write_fd,),
-                    start_new_session=True,
-                )
-            except OSError as error:
-                raise _StartupError(f"could not start Xvfb: {error}") from error
-            os.close(display_write_fd)
-            display_write_fd = None
-            display_number = _read_display_number(display_read_fd, xvfb_process)
-            os.close(display_read_fd)
-            display_read_fd = None
-            x_display = f":{display_number}"
-            _wait_for_x_display(x_display, xvfb_process, xdpyinfo)
-
-        environment = {
-            **os.environ,
-            "ATSPI_DBUS_IMPLEMENTATION": "dbus-daemon",
-            "GTK_MODULES": "gail:atk-bridge",
-            "KWIN_SCREENSHOT_NO_PERMISSION_CHECKS": "1",
-            "KWIN_WAYLAND_NO_PERMISSION_CHECKS": "1",
-            "LIBGL_ALWAYS_SOFTWARE": "1",
-            "NO_AT_BRIDGE": "0",
-            "QT_ACCESSIBILITY": "1",
-            "QT_LINUX_ACCESSIBILITY_ALWAYS_ON": "1",
-            "VISUAL_AT_SPI_LAUNCHER": at_spi_launcher,
-            "VISUAL_DBUS_UPDATE_ENVIRONMENT": dbus_update_environment,
-            "VISUAL_DBUS_ADDRESS_PATH": str(address_path),
-            "VISUAL_WAYLAND_DISPLAY": wayland_display,
-            "VISUAL_OUTPUT_COUNT": str(output_count),
-            "VISUAL_NATIVE_CAPTURE": "1" if native_capture else "0",
-            "VISUAL_KWIN_WAYLAND": kwin_wayland,
-            "VISUAL_SCREEN_HEIGHT": str(screen_height),
-            "VISUAL_SCREEN_WIDTH": str(screen_width),
-            "XDG_CURRENT_DESKTOP": "KDE",
-            "XDG_SESSION_TYPE": "wayland",
-        }
-        environment.update(isolated_home)
-        environment.pop("DBUS_SESSION_BUS_ADDRESS", None)
-        environment.pop("WAYLAND_DISPLAY", None)
-        if x_display:
-            environment["DISPLAY"] = x_display
-        else:
-            environment.pop("DISPLAY", None)
-
-        try:
-            kwin_process = subprocess.Popen(
-                [dbus_run_session, "sh", "-c", _KWIN_SESSION_SCRIPT],
-                stdout=kwin_stdout,
-                stderr=kwin_stderr,
-                env=environment,
-                start_new_session=True,
-            )
-        except OSError as error:
-            raise _StartupError(f"could not start D-Bus/KWin session: {error}") from error
-        dbus_address, screenshot_service_available = _wait_for_kwin(
-            process=kwin_process,
-            xvfb_process=xvfb_process,
-            address_path=address_path,
-            socket_path=socket_path,
-        )
-        if not native_capture and output_count > 1:
-            _place_output_windows(
-                x_display=x_display, output_count=output_count, output_width=screen_width
-            )
+    native = requires_native_capture() if backend is None else backend == "screenshot2"
+    if native and not captures_virtual_outputs():
+        pytest.skip(CAPTURE_SKIP_PREFIX)
+    if not native and requires_native_capture():
+        pytest.skip(NESTED_X11_SKIP_PREFIX)
+    # KWin saves the scale of its outputs and restores it in the next session.
+    with (
+        tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home,
+        nullcontext("") if native else _xvfb(*screen_size) as x_display,
+        live_kwin(
+            screen_size=screen_size,
+            x_display=x_display,
+            env={**_home_env(home), "LIBGL_ALWAYS_SOFTWARE": "1"},
+        ) as live,
+    ):
+        bus = connect(live.dbus_address)
+        wait_until(lambda: set(bus.list_names()) >= _READY_BUS_NAMES, "KWin is not on the bus")
         if scale != 1.0:
-            _apply_output_scale(
-                dbus_address=dbus_address,
-                wayland_display=wayland_display,
-                scale=scale,
-                log_path=artifact_dir / "kscreen-doctor.log",
-                isolated_home=isolated_home,
-            )
-        if native_capture:
-            import dbus.bus
-
-            bus = dbus.bus.BusConnection(dbus_address)
-            try:
-                _wait_for_provider(bus, available=True)
-            finally:
-                bus.close()
-            try:
-                spectacle_oracle(dbus_address, wayland_display, artifact_dir / "startup-oracle.png")
-            except (OSError, RuntimeError) as error:
-                raise _StartupError(f"native capture readiness failed: {error}") from error
-            screenshot_service_available = True
-
+            set_output_scale(live.dbus_address, live.wayland_display, scale)
+        if native:
+            _wait_for_provider(bus)
+            spectacle_oracle(live.dbus_address, live.wayland_display, Path(home) / "ready.png")
         # KWin answers on D-Bus before it has drawn its first frame.
         time.sleep(0.5)
         yield NestedVisualKWin(
-            dbus_address=dbus_address,
-            wayland_display=wayland_display,
-            artifact_dir=artifact_dir,
-            x_display=x_display,
-            socket_path=socket_path,
-            xvfb_stdout_path=xvfb_stdout_path,
-            xvfb_stderr_path=xvfb_stderr_path,
-            kwin_stdout_path=kwin_stdout_path,
-            kwin_stderr_path=kwin_stderr_path,
-            screenshot_service_available=screenshot_service_available,
-            scale=scale,
-            screen_size=screen_size,
-            output_count=output_count,
+            dbus_address=live.dbus_address,
+            wayland_display=live.wayland_display,
+            capture_backend="screenshot2" if native else "x11-scrot",
+            capture_env={
+                "DISPLAY": x_display,
+                "AGENT_KWIN_X11_SCREENSHOT": "0" if native else "1",
+            },
         )
-    except _StartupError as error:
-        _terminate_process_group(kwin_process)
-        _terminate_process_group(xvfb_process)
-        kwin_process = None
-        xvfb_process = None
-        for log_file in log_files:
-            log_file.flush()
-        raise RuntimeError(_startup_message(str(error), log_paths)) from error
-    finally:
-        if display_read_fd is not None:
-            os.close(display_read_fd)
-        if display_write_fd is not None:
-            os.close(display_write_fd)
-        _terminate_process_group(kwin_process)
-        _terminate_process_group(xvfb_process)
-        for log_file in log_files:
-            log_file.close()
-        socket_path.unlink(missing_ok=True)
-        socket_path.with_name(f"{socket_path.name}.lock").unlink(missing_ok=True)

@@ -7,17 +7,10 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 import pytest
-from media_support import (
-    Compositor,
-    copy,
-    helpers,
-    offered_types,
-    seed,
-    selection,
-    wait_until,
-    wl_paste,
-)
+from _asserts import wait_until
+from media_support import copy, helpers, offered_types, seed, selection, wl_paste
 from session_harness import live_kwin
+from session_support import group, stopped
 
 from driver.core import NO_CLIPBOARD_TEXT, AutomationEngine
 from driver.models import ClipboardText, ClipboardWriteResult
@@ -60,7 +53,7 @@ class TestLiveDesktop:
         self, live: LiveKWin, clipboard: AutomationEngine
     ) -> None:
         copy(live.wayland_display, "--clear")
-        wait_until(lambda: not offered_types(live.wayland_display), "an empty selection")
+        wait_until(lambda: not offered_types(live.wayland_display), "an empty selection", 5)
         reference = wl_paste(live.wayland_display, "--no-newline")
         assert reference.returncode != 0
         with pytest.raises(RuntimeError) as failed:
@@ -94,10 +87,11 @@ class TestLiveDesktop:
     ) -> None:
         display = live.wayland_display
         seed(display, "prior")
-        with Compositor(live).stopped(), ThreadPoolExecutor(max_workers=1) as pool:
+        kwin = group(live.process.pid)["kwin_wayland"]
+        with stopped(kwin), ThreadPoolExecutor(max_workers=1) as pool:
             started = time.monotonic()
             call = pool.submit(clipboard.clipboard_write, "x")
-            wait_until(lambda: bool(helpers(display, OWNER)), "the owner")
+            wait_until(lambda: helpers(display, OWNER), "the owner", 5)
             with pytest.raises(RuntimeError) as failed:
                 call.result(timeout=60)
             elapsed = time.monotonic() - started
@@ -129,4 +123,4 @@ def test_a_virtual_session_has_a_clipboard_on_request_until_it_ends(
     assert wl_paste(info.wayland_socket, "--no-newline").stdout == b"a"
     assert len(helpers(info.wayland_socket, OWNER)) == 1
     engine.session_stop()
-    wait_until(lambda: not helpers(info.wayland_socket, OWNER), "the owner to end")
+    wait_until(lambda: not helpers(info.wayland_socket, OWNER), "the owner to end", 5)

@@ -12,7 +12,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from windows_support import activate, main_window, oracle_of, virtual_session, zoo_in
+from session_harness import virtual_session
+from windows_support import activate, main_window, oracle_of, zoo_in
 
 from driver.models import WindowSelector
 
@@ -72,7 +73,7 @@ def _assert_moves_alone(
 
 @pytest.fixture(scope="class")
 def session() -> Iterator[AutomationEngine]:
-    with virtual_session(screen_width=1280, screen_height=800) as engine:
+    with virtual_session() as engine:
         yield engine
 
 
@@ -92,7 +93,7 @@ def desktops(oracle: KWinOracle) -> list[str]:
 @pytest.fixture(scope="class")
 def chain(session: AutomationEngine, oracle: KWinOracle) -> Iterator[list[str]]:
     """A window, its transient and the transient of that one; another window is active."""
-    session.app_launch(shlex.join([sys.executable, str(TRANSIENT_PROBE), "--nested"]))
+    session.app_launch(shlex.join([sys.executable, str(TRANSIENT_PROBE)]))
     titles = [f"Transient Probe {part}" for part in ("Parent", "Dialog", "Grandchild")]
     windows = oracle.wait_for_windows(lambda ws: set(titles) <= {w.caption for w in ws})
     parent, child, grandchild = (next(w for w in windows if w.caption == title) for title in titles)

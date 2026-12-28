@@ -13,7 +13,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from host_desktop import RUNTIME, HostSound, pactl, service_dir, wait_until
+from _asserts import wait_until
+from host_desktop import RUNTIME, HostSound, pactl, service_dir
+from session_harness import session_of
 from session_support import exit_code, group, install_program, supervisor
 
 if TYPE_CHECKING:
@@ -142,9 +144,7 @@ def test_a_server_that_dies_later_is_reported(
     os.kill(group(supervisor(engine._server.pid))[victim], 9)
 
     def warnings() -> list[str]:
-        session = engine.session_info().session
-        assert session is not None, "the session ended with its sound"
-        return session.warnings
+        return session_of(engine).warnings
 
     wait_until(warnings, "the loss was not reported")
     (warning,) = warnings()
@@ -168,8 +168,7 @@ def test_a_server_that_dies_before_kwin_is_ready_is_reported(
     (warning,) = engine.session_start().warnings
     assert warning.startswith(CORE_LOST)
     assert _servers(engine) == set()
-    session = engine.session_info().session
-    assert session is not None and session.warnings == [warning], "one loss is reported once"
+    assert session_of(engine).warnings == [warning], "one loss is reported once"
 
 
 def test_everything_works_below_a_long_runtime_directory(

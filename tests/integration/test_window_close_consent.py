@@ -7,14 +7,15 @@ Every answer, client capability and way around the question is a unit test in
 from __future__ import annotations
 
 import json
-import time
-from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 import anyio
 import pytest
-from mcp_harness import ERAS, MAX_LINE_BYTES, ScriptedUser, raw_mcp_client, running_client
+from _asserts import wait_until
+from mcp_harness import ERAS, ScriptedUser, running_client
+from mcp_support import WireEngine
 from session_harness import live_kwin
+from session_support import is_gone
 from windows_support import assert_nothing_closed, main_window, running_zoo
 
 if TYPE_CHECKING:
@@ -27,8 +28,6 @@ if TYPE_CHECKING:
 # 2 s after SIGKILL.
 EXIT_BOUND_SECONDS = 2.0 + 1.0 + 3.0 + 2.0
 
-pytestmark = pytest.mark.anyio
-
 
 @pytest.fixture
 def anyio_backend() -> str:
@@ -39,13 +38,8 @@ def _connection(live: LiveKWin) -> dict[str, str]:
     return {"dbus_address": live.dbus_address, "wayland_display": live.wayland_display}
 
 
-def _is_gone(pid: int) -> bool:
-    """No such process, or only a zombie."""
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return True
-    return stat.rpartition(")")[2].split()[0] in {"Z", "X"}
+class _AskedEngine(WireEngine):
+    capabilities: ClassVar = {"elicitation": {"form": {}}}
 
 
 @pytest.fixture(scope="class")
@@ -64,6 +58,7 @@ class TestLiveDesktop:
     @pytest.mark.qa("QA-WIN-035")
     @pytest.mark.qa("QA-WIN-037")
     @pytest.mark.parametrize("era", ERAS)
+    @pytest.mark.anyio
     async def test_the_answer_of_the_user_decides(
         self, live: LiveKWin, zoo: ZooProcess, era: str
     ) -> None:
@@ -83,43 +78,31 @@ class TestLiveDesktop:
             assert len(user.requests) == 2
 
     @pytest.mark.qa("QA-WIN-044")
-    async def test_a_client_that_leaves_with_a_question_open(
+    def test_a_client_that_leaves_with_a_question_open(
         self, live: LiveKWin, zoo: ZooProcess
     ) -> None:
         """The server exits soon, stops the apps it launched and closes nothing."""
         oracle = live.oracle()
-        async with raw_mcp_client({"elicitation": {"form": {}}}) as raw:
-            await raw.call_text("session_connect", _connection(live))
-            launched = await raw.call_tool("app_launch", {"command": "sleep 600"})
-            pid = launched["structuredContent"]["pid"]
-            close = {"window": {"id": main_window(oracle, zoo).id}}
-            await raw._send(
-                {
-                    "jsonrpc": "2.0",
-                    "id": 1000,
-                    "method": "tools/call",
-                    "params": {"name": "window_close", "arguments": close},
-                }
-            )
-            question = json.loads(await raw._stdout.receive_until(b"\n", MAX_LINE_BYTES))
-            assert question["method"] == "elicitation/create", question
-            assert not _is_gone(pid)
+        client = _AskedEngine()
+        client.session_connect(dbus_address=live.dbus_address, wayland_display=live.wayland_display)
+        pid = client.app_launch("sleep 600").pid
+        client.submit_call("window_close", {"window": {"id": main_window(oracle, zoo).id}})
+        server = client._server
+        assert server is not None and server.stdin is not None and server.stdout is not None
+        question = json.loads(server.stdout.readline())
+        assert question["method"] == "elicitation/create", question
+        assert not is_gone(pid)
 
-            left = time.monotonic()
-            await raw._stdin.aclose()
-            with (
-                anyio.fail_after(EXIT_BOUND_SECONDS),
-                pytest.raises((anyio.EndOfStream, anyio.IncompleteRead)),
-            ):
-                while True:
-                    await raw._stdout.receive_until(b"\n", MAX_LINE_BYTES)
-            while not _is_gone(pid):
-                assert time.monotonic() - left <= EXIT_BOUND_SECONDS
-                await anyio.sleep(0.05)
+        server.stdin.close()
+        wait_until(
+            lambda: is_gone(server.pid) and is_gone(pid), "still running", EXIT_BOUND_SECONDS
+        )
         assert live.process.poll() is None
-        await anyio.to_thread.run_sync(assert_nothing_closed, oracle, zoo)
+        assert_nothing_closed(oracle, zoo)
+        client.close()
 
 
+@pytest.mark.anyio
 @pytest.mark.qa("QA-WIN-043")
 async def test_a_virtual_session_never_asks_even_if_live_closes_are_refused() -> None:
     user = ScriptedUser("confirm")

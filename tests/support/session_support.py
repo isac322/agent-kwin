@@ -6,19 +6,21 @@ import contextlib
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, Self
 
-from host_desktop import RUNTIME, wait_until
+from _asserts import wait_until
+from host_desktop import RUNTIME
 
 from driver._binary import BINARY
 from driver.core import AutomationEngine
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
 
     import pytest
 
@@ -41,6 +43,14 @@ class Process(NamedTuple):
     def program(self) -> str:
         return Path(self.argv[0]).name if self.argv else ""
 
+    def environ(self) -> list[str]:
+        """``NAME=value`` entries; none if the process ended or is not ours to read."""
+        try:
+            content = Path(f"/proc/{self.pid}/environ").read_bytes()
+        except OSError:
+            return []
+        return content.decode(errors="replace").split("\0")
+
 
 def processes() -> list[Process]:
     """Every live process. Zombies do not count: in a container nobody may reap them."""
@@ -52,6 +62,25 @@ def processes() -> list[Process]:
             if fields[0] not in ("Z", "X"):
                 found.append(Process(int(entry.name), int(fields[1]), int(fields[2]), argv))
     return found
+
+
+def is_gone(pid: int) -> bool:
+    return all(process.pid != pid for process in processes())
+
+
+@contextlib.contextmanager
+def stopped(pid: int) -> Generator[Callable[[], None]]:
+    """Freeze a process. Yields a function that resumes it early."""
+
+    def resume() -> None:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGCONT)
+
+    os.kill(pid, signal.SIGSTOP)
+    try:
+        yield resume
+    finally:
+        resume()
 
 
 def group(pgid: int) -> dict[str, int]:
@@ -101,9 +130,9 @@ def traces() -> set[str]:
 def assert_nothing_left(before: set[str]) -> None:
     """Killed processes take a moment to go."""
     deadline = time.monotonic() + 10
-    while (left := traces() - before) and time.monotonic() < deadline:
+    while left := traces() - before:
+        assert time.monotonic() < deadline, left
         time.sleep(0.05)
-    assert not left, left
 
 
 @contextlib.contextmanager

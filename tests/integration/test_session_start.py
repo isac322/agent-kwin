@@ -17,9 +17,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from host_desktop import pactl, service_dir, wait_until
+from _asserts import wait_until
+from host_desktop import pactl, service_dir
 from session_harness import live_kwin
 from session_support import (
+    Process,
     Server,
     app_env,
     assert_nothing_left,
@@ -48,11 +50,6 @@ HANDSHAKE_DEADLINE_S = 60
 BUS_NAME_DEADLINE_S = 30
 
 
-def _environ(pid: int) -> dict[str, str]:
-    entries = Path(f"/proc/{pid}/environ").read_bytes().decode().split("\0")
-    return dict(entry.split("=", 1) for entry in entries if entry)
-
-
 @pytest.mark.qa("QA-SES-001")
 @pytest.mark.qa("QA-SES-003")
 @pytest.mark.qa("QA-SES-007")
@@ -76,7 +73,9 @@ def test_a_session_ignores_the_environment_of_the_desktop(
     assert info.home_dir is None and not info.clipboard
 
     assert engine._server is not None
-    kwin = _environ(group(supervisor(engine._server.pid))["kwin_wayland"])
+    pid = group(supervisor(engine._server.pid))["kwin_wayland"]
+    entries = Process(pid, 0, 0, []).environ()
+    kwin = dict(entry.split("=", 1) for entry in entries if entry)
     config = Path(kwin.pop("XDG_CONFIG_HOME"))
     assert config.parent == Path(tempfile.gettempdir())
     assert (config / "kwalletrc").read_text() == KWALLETRC

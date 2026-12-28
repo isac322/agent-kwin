@@ -38,14 +38,6 @@ KNOWN_LIMIT_PREFIXES: Final[tuple[str, ...]] = (
     # window_zoo could not create a layer-shell surface (GtkLayerShell missing or
     # unsupported). CI sets KWIN_MCP_E2E_REQUIRE=layer-shell, so it fails there.
     "known KWin limit: layer-shell surface unavailable",
-    "KWin never activates layer-shell",
-    # QA-INP-030: only when kwin_oracle shows the button still down afterwards.
-    "known KWin limit: release from a second EIS device does not clear another device's press",
-    # QA-INP-047: KWin keeps emulated input held after the EIS client vanishes.
-    "KWin limit: emulated state survives client disconnect",
-    # QA-INP-047: KWin 6.7.5 (Fedora 44, Tumbleweed, Arch) crashes (SIGSEGV) when an
-    # EIS client holding a button and a key is SIGKILLed; KWin 6.3.6 (Debian) survives.
-    "KWin limit: KWin crashes when a killed EIS client held input",
     # A mount in the isolated home needs a container with SYS_ADMIN.
     "container limit: no mount namespace",
 )

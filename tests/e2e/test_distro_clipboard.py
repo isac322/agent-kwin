@@ -6,23 +6,18 @@ import shlex
 from typing import TYPE_CHECKING
 
 import pytest
-from media_support import (
-    copy,
-    held_selection,
-    offered_types,
-    seed,
-    selection,
-    wait_until,
-    wl_paste,
-)
+from _asserts import wait_until
+from elements_support import wait_for
+from media_support import copy, held_selection, offered_types, seed, selection, wl_paste
+from session_harness import session_of, virtual_session
 
-from driver.core import AutomationEngine
-from driver.models import Locator, Wait, WindowSelector
+from driver.models import Locator, WindowSelector
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
+    from driver.core import AutomationEngine
     from driver.models import SessionInfo
 
 TEXT = "한글 é 🔑"
@@ -31,14 +26,12 @@ TEXT = "한글 é 🔑"
 class TestClipboard:
     @pytest.fixture(scope="class")
     def engine(self) -> Iterator[AutomationEngine]:
-        engine = AutomationEngine()
-        yield engine
-        engine.session_stop()
-        engine.close()
+        with virtual_session(enable_clipboard=True) as engine:
+            yield engine
 
     @pytest.fixture(scope="class")
     def session(self, engine: AutomationEngine) -> SessionInfo:
-        info = engine.session_start(enable_clipboard=True)
+        info = session_of(engine)
         assert (info.clipboard, info.input_backend) == (True, "eis"), info
         return info
 
@@ -57,8 +50,7 @@ class TestClipboard:
     @staticmethod
     def _launch(engine: AutomationEngine, command: str, app: str) -> None:
         engine.app_launch(command)
-        found = engine.element_query(Locator(app=app), wait=Wait(timeout_ms=15_000))
-        assert found.wait is not None and found.wait.satisfied, found.render()
+        wait_for(engine, Locator(app=app))
         engine.window_focus(WindowSelector(app_id=f"org.kde.{app}"))
 
     @staticmethod
@@ -68,6 +60,7 @@ class TestClipboard:
         wait_until(
             lambda: document.exists() and document.read_text() == f"{expected}\n",
             f"{expected!r} in KWrite",
+            5,
         )
 
     def test_the_clipboard_is_shared_with_other_clients(
@@ -77,7 +70,7 @@ class TestClipboard:
         engine.clipboard_write(f"{TEXT}\n")
         assert wl_paste(display, "--no-newline").stdout == f"{TEXT}\n".encode()
         copy(display, data=f"{TEXT}\r\n".encode())
-        wait_until(lambda: engine.clipboard_read().text == f"{TEXT}\r\n", "the text of wl-copy")
+        wait_until(lambda: engine.clipboard_read().text == f"{TEXT}\r\n", "the text of wl-copy", 5)
 
     @pytest.mark.qa("QA-INP-066")
     def test_ctrl_v_pastes_what_was_written(self, engine: AutomationEngine, document: Path) -> None:
@@ -123,6 +116,6 @@ class TestClipboard:
         assert typed.route == "paste:ctrl+shift+v", typed.render()
         engine.keyboard_type("\nnext\n")
         expected = f"ready\n{TEXT}\nnext\n".encode()
-        wait_until(lambda: received.read_bytes().endswith(b"next\n"), "the next line")
+        wait_until(lambda: received.read_bytes().endswith(b"next\n"), "the next line", 5)
         assert received.read_bytes() == expected
         assert wl_paste(session.wayland_socket, "--no-newline").stdout == b"prior"

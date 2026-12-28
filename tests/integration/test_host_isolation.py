@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 import service_probe
+from _asserts import wait_until
 from _suite_policy import HOST_FUSE_SKIP_PREFIX, require_or_skip
 from host_desktop import (
     DOCUMENTS,
@@ -26,7 +27,6 @@ from host_desktop import (
     interface,
     mount_type,
     service_dir,
-    wait_until,
 )
 from session_support import Server, app_env, group, prepend_data_dir, supervisor
 

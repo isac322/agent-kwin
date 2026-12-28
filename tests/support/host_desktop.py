@@ -10,15 +10,11 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-import time
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import dbus
 import dbus.bus
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
+from _asserts import wait_until
 
 RUNTIME = Path(os.environ["XDG_RUNTIME_DIR"])
 DOCUMENTS = ("org.freedesktop.portal.Documents", "/org/freedesktop/portal/documents")
@@ -26,29 +22,6 @@ PERMISSIONS = (
     "org.freedesktop.impl.portal.PermissionStore",
     "/org/freedesktop/impl/portal/PermissionStore",
 )
-
-
-def wait_until(condition: Callable[[], object], message: str, timeout: float = 20.0) -> None:
-    deadline = time.monotonic() + timeout
-    while not condition():
-        assert time.monotonic() < deadline, message
-        time.sleep(0.05)
-
-
-def program(pid: int) -> str:
-    """The name of a process, empty if it ended meanwhile."""
-    try:
-        return Path(f"/proc/{pid}/comm").read_text().strip()
-    except (FileNotFoundError, ProcessLookupError):
-        return ""
-
-
-def is_gone(pid: int) -> bool:
-    """Whether ``pid`` exited; in a container nobody may reap it."""
-    try:
-        return Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0] == "Z"
-    except (FileNotFoundError, ProcessLookupError):
-        return True
 
 
 def mount_type(path: Path) -> str:

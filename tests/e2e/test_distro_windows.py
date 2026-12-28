@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
+from session_harness import session_of, virtual_session
 from windows_support import (
     activate,
     assert_readback_is_consistent,
@@ -14,9 +15,7 @@ from windows_support import (
     of,
     open_window,
     oracle_of,
-    session_of,
     settled_windows,
-    virtual_session,
     wait_window,
     zoo_in,
 )

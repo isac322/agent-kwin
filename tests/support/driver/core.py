@@ -63,6 +63,9 @@ class AutomationEngine:
     #: Every engine that may still have a server process.
     instances: ClassVar[weakref.WeakSet[AutomationEngine]] = weakref.WeakSet()
 
+    #: What the client declares in its ``initialize`` request.
+    capabilities: ClassVar[dict[str, Any]] = {}
+
     def __init__(self, screenshot_max_edge: int = 0) -> None:
         self.instances.add(self)
         self._args = [f"--screenshot-max-edge={screenshot_max_edge}"] if screenshot_max_edge else []
@@ -88,7 +91,7 @@ class AutomationEngine:
                 "initialize",
                 {
                     "protocolVersion": "2025-11-25",
-                    "capabilities": {},
+                    "capabilities": self.capabilities,
                     "clientInfo": {"name": "kwin-mcp-e2e", "version": "1"},
                 },
             )
@@ -451,22 +454,6 @@ class AutomationEngine:
         filter: str | None = None,  # noqa: A002
     ) -> models.WaylandGlobals:
         return self._call(models.WaylandGlobals, "wayland_list", filter=filter)
-
-    def _session_env(self) -> dict[str, str]:
-        """An environment for a test's own client of the running session."""
-        session = self.session_info().session
-        assert session is not None
-        env = {name: value for name, value in os.environ.items() if name != "DISPLAY"}
-        return env | {
-            "DBUS_SESSION_BUS_ADDRESS": session.dbus_address,
-            "WAYLAND_DISPLAY": session.wayland_socket,
-        }
-
-    @property
-    def _atspi_generation(self) -> int:
-        """The generation in the refs of a new query; KWin itself is always listed."""
-        ref = self.element_query(max_depth=0).elements[0].ref
-        return int(ref.removeprefix("e").partition(".")[0])
 
     def close(self) -> None:
         if self._server is not None:

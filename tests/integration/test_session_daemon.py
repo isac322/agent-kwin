@@ -14,7 +14,8 @@ import time
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from host_desktop import RUNTIME, wait_until
+from _asserts import wait_until
+from host_desktop import RUNTIME
 from session_support import (
     assert_nothing_left,
     child_with,

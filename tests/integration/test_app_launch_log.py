@@ -12,30 +12,27 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from host_desktop import wait_until
-from session_harness import live_kwin
+from _asserts import wait_until
+from session_harness import live_kwin, session_of, virtual_session
 from session_support import app_env, app_output, exit_code, processes
 
-from driver.core import AutomationEngine, EngineError
+from driver.core import EngineError
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+
+    from driver.core import AutomationEngine
 
 ROLLBACK = "The session is still running; call session_stop to roll back."
 
 
 @pytest.fixture(scope="class")
 def session() -> Iterator[AutomationEngine]:
-    engine = AutomationEngine()
-    try:
-        # A host X server must stay out of a virtual session: apps would open on the user's desktop.
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setenv("DISPLAY", ":4242")
-            engine.session_start()
-        yield engine
-    finally:
-        engine.session_stop()
-        engine.close()
+    # A host X server must stay out of a virtual session: apps would open on the user's desktop.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("DISPLAY", ":4242")
+        with virtual_session() as engine:
+            yield engine
 
 
 class TestApps:
@@ -59,8 +56,7 @@ class TestApps:
 
     @pytest.mark.qa("QA-APP-003")
     def test_env_reaches_only_one_app(self, session: AutomationEngine) -> None:
-        info = session.session_info().session
-        assert info is not None
+        info = session_of(session)
         env = {
             "DISPLAY": ":9",
             "WAYLAND_DISPLAY": "wayland-other",

@@ -27,7 +27,7 @@ TESTS = REPO_ROOT / "tests"
 SUPPORT = TESTS / "support"
 RUNNER = REPO_ROOT / "scripts" / "run_docker_tests.py"
 # Modules that serve as independent oracles must not share code with the product.
-ORACLE_MODULES = ("kwin_oracle.py", "atspi_oracle.py", "window_zoo.py", "kwin_rules.py")
+ORACLE_MODULES = ("kwin_oracle.py", "atspi_oracle.py", "window_zoo.py")
 
 
 # -- parts and claims -----------------------------------------------------------

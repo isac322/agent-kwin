@@ -1,40 +1,20 @@
-"""Assertion helpers shared by the end-to-end tests.
-
-Kept out of conftest.py so test modules can import it directly: pytest puts this
-directory on sys.path, while `tests.e2e.conftest` is not importable.
-
-Model helpers (engine-level and structured MCP results):
-    ``element_count(found: ElementList) -> int``: ``len(found.elements)``; fails when
-    the list is empty, so an empty result never passes vacuously.
-    ``frame_png(frame: Frame) -> Path``: the frame's PNG file, after checking it exists,
-    is a PNG and has the frame's ``width`` x ``height``.
-    ``assert_render_roundtrip(model_cls, structured, text) -> model``: validates
-    ``structured`` (a ``structuredContent`` dict) as ``model_cls``, asserts it dumps
-    back unchanged and that ``model.render() == text``; returns the model.
-    ``has_kcalc_binary(found: ElementList, expected: str) -> bool``: whether a label
-    element shows ``expected`` as KCalc's binary display.
-
-Text helpers (MCP text checks):
-    ``screenshot_path(output: str) -> Path``: the PNG named by a ``screen_capture`` text.
-    ``coordinate_spaces(output: str) -> list[CoordinateSpace]``: every logical
-    coordinate-space line in a ``screen_capture`` text or an action's frame block.
-"""
+"""Waiting, and checks of a result's text and image files."""
 
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
-
-from PIL import Image
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from pydantic import BaseModel
 
-    from driver.models import ElementList, Frame
+    from driver.models import Frame
 
-_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 _SCREENSHOT_LINE = re.compile(r"^Screenshot saved: (.+) \((\d+(?:\.\d+)?) KB\)$", re.MULTILINE)
 _COORDINATE_LINE = re.compile(
     r"Coordinate space: logical; origin \((-?\d+), (-?\d+)\); size (\d+)x(\d+); "
@@ -42,9 +22,11 @@ _COORDINATE_LINE = re.compile(
 )
 
 
-@runtime_checkable
-class _Renderable(Protocol):
-    def render(self) -> str: ...
+def wait_until(condition: Callable[[], object], message: str, timeout_s: float = 20.0) -> None:
+    deadline = time.monotonic() + timeout_s
+    while not condition():
+        assert time.monotonic() < deadline, f"waited {timeout_s:g} s: {message}"
+        time.sleep(0.05)
 
 
 @dataclass(frozen=True)
@@ -67,35 +49,18 @@ def screenshot_path(output: str) -> Path:
 def coordinate_spaces(output: str) -> list[CoordinateSpace]:
     """Every logical coordinate-space line in a screenshot or frame-burst result."""
     return [
-        CoordinateSpace(
-            origin=(int(ox), int(oy)),
-            size=(int(width), int(height)),
-            backend=backend,
-            coverage=coverage,
-        )
-        for ox, oy, width, height, backend, coverage in _COORDINATE_LINE.findall(output)
+        CoordinateSpace((int(x), int(y)), (int(width), int(height)), backend, coverage)
+        for x, y, width, height, backend, coverage in _COORDINATE_LINE.findall(output)
     ]
-
-
-def element_count(found: ElementList) -> int:
-    """Number of elements in an ``element_query`` result; at least one is required.
-
-    Requiring a non-empty list means a query that silently matched nothing fails
-    loudly rather than passing vacuously.
-    """
-    count = len(found.elements)
-    assert count > 0, f"AT-SPI2 query matched nothing: {found.render()[:500]}"
-    return count
 
 
 def frame_png(frame: Frame) -> Path:
     """The PNG a ``Frame`` names, checked to exist with the reported image size."""
+    from PIL import Image
+
     path = Path(frame.path)
-    assert path.is_file(), f"frame PNG missing: {path}"
-    with path.open("rb") as handle:
-        assert handle.read(len(_PNG_MAGIC)) == _PNG_MAGIC, f"not a PNG: {path}"
     with Image.open(path) as image:
-        assert image.size == (frame.width, frame.height), (image.size, frame)
+        assert (image.format, image.size) == ("PNG", (frame.width, frame.height)), frame
     return path
 
 
@@ -105,23 +70,6 @@ def assert_render_roundtrip[M: BaseModel](
     """Validate ``structured`` as ``model_cls``; its dump and ``render()`` must match."""
     model = model_cls.model_validate(structured)
     assert model.model_dump(mode="json") == structured, (model, structured)
-    assert isinstance(model, _Renderable), f"{model_cls.__name__} has no render()"
-    rendered = model.render()
+    rendered = cast("Any", model).render()
     assert rendered == text, f"text differs from render():\n{text}\n---\n{rendered}"
     return model
-
-
-def _binary_digits(expected: str) -> str:
-    # KCalc 26.08 groups binary digits in fours from the right (``100 0110``), older
-    # releases show them ungrouped (``1000110``); either rendering of the same value
-    # matches.
-    return " ?".join(re.escape(digit) for digit in expected)
-
-
-def has_kcalc_binary(found: ElementList, expected: str) -> bool:
-    """Whether a label in ``found`` is KCalc's binary display showing ``expected``."""
-    pattern = re.compile(_binary_digits(expected))
-    return any(
-        element.role == "label" and pattern.fullmatch(element.name) is not None
-        for element in found.elements
-    )

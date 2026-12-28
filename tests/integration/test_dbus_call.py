@@ -25,12 +25,14 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from _asserts import assert_render_roundtrip
 from hostile_text import ERROR, assert_contained
+from session_harness import session_of, virtual_session
 
-from driver.core import AutomationEngine
 from driver.models import DbusReply, TypedArg
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+
+    from driver.core import AutomationEngine
 
 SERVICE = "org.kwinmcp.E2EEcho"
 SERVICE_NOINTRO = "org.kwinmcp.E2EEcho.nointro"
@@ -318,22 +320,18 @@ class EchoService:
 @pytest.fixture(scope="class")
 def echo(tmp_path_factory: pytest.TempPathFactory) -> Iterator[EchoService]:
     """Virtual session with introspectable and non-introspectable echo services."""
-    engine = AutomationEngine()
     record_path = tmp_path_factory.mktemp("dbus-echo") / "calls.jsonl"
     record_path.touch()
     children: list[subprocess.Popen[str]] = []
-    try:
-        info = engine.session_start(screen_width=1280, screen_height=800)
-        assert info.kind == "virtual" and info.dbus_address, info
-        for service_name, introspectable in ((SERVICE, True), (SERVICE_NOINTRO, False)):
-            children.append(
-                _spawn_service(record_path, info.dbus_address, service_name, introspectable)
-            )
-        yield EchoService(engine, record_path, info.dbus_address)
-    finally:
-        for child in children:
-            _stop_service(child)
-        engine.session_stop()
+    with virtual_session() as engine:
+        bus = session_of(engine).dbus_address
+        try:
+            for service_name, introspectable in ((SERVICE, True), (SERVICE_NOINTRO, False)):
+                children.append(_spawn_service(record_path, bus, service_name, introspectable))
+            yield EchoService(engine, record_path, bus)
+        finally:
+            for child in children:
+                _stop_service(child)
 
 
 def _print_reply(echo: EchoService, method: str) -> str:

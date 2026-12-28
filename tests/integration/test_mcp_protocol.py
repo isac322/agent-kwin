@@ -17,15 +17,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from _asserts import wait_until
 from mcp_support import ServerMessage, WireEngine
-from probe_session import (
-    BUTTON_KINDS,
-    PROBE_APP,
-    Probe,
-    kinds,
-    of_kind,
-    start_probe_session,
-)
+from probe_session import BUTTON_KINDS, PROBE_APP, Probe, kinds, of_kind, probe_session
+from session_support import processes
 
 from driver.core import NO_CLIPBOARD_TEXT, NO_SESSION_TEXT, SESSION_RUNNING_TEXT
 from driver.server import published_tools
@@ -53,7 +48,7 @@ def _progress(messages: list[ServerMessage]) -> list[Event]:
     return events
 
 
-def _pipes(pid: int | str) -> set[str]:
+def _pipes(pid: int) -> set[str]:
     """The ``pipe:[N]`` inodes open in ``pid``."""
     targets = set()
     try:
@@ -69,12 +64,8 @@ def _pipes(pid: int | str) -> set[str]:
 
 @pytest.fixture(scope="class")
 def probe(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Probe]:
-    engine = WireEngine()
-    try:
-        yield start_probe_session(engine, tmp_path_factory.mktemp("probe"))
-    finally:
-        engine.session_stop()
-        engine.close()
+    with probe_session(tmp_path_factory.mktemp("probe"), WireEngine()) as probe:
+        yield probe
 
 
 @pytest.fixture(scope="class")
@@ -278,10 +269,10 @@ class TestOneSession:
     def test_app_logs_are_resources_with_completed_pids(self, wire: WireEngine) -> None:
         launched = [wire.app_launch("sh -c 'echo first; echo second'") for _ in range(2)]
         for app in launched:
-            deadline = time.monotonic() + 10
-            while wire.app_log(app.pid).lines != ["first", "second"]:
-                assert time.monotonic() < deadline, wire.app_log(app.pid)
-                time.sleep(0.05)
+            pid = app.pid
+            wait_until(
+                lambda pid=pid: wire.app_log(pid).lines == ["first", "second"], "no output", 10
+            )
             read = wire.answer("resources/read", {"uri": app.log_uri})["result"]
             [content] = read["contents"]
             assert content["mimeType"] == "text/plain", content
@@ -329,17 +320,14 @@ class TestOneSession:
         """A program that reads the server's stdin would swallow requests."""
         stolen = tmp_path / "stolen"
         reader = wire.app_launch(f"sh -c {shlex.quote(f'cat > {shlex.quote(str(stolen))}')}")
-        own, server = str(os.getpid()), str(wire.server_pid)
+        own, server = os.getpid(), wire.server_pid
         transport = _pipes(server) & _pipes(own)
         assert transport
-        holding = {
-            process.name: (process / "comm").read_text()
-            for process in Path("/proc").iterdir()
-            if process.name.isdigit()
-            and process.name not in {own, server}
-            and _pipes(process.name) & transport
-        }
-        assert holding == {}
+        assert [
+            process
+            for process in processes()
+            if process.pid not in {own, server} and _pipes(process.pid) & transport
+        ] == []
         assert wire.app_log(reader.pid).lines == []
         assert stolen.read_bytes() == b""
 

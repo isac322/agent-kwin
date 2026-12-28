@@ -10,13 +10,14 @@ import os
 import signal
 import subprocess
 import time
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from elements_fakes import FakeApp, Node, a11y_address, button, wait_until
+from _asserts import wait_until
+from elements_fakes import FakeApp, Node, a11y_address, button
 from elements_support import only, refusal, wait_for
 from session_harness import live_kwin
+from session_support import Process, group, is_gone, processes, supervisor
 
 from driver.models import Locator, RefAddr, Wait
 
@@ -52,40 +53,26 @@ def _kill_accessibility_bus() -> None:
     subprocess.run(["pkill", "-KILL", "-f", "dbus-daemon.*at-spi2"], check=False)
 
 
-def _stat(pid: int) -> list[str] | None:
-    """State, parent, process group and session of a process that has not exited."""
-    try:
-        fields = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()
-    except (FileNotFoundError, ProcessLookupError):
-        return None
-    return None if fields[0] in "ZX" else fields
-
-
-def _session_processes(info: SessionInfo) -> dict[int, str]:
-    """The command line of every living process of the session.
+def _session_processes(info: SessionInfo) -> list[Process]:
+    """Every living process of the session.
 
     The accessibility services detach from the bus that starts them, so they are found by the
     Wayland socket name, which every process has in its arguments or environment.
     """
-    commands: dict[int, str] = {}
-    for entry in Path("/proc").iterdir():
-        if not entry.name.isdigit() or _stat(int(entry.name)) is None:
-            continue
-        with contextlib.suppress(OSError):
-            command = (entry / "cmdline").read_bytes()
-            if info.wayland_socket.encode() in command + (entry / "environ").read_bytes():
-                commands[int(entry.name)] = command.replace(b"\0", b" ").decode().strip()
-    return commands
+    return [
+        process
+        for process in processes()
+        if any(info.wayland_socket in text for text in (*process.argv, *process.environ()))
+    ]
 
 
-def _crash(info: SessionInfo) -> None:
+def _crash(engine: AutomationEngine) -> None:
     """SIGKILL the compositor, the bus and their supervisor, without session_stop."""
-    processes = _session_processes(info)
-    (supervisor,) = [pid for pid, command in processes.items() if "__supervisor" in command]
-    group = [pid for pid in processes if (stat := _stat(pid)) and int(stat[2]) == supervisor]
-    assert any("kwin_wayland" in processes[pid] for pid in group), processes
-    os.killpg(supervisor, signal.SIGKILL)
-    wait_until(lambda: not any(_stat(pid) for pid in group), "the session to die")
+    assert engine._server is not None
+    leader = supervisor(engine._server.pid)
+    assert "kwin_wayland" in group(leader)
+    os.killpg(leader, signal.SIGKILL)
+    wait_until(lambda: not group(leader), "the session to die", 15)
 
 
 @pytest.mark.qa("QA-ELEM-022")
@@ -103,7 +90,7 @@ def test_restarted_accessibility_bus_is_followed(
             return a11y_address(info.dbus_address) != old_address
         return False
 
-    wait_until(restarted, "the accessibility bus to restart")
+    wait_until(restarted, "the accessibility bus to restart", 15)
     with _kcalc(info) as app:
         new_ref = only(wait_for(engine, SEVEN)).ref
         assert refusal(engine, old_ref) == _stale(old_ref)
@@ -134,12 +121,12 @@ def test_accessibility_follows_the_next_session_after_a_crash(
     info = start_session()
     with FakeApp(info.dbus_address, "first", []):
         assert "first" in _apps(engine)
-        _crash(info)
+        _crash(engine)
     info = start_session()
     assert info.render().startswith("Session started")
     with FakeApp(info.dbus_address, "second", []):
         assert _apps(engine) & {"first", "second"} == {"second"}
-        _crash(info)
+        _crash(engine)
     with live_kwin() as live:
         info = engine.session_connect(
             dbus_address=live.dbus_address, wayland_display=live.wayland_display
@@ -158,21 +145,22 @@ def test_session_stop_ends_even_stopped_accessibility_processes(
 ) -> None:
     info = start_session()
     engine.element_query()
-    processes = _session_processes(info)
+    found = _session_processes(info)
     # The launcher, its bus and the registry.
-    helpers = [pid for pid, command in processes.items() if "at-spi" in command]
-    assert len(helpers) >= 3, processes
+    helpers = [process.pid for process in found if "at-spi" in " ".join(process.argv)]
+    assert len(helpers) >= 3, found
     # Ctrl-C goes to the process group of the caller; no process of the session is in it.
-    for pid, command in processes.items():
-        if (stat := _stat(pid)) is not None:
-            assert int(stat[2]) != os.getpgrp() and int(stat[3]) != os.getsid(0), command
+    for process in found:
+        with contextlib.suppress(ProcessLookupError):
+            assert process.group != os.getpgrp()
+            assert os.getsid(process.pid) != os.getsid(0), process
     try:
         for pid in helpers:
             os.kill(pid, signal.SIGSTOP)
         started = time.monotonic()
         assert engine.session_stop().render() == "Session stopped."
         assert time.monotonic() - started < 10
-        wait_until(lambda: not any(_stat(pid) for pid in processes), f"{processes} to exit")
+        wait_until(lambda: all(is_gone(process.pid) for process in found), f"{found} live", 15)
     finally:
         for pid in helpers:
             with contextlib.suppress(ProcessLookupError):

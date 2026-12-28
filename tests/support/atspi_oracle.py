@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -36,9 +36,9 @@ role = request["role"]
 out = []
 
 
-def rect(accessible, coord_type):
+def extents(accessible):
     try:
-        r = Atspi.Component.get_extents(accessible, coord_type)
+        r = Atspi.Component.get_extents(accessible, Atspi.CoordType.WINDOW)
     except GLib.Error:
         return None
     if r.width <= 0 and r.height <= 0:
@@ -46,17 +46,15 @@ def rect(accessible, coord_type):
     return [r.x, r.y, r.width, r.height]
 
 
-def node(accessible, app_name, pid, path, depth):
+def node(accessible, app_name, depth):
     entry = {
-        "app": app_name, "pid": pid, "path": path, "depth": depth, "role": None,
-        "name": None, "description": None, "states": [], "screen": None, "window": None,
-        "text": None, "value": None, "value_max": None, "actions": [], "child_count": 0,
-        "error": None,
+        "app": app_name, "depth": depth, "role": None, "name": None, "states": [],
+        "window": None, "text": None, "value": None, "value_max": None, "actions": [],
+        "child_count": 0, "error": None,
     }
     try:
         entry["role"] = accessible.get_role_name()
         entry["name"] = accessible.get_name()
-        entry["description"] = accessible.get_description()
         entry["states"] = sorted(s.value_nick for s in accessible.get_state_set().get_states())
         entry["child_count"] = accessible.get_child_count()
     except GLib.Error as exc:
@@ -71,8 +69,7 @@ def node(accessible, app_name, pid, path, depth):
         entry["error"] = str(exc)
         return entry
     if depth > 0 and "Component" in interfaces:
-        entry["screen"] = rect(accessible, Atspi.CoordType.SCREEN)
-        entry["window"] = rect(accessible, Atspi.CoordType.WINDOW)
+        entry["window"] = extents(accessible)
     try:
         if "Text" in interfaces:
             count = Atspi.Text.get_character_count(accessible)
@@ -90,7 +87,7 @@ def node(accessible, app_name, pid, path, depth):
     return entry
 
 
-def walk(accessible, app_name, pid, path, depth):
+def walk(accessible, app_name, depth):
     if role:
         # Most of a walk is reading details, so read only those that were asked for.
         try:
@@ -99,9 +96,9 @@ def walk(accessible, app_name, pid, path, depth):
             return
         entry = {"error": None, "child_count": child_count}
         if found:
-            out.append(node(accessible, app_name, pid, path, depth))
+            out.append(node(accessible, app_name, depth))
     else:
-        entry = node(accessible, app_name, pid, path, depth)
+        entry = node(accessible, app_name, depth)
         out.append(entry)
     if entry["error"] is not None or depth >= max_depth:
         return
@@ -111,10 +108,10 @@ def walk(accessible, app_name, pid, path, depth):
         except GLib.Error as exc:
             if role:
                 continue
-            out.append({**entry, "path": [*path, index], "depth": depth + 1, "error": str(exc)})
+            out.append({**entry, "depth": depth + 1, "error": str(exc)})
             continue
         if child is not None:
-            walk(child, app_name, pid, [*path, index], depth + 1)
+            walk(child, app_name, depth + 1)
 
 
 desktop = Atspi.get_desktop(0)
@@ -124,12 +121,11 @@ for index in range(desktop.get_child_count()):
         continue
     try:
         name = app.get_name() or ""
-        pid = app.get_process_id()
     except GLib.Error:
         continue
     if app_filter and app_filter not in name.lower():
         continue
-    walk(app, name, pid, [index], 0)
+    walk(app, name, 0)
 
 sys.stdout.write(json.dumps(out))
 """
@@ -143,74 +139,37 @@ class AtspiOracleError(RuntimeError):
 class AtspiNode:
     """One accessible object.
 
-    ``path`` is the child-index path from the desktop (``path[0]`` is the
-    application's index). ``screen``/``window`` are libatspi's raw extents in
-    screen and window coordinates (``None`` for empty or unreadable extents;
-    on Wayland, screen coordinates are toolkit-dependent, so combine
-    ``window`` with ``kwin_oracle`` client geometry for global positions).
-    ``error`` is set when the object could not be read; its children are then
-    not walked.
+    ``window`` is its raw extents in window coordinates, ``None`` if they are empty or
+    unreadable; ``kwin_oracle`` has the position of the window. ``error`` is set when the object
+    could not be read; its children are then not walked.
     """
 
     app: str
-    pid: int
-    path: tuple[int, ...]
     depth: int
     role: str | None
     name: str | None
-    description: str | None
-    states: frozenset[str]
-    screen: tuple[int, int, int, int] | None
-    window: tuple[int, int, int, int] | None
-    text: str | None
-    value: float | None
-    value_max: float | None
-    actions: tuple[str, ...]
-    child_count: int
-    error: str | None
+    states: frozenset[str] = frozenset()
+    window: tuple[int, int, int, int] | None = None
+    text: str | None = None
+    value: float | None = None
+    value_max: float | None = None
+    actions: tuple[str, ...] = ()
+    child_count: int = 0
+    error: str | None = None
 
 
-def _box(raw: object) -> tuple[int, int, int, int] | None:
-    if not isinstance(raw, list) or len(raw) != 4:
-        return None
-    x, y, width, height = (int(v) for v in raw)
-    return x, y, width, height
-
-
-def _number(raw: object) -> float | None:
-    return float(raw) if isinstance(raw, int | float) else None
-
-
-def _node(raw: dict[str, object]) -> AtspiNode:
-    path = raw["path"]
-    states = raw["states"]
-    actions = raw["actions"]
-    return AtspiNode(
-        app=str(raw["app"]),
-        pid=int(str(raw["pid"])),
-        path=tuple(int(i) for i in path) if isinstance(path, list) else (),
-        depth=int(str(raw["depth"])),
-        role=None if raw["role"] is None else str(raw["role"]),
-        name=None if raw["name"] is None else str(raw["name"]),
-        description=None if raw["description"] is None else str(raw["description"]),
-        states=frozenset(str(s) for s in states) if isinstance(states, list) else frozenset(),
-        screen=_box(raw["screen"]),
-        window=_box(raw["window"]),
-        text=None if raw["text"] is None else str(raw["text"]),
-        value=_number(raw["value"]),
-        value_max=_number(raw["value_max"]),
-        actions=tuple(str(a) for a in actions) if isinstance(actions, list) else (),
-        child_count=int(str(raw["child_count"])),
-        error=None if raw["error"] is None else str(raw["error"]),
-    )
+def _node(raw: dict[str, Any]) -> AtspiNode:
+    raw["states"] = frozenset(raw["states"])
+    raw["actions"] = tuple(raw["actions"])
+    raw["window"] = raw["window"] and tuple(raw["window"])
+    return AtspiNode(**raw)
 
 
 class AtspiOracle:
     """Walks the AT-SPI tree of the session whose D-Bus session bus is ``dbus_address``."""
 
-    def __init__(self, dbus_address: str, *, timeout_s: float = 60.0) -> None:
+    def __init__(self, dbus_address: str) -> None:
         self._dbus_address = dbus_address
-        self._timeout_s = timeout_s
 
     def walk(self, app: str = "", max_depth: int = 64, role: str | None = None) -> list[AtspiNode]:
         """Pre-order walk of every application whose name contains ``app`` (case-insensitive).
@@ -228,7 +187,7 @@ class AtspiOracle:
                 env=env,
                 capture_output=True,
                 text=True,
-                timeout=self._timeout_s,
+                timeout=60,
                 check=False,
             )
         except subprocess.TimeoutExpired as exc:
@@ -237,32 +196,13 @@ class AtspiOracle:
         if result.returncode != 0:
             msg = f"AT-SPI oracle walk failed ({result.returncode}): {result.stderr.strip()}"
             raise AtspiOracleError(msg)
-        raw = json.loads(result.stdout)
-        if not isinstance(raw, list):
-            msg = f"unexpected AT-SPI oracle output: {result.stdout[:200]!r}"
-            raise AtspiOracleError(msg)
-        return [_node(entry) for entry in raw if isinstance(entry, dict)]
-
-    def applications(self, app: str = "") -> list[AtspiNode]:
-        """The application nodes (depth 0) whose name contains ``app``."""
-        return self.walk(app, max_depth=0)
+        return [_node(entry) for entry in json.loads(result.stdout)]
 
     def find(
-        self,
-        *,
-        app: str = "",
-        name: str | None = None,
-        name_contains: str | None = None,
-        role: str | None = None,
-        max_depth: int = 64,
+        self, *, app: str, name: str | None = None, role: str | None = None
     ) -> list[AtspiNode]:
-        """Nodes matching every given filter: exact ``name``, substring, exact ``role``."""
-        return [
-            node
-            for node in self.walk(app, max_depth, role)
-            if (name is None or node.name == name)
-            and (name_contains is None or (node.name is not None and name_contains in node.name))
-        ]
+        """The nodes with exactly this ``name`` and ``role``."""
+        return [node for node in self.walk(app, role=role) if name is None or node.name == name]
 
     def wait_for(
         self,
@@ -271,7 +211,6 @@ class AtspiOracle:
         app: str = "",
         max_depth: int = 64,
         timeout_s: float = 15.0,
-        interval_s: float = 0.2,
     ) -> list[AtspiNode]:
         """Poll until satisfied, ending with an observation begun at/after the deadline.
 
@@ -292,4 +231,4 @@ class AtspiOracle:
                 raise AssertionError(msg)
             remaining = deadline - time.monotonic()
             if remaining > 0:
-                time.sleep(min(interval_s, remaining))
+                time.sleep(min(0.2, remaining))

@@ -6,11 +6,13 @@ probe's event log. A tool's own report is never the evidence.
 
 from __future__ import annotations
 
+import itertools
 import threading
 from typing import TYPE_CHECKING
 
 import pytest
 from atspi_oracle import AtspiOracle
+from elements_support import only, wait_for
 from kwin_oracle import KWinOracle
 from probe_session import (
     BUTTON_KINDS,
@@ -18,60 +20,35 @@ from probe_session import (
     PROBE_APP,
     Probe,
     assert_interval,
-    assert_matches_golden,
     kinds,
     launch_probe,
-    load_golden,
     of_kind,
 )
+from session_harness import session_of, virtual_session
 from window_zoo import APP_ID as ZOO
-from window_zoo import MAIN_CAPTION, ZooProcess
+from windows_support import activate, main_window, zoo_in
 
-from driver.core import AutomationEngine
-from driver.models import (
-    ElementPoint,
-    Locator,
-    PartialRect,
-    RefAddr,
-    Wait,
-    WindowSelector,
-)
+from driver.models import ElementPoint, Locator, PartialRect, RefAddr, WindowSelector
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from kwin_oracle import OracleWindow
+    from window_zoo import ZooProcess
 
-    from driver.models import UIElement
-
-WAIT = Wait(timeout_ms=15_000)
-
-
-def _one(engine: AutomationEngine, locator: Locator) -> UIElement:
-    found = engine.element_query(locator, wait=WAIT)
-    assert found.wait is not None and found.wait.satisfied, found.render()
-    [element] = found.elements
-    return element
+    from driver.core import AutomationEngine
 
 
 @pytest.fixture(scope="class")
 def engine() -> Iterator[AutomationEngine]:
-    engine = AutomationEngine()
-    try:
-        info = engine.session_start(
-            screen_width=1280, screen_height=800, enable_clipboard=True, home="isolated"
-        )
-        assert info.input_backend == "eis", info
+    with virtual_session(enable_clipboard=True, home="isolated") as engine:
+        assert session_of(engine).input_backend == "eis"
         yield engine
-    finally:
-        engine.session_stop()
 
 
 @pytest.fixture(scope="class")
 def bus(engine: AutomationEngine) -> str:
-    info = engine.session_info().session
-    assert info is not None
-    return info.dbus_address
+    return session_of(engine).dbus_address
 
 
 @pytest.fixture(scope="class")
@@ -80,11 +57,8 @@ def running_probe(engine: AutomationEngine, tmp_path_factory: pytest.TempPathFac
 
 
 @pytest.fixture(scope="class")
-def zoo(engine: AutomationEngine, bus: str) -> Iterator[ZooProcess]:
-    info = engine.session_info().session
-    assert info is not None
-    with ZooProcess(wayland_display=info.wayland_socket, dbus_address=bus) as zoo:
-        zoo.expect(f"window: {MAIN_CAPTION}")
+def zoo(engine: AutomationEngine) -> Iterator[ZooProcess]:
+    with zoo_in(engine) as zoo:
         yield zoo
 
 
@@ -93,7 +67,7 @@ def kcalc(engine: AutomationEngine, bus: str) -> OracleWindow:
     """KCalc's window, once its elements can be asked for."""
     pid = engine.app_launch("kcalc").pid
     windows = KWinOracle(bus).wait_for_windows(lambda windows: any(w.pid == pid for w in windows))
-    _one(engine, Locator(app="kcalc", query="Seven", role="button"))
+    only(wait_for(engine, Locator(app="kcalc", query="Seven", role="button")))
     return next(window for window in windows if window.pid == pid)
 
 
@@ -110,17 +84,14 @@ class TestAgentTasks:
     def zoo_window(self, zoo: ZooProcess, bus: str) -> OracleWindow:
         """The zoo's main window, active."""
         oracle = KWinOracle(bus)
-        [window] = [window for window in oracle.windows() if window.caption == MAIN_CAPTION]
-        assert oracle.activate(window.id)
-        windows = oracle.wait_for_windows(
-            lambda windows: any(w.id == window.id and w.active for w in windows)
-        )
-        return next(w for w in windows if w.id == window.id)
+        window = main_window(oracle, zoo)
+        activate(oracle, window.id)
+        return window
 
     @pytest.mark.qa("QA-SCEN-001")
     @pytest.mark.usefixtures("kcalc")
     def test_press_a_calculator_button(self, engine: AutomationEngine, bus: str) -> None:
-        seven = _one(engine, Locator(app="kcalc", query="Seven", role="button"))
+        seven = only(wait_for(engine, Locator(app="kcalc", query="Seven", role="button")))
         acted = engine.element_act(RefAddr(ref=seven.ref), "Press")
         assert acted.dispatch == "confirmed", acted.render()
         AtspiOracle(bus).wait_for(
@@ -129,7 +100,8 @@ class TestAgentTasks:
 
     @pytest.mark.qa("QA-SCEN-002")
     def test_type_korean(self, engine: AutomationEngine, bus: str, probe: Probe) -> None:
-        entry = _one(engine, Locator(app=PROBE_APP, query="Keyboard Target", states=["showing"]))
+        target = Locator(app=PROBE_APP, query="Keyboard Target", states=["showing"])
+        entry = only(wait_for(engine, target))
         engine.pointer_click(ElementPoint(ref=entry.ref))
         typed = engine.keyboard_type("안녕하세요", method="unicode")
         assert typed.route, typed.render()
@@ -145,8 +117,20 @@ class TestAgentTasks:
         engine.keyboard_press("ctrl+shift+t")
         events = probe.wait_events(lambda ev: len(of_kind(ev, "key_release")) == 3, since=mark)
         keys = of_kind(events, *KEY_KINDS)
-        assert_matches_golden(keys, load_golden("key_chord_ctrl_shift_t"))
-        assert keys[-1]["held_mods"] == "none", keys
+        assert [(e["kind"], e["key"], e["mods"]) for e in keys] == [
+            ("key_press", "Control_L", []),
+            ("key_press", "Shift_L", ["ctrl"]),
+            ("key_press", "T", ["ctrl", "shift"]),
+            ("key_release", "T", ["ctrl", "shift"]),
+            ("key_release", "Shift_L", ["ctrl", "shift"]),
+            ("key_release", "Control_L", ["ctrl"]),
+        ]
+        assert keys[-1]["held_mods"] == [], keys
+        # The longest gaps that were ever measured.
+        for (before, after), usual_ms in zip(
+            itertools.pairwise(keys), (14.75, 14.0, 11.12, 13.0, 12.7), strict=True
+        ):
+            assert_interval(before, after, at_least_ms=0, usual_ms=usual_ms)
 
     @pytest.mark.qa("QA-SCEN-004")
     def test_drag_one_element_onto_another(self, engine: AutomationEngine, probe: Probe) -> None:
@@ -186,7 +170,7 @@ class TestAgentTasks:
         opening = threading.Timer(0.3, zoo.send, ["dialog"])
         opening.start()
         try:
-            dialog = _one(engine, Locator(app=ZOO, role="dialog"))
+            dialog = only(wait_for(engine, Locator(app=ZOO, role="dialog")))
         finally:
             opening.join()
         assert dialog.window_id not in (None, zoo_window.id), dialog

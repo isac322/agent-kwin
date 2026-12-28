@@ -11,7 +11,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from _asserts import wait_until
 from _suite_policy import HOST_FUSE_SKIP_PREFIX, require_or_skip
+from elements_support import wait_for
 from host_desktop import (
     DOCUMENTS,
     PERMISSIONS,
@@ -20,11 +22,9 @@ from host_desktop import (
     connect,
     export_document,
     interface,
-    is_gone,
     mount_type,
     owner_pid,
     service_dir,
-    wait_until,
 )
 from kwin_oracle import KWinOracle
 from session_harness import live_kwin
@@ -36,6 +36,7 @@ from session_support import (
     deny_activation,
     exit_code,
     group,
+    is_gone,
     prepend_data_dir,
     switch_off_after,
     traces,
@@ -44,10 +45,10 @@ from session_support import (
 from driver.models import ElementPoint, Locator, PartialRect, ScreenSize, WindowSelector
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Iterator
 
     from driver.core import AutomationEngine
-    from driver.models import ElementList, SessionInfo
+    from driver.models import SessionInfo
 
 KWRITE = WindowSelector(app_id="kwrite")
 
@@ -57,9 +58,7 @@ def _stop(engine: AutomationEngine) -> None:
 
 
 @pytest.mark.qa("QA-SES-001")
-def test_a_session_starts_whole_and_leaves_nothing(
-    engine: AutomationEngine, wait_for_app: Callable[[str], ElementList]
-) -> None:
+def test_a_session_starts_whole_and_leaves_nothing(engine: AutomationEngine) -> None:
     before = traces()
     info = engine.session_start(screen_width=1280, screen_height=800)
     # Neither the accessibility bus nor a sound server is missing.
@@ -72,7 +71,7 @@ def test_a_session_starts_whole_and_leaves_nothing(
     # Qt apps join the accessibility bus only if it is there when they start.
     assert owner_pid(connect(info.dbus_address), A11Y_BUS) is not None
     kcalc = engine.app_launch("kcalc")
-    wait_for_app("kcalc")
+    wait_for(engine, Locator(app="kcalc"))
 
     _stop(engine)
     assert group(kcalc.pid) == {}
@@ -103,10 +102,7 @@ def test_connecting_to_a_desktop_changes_nothing_for_good(engine: AutomationEngi
 
 @pytest.mark.qa("QA-SES-026")
 def test_the_accessibility_bus_starts_without_dbus_activation(
-    engine: AutomationEngine,
-    wait_for_app: Callable[[str], ElementList],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    engine: AutomationEngine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """From the service files of the distribution, wherever they say the programs are."""
     deny_activation(tmp_path, monkeypatch)
@@ -116,7 +112,7 @@ def test_the_accessibility_bus_starts_without_dbus_activation(
     assert warning.startswith("AT-SPI bus activation failed (")
     assert warning.endswith("started the accessibility bus and registry directly instead")
     engine.app_launch("kcalc")
-    wait_for_app("kcalc")
+    wait_for(engine, Locator(app="kcalc"))
     _stop(engine)
     assert_nothing_left(before)
 
@@ -129,16 +125,14 @@ def _xprop(info: SessionInfo, name: str, key: Path) -> str:
     return done.stdout + done.stderr
 
 
-def test_an_x11_app_works_like_any_other(
-    engine: AutomationEngine, wait_for_app: Callable[[str], ElementList], tmp_path: Path
-) -> None:
+def test_an_x11_app_works_like_any_other(engine: AutomationEngine, tmp_path: Path) -> None:
     before = traces()
     document = tmp_path / "note.txt"
     document.write_text("from X11")
     info = engine.session_start(enable_xwayland=True, enable_clipboard=True)
     assert info.warnings == []
     engine.app_launch(f"kwrite {document}", env={"QT_QPA_PLATFORM": "xcb"})
-    wait_for_app("kwrite")
+    wait_for(engine, Locator(app="kwrite"))
     key = service_dir(info.wayland_socket) / "xauthority"
     assert "window id # 0x" in _xprop(info, "_NET_CLIENT_LIST", key), "kwrite is no X11 client"
     assert "unable to open display" in _xprop(info, "_NET_CLIENT_LIST", Path("/nonexistent"))
