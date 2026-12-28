@@ -46,12 +46,11 @@ jobs:
         include:
           - check: test
             command: cargo test --locked
+          # Also compiles with the oldest Rust version that Cargo.toml promises.
           - check: lint
             command: >-
               cargo fmt --check &&
-              cargo clippy --locked --all-targets --all-features -- -D warnings
-          - check: minimum version
-            command: >-
+              cargo clippy --locked --all-targets --all-features -- -D warnings &&
               minimum=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml) &&
               rustup toolchain install "$minimum" --profile minimal &&
               cargo "+$minimum" check --locked --all-features
