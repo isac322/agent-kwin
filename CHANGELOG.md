@@ -7,10 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-28
+
 ### Added
 
 - X11 apps in virtual sessions: `session_start(enable_xwayland=true)` adds Xwayland, and `app_launch` passes its display to apps. The display is reachable only with the session's own key. `session_info` reports it as `x11_display`. The option is off by default, and needs the `Xwayland` program. ([#134](https://github.com/isac322/agent-kwin/issues/134))
-
 - Capture one window: `screen_capture(window={app_id, caption, id, ...})` shows it even where other windows cover it, without raising or focusing it. The result of `screen_capture` has the new fields `window_id` and `warnings`; a warning says when the window is minimized or on another virtual desktop and its image may be old. ([#34](https://github.com/isac322/agent-kwin/issues/34))
 
 ### Changed
@@ -616,7 +617,8 @@ Every 0.11 or 0.12 parameter that was removed or renamed. Parameters not listed 
 - Keyboard input: text typing and key combinations via KWin EIS
 - FastMCP-based MCP server with stdio transport
 
-[Unreleased]: https://github.com/isac322/agent-kwin/compare/v1.0.3...HEAD
+[Unreleased]: https://github.com/isac322/agent-kwin/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/isac322/agent-kwin/compare/v1.0.3...v1.1.0
 [1.0.3]: https://github.com/isac322/agent-kwin/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/isac322/agent-kwin/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/isac322/agent-kwin/compare/v1.0.0...v1.0.1
