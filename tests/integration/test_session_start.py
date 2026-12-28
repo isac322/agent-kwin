@@ -236,7 +236,8 @@ def test_a_kwin_that_exits_fails_the_start_with_its_words(
     start.begin()
     text, elapsed = start.failure()
     assert text.startswith("KWin failed to start. stderr: [...]")
-    assert "\nthe end\nkwin_wayland exited before creating socket" in text
+    # The sound servers write to the same output, also after KWin's last words.
+    assert "\nthe end\n" in text and "\nkwin_wayland exited before creating socket" in text
     assert "probe-" not in text
     assert len(text) < 5000 and elapsed < BUS_NAME_DEADLINE_S
 
