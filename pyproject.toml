@@ -1,6 +1,6 @@
 [project]
 name = "kwin-mcp"
-version = "1.0.3"
+version = "1.1.0"
 description = "MCP server for Linux desktop GUI automation on KDE Plasma 6 Wayland — virtual testing and live desktop automation"
 readme = "README.md"
 license = "MIT"
@@ -138,6 +138,7 @@ root = [".", "tests/support"]
 # The members of gi.repository exist only at run time.
 [[tool.ty.overrides]]
 include = [
+    "tests/support/clock_window.py",
     "tests/support/elements_fakes.py",
     "tests/support/hostile_text.py",
     "tests/support/input_fakes.py",

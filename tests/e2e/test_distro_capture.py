@@ -18,6 +18,7 @@ from media_support import BUTTON_COLOR, color_region, difference
 from probe_session import Probe, launch_probe, of_kind
 from visual_harness import (
     captures_virtual_outputs,
+    connect_to,
     nested_visual_kwin,
     requires_native_capture,
     spectacle_oracle,
@@ -38,16 +39,6 @@ SCREEN = (1280, 800)
 SCALE = 1.45
 SCALED_SCREEN = (1920, 1200)
 SLACK_PX = 3
-
-
-def _connect(engine: AutomationEngine, visual: NestedVisualKWin) -> None:
-    with pytest.MonkeyPatch.context() as patch:
-        for name, value in visual.capture_env.items():
-            patch.setenv(name, value)
-        info = engine.session_connect(
-            dbus_address=visual.dbus_address, wayland_display=visual.wayland_display
-        )
-    assert info.input_backend == "eis", info
 
 
 def _outputs(dbus_address: str) -> list[tuple[str, float, Rect]]:
@@ -124,7 +115,7 @@ class TestLiveDesktop:
         self, visual: NestedVisualKWin, tmp_path_factory: pytest.TempPathFactory
     ) -> Iterator[Probe]:
         engine = AutomationEngine()
-        _connect(engine, visual)
+        connect_to(engine, visual)
         yield launch_probe(engine, tmp_path_factory.mktemp("probe"))
         engine.session_stop()
         engine.close()

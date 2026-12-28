@@ -462,6 +462,25 @@ impl Frame {
     }
 }
 
+/// One saved PNG of the workspace, of a region of it, or of one window.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScreenCaptureResult {
+    #[serde(flatten)]
+    pub frame: Frame,
+    /// The captured window; None for the workspace.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub window_id: Option<String>,
+    pub warnings: Vec<String>,
+}
+
+impl ScreenCaptureResult {
+    pub fn render(&self) -> String {
+        let mut lines = vec![self.frame.render()];
+        push_warnings(&mut lines, &self.warnings);
+        lines.join("\n")
+    }
+}
+
 // ── Elements ─────────────────────────────────────────────────────────────
 
 /// One AT-SPI element; rect is global logical px, or null with the reason.
@@ -1831,7 +1850,7 @@ tool_results!(
     SessionInfoResult,
     AppLaunchResult,
     AppLogResult,
-    Frame,
+    ScreenCaptureResult,
     ElementList,
     ElementActResult,
     WindowList,
@@ -1860,7 +1879,7 @@ impl ToolResult {
     /// The screenshots the call took.
     pub fn frames(&self) -> &[Frame] {
         match self {
-            Self::Frame(frame) => std::slice::from_ref(frame),
+            Self::ScreenCaptureResult(result) => std::slice::from_ref(&result.frame),
             Self::WindowFocusResult(result) => &result.frames,
             Self::WindowPlaceResult(result) => &result.frames,
             Self::WindowCloseResult(result) => &result.frames,
@@ -2913,11 +2932,11 @@ Warning: frame capture failed after the action: no ScreenShot2"#,
     #[test]
     fn frames_and_escape_hatches_render_and_serialize_like_pydantic() {
         golden(
-            ToolResult::Frame,
+            ToolResult::ScreenCaptureResult,
             r#"{"delay_ms": null, "path": "/tmp/agent-kwin-screenshots-1/screenshot_20261012_120000.png",
 "uri": "kwin://screenshots/screenshot_20261012_120000.png", "width": 1280, "height": 800,
 "size_kb": 12.3, "mapping": {"scale": 1.0, "origin": {"x": 0, "y": 0}}, "coverage": "full",
-"coordinate_space": "Coordinate space: logical; origin (0, 0); size 1280x800; backend ScreenShot2; coverage full; topology observed stable before/after capture"}"#,
+"coordinate_space": "Coordinate space: logical; origin (0, 0); size 1280x800; backend ScreenShot2; coverage full; topology observed stable before/after capture", "window_id": null, "warnings": []}"#,
             "Screenshot saved: /tmp/agent-kwin-screenshots-1/screenshot_20261012_120000.png (12.3 KB)
 Coordinate space: logical; origin (0, 0); size 1280x800; backend ScreenShot2; coverage full; topology observed stable before/after capture
 Image: 1280x800 px; scale 1; resource kwin://screenshots/screenshot_20261012_120000.png",
@@ -2981,22 +3000,22 @@ true",
             "No protocols matching 'WL_SEAT' found.",
         );
         golden(
-            ToolResult::Frame,
+            ToolResult::ScreenCaptureResult,
             r#"{"delay_ms": null, "path": "/tmp/agent-kwin-screenshots-1/screenshot_20261012_120000.png",
 "uri": "kwin://screenshots/screenshot_20261012_120000.png", "width": 1280, "height": 800,
 "size_kb": 7.0, "mapping": null, "coverage": "partial",
-"coordinate_space": "Coordinate space: unavailable (topology changed); backend spectacle"}"#,
+"coordinate_space": "Coordinate space: unavailable (topology changed); backend spectacle", "window_id": null, "warnings": []}"#,
             "Screenshot saved: /tmp/agent-kwin-screenshots-1/screenshot_20261012_120000.png (7.0 KB)
 Coordinate space: unavailable (topology changed); backend spectacle
 Image: 1280x800 px; scale unavailable; resource kwin://screenshots/screenshot_20261012_120000.png",
         );
         golden(
-            ToolResult::Frame,
+            ToolResult::ScreenCaptureResult,
             r#"{"delay_ms": null, "path": "/tmp/agent-kwin-screenshots-1/screenshot_20261012_120000.png",
 "uri": "kwin://screenshots/screenshot_20261012_120000.png", "width": 640, "height": 400,
 "size_kb": 0.25, "mapping": {"scale": 0.3333333333333333, "origin": {"x": -5, "y": 0}},
 "coverage": "full",
-"coordinate_space": "Coordinate space: logical; origin (0, 0); size 1280x800; backend ScreenShot2; coverage full; topology observed stable before/after capture"}"#,
+"coordinate_space": "Coordinate space: logical; origin (0, 0); size 1280x800; backend ScreenShot2; coverage full; topology observed stable before/after capture", "window_id": null, "warnings": []}"#,
             "Screenshot saved: /tmp/agent-kwin-screenshots-1/screenshot_20261012_120000.png (0.2 KB)
 Coordinate space: logical; origin (0, 0); size 1280x800; backend ScreenShot2; coverage full; topology observed stable before/after capture
 Image: 640x400 px; scale 0.333333; resource kwin://screenshots/screenshot_20261012_120000.png",

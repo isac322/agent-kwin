@@ -25,6 +25,8 @@ from session_harness import live_kwin
 if TYPE_CHECKING:
     from collections.abc import Generator
 
+    from driver.core import AutomationEngine
+
 _SCREENSHOT2 = "org.kde.KWin.ScreenShot2"
 _PROVIDER_READY_TIMEOUT_S = 10.0
 _READY_BUS_NAMES = {"org.a11y.Bus", "org.kde.KWin"}
@@ -248,3 +250,14 @@ def nested_visual_kwin(
                 "AGENT_KWIN_X11_SCREENSHOT": "0" if native else "1",
             },
         )
+
+
+def connect_to(engine: AutomationEngine, visual: NestedVisualKWin) -> None:
+    """Connect ``engine`` to ``visual``, with the capture backend that works there."""
+    with pytest.MonkeyPatch.context() as patch:
+        for name, value in visual.capture_env.items():
+            patch.setenv(name, value)
+        info = engine.session_connect(
+            dbus_address=visual.dbus_address, wayland_display=visual.wayland_display
+        )
+    assert info.input_backend == "eis", info
