@@ -1446,6 +1446,8 @@ pub struct SessionInfo {
     pub screen: Option<ScreenSize>,
     pub home_dir: Option<String>,
     #[serde(default)]
+    pub x11_display: Option<String>,
+    #[serde(default)]
     pub retention: Retention,
     pub artifacts_dir: String,
     pub input_backend: Option<InputBackendKind>,
@@ -1459,6 +1461,9 @@ impl SessionInfo {
     fn push_details(&self, lines: &mut Vec<String>) {
         if let Some(home_dir) = &self.home_dir {
             lines.push(format!("Isolated home: {home_dir}"));
+        }
+        if let Some(display) = &self.x11_display {
+            lines.push(format!("X11 display: {display}"));
         }
         lines.push(match self.screen {
             Some(ScreenSize { width, height }) => format!("Screen: {width}x{height}"),
@@ -2088,7 +2093,7 @@ mod tests {
         golden(
             ToolResult::SessionInfo,
             r#"{"kind": "virtual", "wayland_socket": "wayland-agent-kwin-1", "dbus_address": "unix:path=/tmp/dbus-1",
-"screen": {"width": 1920, "height": 1080}, "home_dir": null, "retention": {"artifacts": false,
+"screen": {"width": 1920, "height": 1080}, "home_dir": null, "x11_display": null, "retention": {"artifacts": false,
 "home": false}, "artifacts_dir": "/tmp/agent-kwin-screenshots-1", "input_backend": "eis",
 "clipboard": false, "accessibility": "on", "warnings": []}"#,
             "Session started. Wayland socket: wayland-agent-kwin-1
@@ -2103,7 +2108,7 @@ Accessibility: on (org.a11y.Status.IsEnabled)",
         golden(
             ToolResult::SessionInfo,
             r#"{"kind": "virtual", "wayland_socket": "wayland-agent-kwin-1", "dbus_address": "unix:path=/tmp/dbus-1",
-"screen": {"width": 1280, "height": 800}, "home_dir": "/tmp/agent-kwin-home-1",
+"screen": {"width": 1280, "height": 800}, "home_dir": "/tmp/agent-kwin-home-1", "x11_display": null,
 "retention": {"artifacts": true, "home": true}, "artifacts_dir": "/tmp/agent-kwin-screenshots-1",
 "input_backend": null, "clipboard": true, "accessibility": "on",
 "warnings": ["AT-SPI bus activation failed", "No input backend available (EIS refused)"]}"#,
@@ -2122,7 +2127,7 @@ Warning: No input backend available (EIS refused)",
         golden(
             ToolResult::SessionInfo,
             r#"{"kind": "live", "wayland_socket": "wayland-0", "dbus_address": "unix:path=/run/user/1000/bus",
-"screen": {"width": 2560, "height": 1440}, "home_dir": null, "retention": {"artifacts": false,
+"screen": {"width": 2560, "height": 1440}, "home_dir": null, "x11_display": null, "retention": {"artifacts": false,
 "home": false}, "artifacts_dir": "/tmp/agent-kwin-screenshots-1", "input_backend": "eis",
 "clipboard": true, "accessibility": "on", "warnings": []}"#,
             "Connected to live KWin session. D-Bus: unix:path=/run/user/1000/bus, Wayland: wayland-0
@@ -2136,7 +2141,7 @@ Accessibility: on (org.a11y.Status.IsEnabled)",
         golden(
             ToolResult::SessionInfo,
             r#"{"kind": "live", "wayland_socket": "wayland-0", "dbus_address": "unix:path=/run/user/1000/bus",
-"screen": {"width": 2560, "height": 1440}, "home_dir": null, "retention": {"artifacts": false,
+"screen": {"width": 2560, "height": 1440}, "home_dir": null, "x11_display": null, "retention": {"artifacts": false,
 "home": false}, "artifacts_dir": "/tmp/agent-kwin-screenshots-1", "input_backend": "eis",
 "clipboard": true, "accessibility": "switched_on",
 "warnings": ["switched on for this connection; an app that reads it only at startup must be restarted"]}"#,
@@ -2152,7 +2157,7 @@ Warning: switched on for this connection; an app that reads it only at startup m
         golden(
             ToolResult::SessionInfo,
             r#"{"kind": "live", "wayland_socket": "wayland-0", "dbus_address": "unix:path=/run/user/1000/bus",
-"screen": {"width": 2560, "height": 1440}, "home_dir": null, "retention": {"artifacts": false,
+"screen": {"width": 2560, "height": 1440}, "home_dir": null, "x11_display": null, "retention": {"artifacts": false,
 "home": false}, "artifacts_dir": "/tmp/agent-kwin-screenshots-1", "input_backend": "eis",
 "clipboard": true, "accessibility": "off",
 "warnings": ["Reconnect with enable_accessibility=true"]}"#,
@@ -2168,7 +2173,7 @@ Warning: Reconnect with enable_accessibility=true",
         golden(
             ToolResult::SessionInfo,
             r#"{"kind": "live", "wayland_socket": "wayland-0", "dbus_address": "unix:path=/run/user/1000/bus",
-"screen": {"width": 2560, "height": 1440}, "home_dir": null, "retention": {"artifacts": false,
+"screen": {"width": 2560, "height": 1440}, "home_dir": null, "x11_display": null, "retention": {"artifacts": false,
 "home": false}, "artifacts_dir": "/tmp/agent-kwin-screenshots-1", "input_backend": "eis",
 "clipboard": true, "accessibility": "unavailable",
 "warnings": ["org.a11y.Status unavailable (bus gone)"]}"#,
@@ -2214,7 +2219,7 @@ Warning: EIS disconnected: held input is no longer tracked; KWin may keep it pre
             ToolResult::SessionInfoResult,
             r#"{"session": {"kind": "virtual", "wayland_socket": "wayland-agent-kwin-1",
 "dbus_address": "unix:path=/tmp/dbus-1", "screen": {"width": 1920, "height": 1080},
-"home_dir": null, "retention": {"artifacts": false, "home": false},
+"home_dir": null, "x11_display": null, "retention": {"artifacts": false, "home": false},
 "artifacts_dir": "/tmp/agent-kwin-screenshots-1", "input_backend": "eis", "clipboard": false,
 "accessibility": "on", "warnings": []}, "apps": [{"pid": 4242, "command": "kate --new",
 "running": true, "exit_code": null, "log_path": "/tmp/agent-kwin-screenshots-1/app_kate_1.log"},

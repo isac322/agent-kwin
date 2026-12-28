@@ -31,6 +31,7 @@ use crate::progress;
 use crate::pyfmt::repr_str;
 use crate::sound;
 use crate::supervisor::{DATA_DIR, Options, RUNTIME_DIR_VARIABLE, SERVICE_DIR_PREFIX};
+use crate::xdisplay;
 
 pub(crate) const A11Y_BUS_NAME: &str = "org.a11y.Bus";
 pub(crate) const A11Y_BUS_PATH: &str = "/org/a11y/bus";
@@ -76,6 +77,7 @@ pub struct SessionConfig {
     pub retention: Retention,
     pub extra_env: BTreeMap<String, String>,
     pub output_count: i64,
+    pub enable_xwayland: bool,
 }
 
 impl Default for SessionConfig {
@@ -88,6 +90,7 @@ impl Default for SessionConfig {
             retention: Retention::default(),
             extra_env: BTreeMap::new(),
             output_count: 1,
+            enable_xwayland: false,
         }
     }
 }
@@ -103,6 +106,8 @@ pub struct RunningInfo {
     pub home_dir: Option<PathBuf>,
     /// The runtime directory of a virtual session's services, its sound server included.
     pub service_dir: Option<PathBuf>,
+    /// The display of a virtual session's Xwayland.
+    pub x11_display: Option<String>,
     /// Degraded-but-running conditions, such as a failed AT-SPI bus activation.
     pub startup_warnings: Vec<String>,
 }
@@ -163,6 +168,9 @@ impl Session {
     pub fn start_virtual(config: SessionConfig, progress_total: f64) -> Result<Self> {
         deps::require("kwin_wayland")?;
         deps::require("dbus-daemon")?;
+        if config.enable_xwayland {
+            deps::require("Xwayland")?;
+        }
         let host = Host {
             registry: Arc::clone(process::registry()),
             temp_dir: process::temp_dir()?.to_owned(),
@@ -179,6 +187,7 @@ impl Session {
             output_count: config.output_count,
             atspi_direct_start,
             private_data: config.home == HomeMode::Host,
+            xwayland: config.enable_xwayland,
         };
         VirtualSession::start(&host, &config, progress_total, |wayland_socket, service_dir| {
             let mut command = process::own_command("__supervisor");
@@ -469,6 +478,7 @@ impl VirtualSession {
         progress::report(3.0, total, Some("Wayland socket ready"));
         self.info.kwin_pid = child.pid();
         self.info.dbus_address = startup.dbus_address;
+        self.info.x11_display = startup.x11_display;
         self.info.startup_warnings = startup
             .tail
             .lines()
@@ -501,6 +511,10 @@ impl VirtualSession {
         if let Some(mut child) = self.supervisor.take() {
             // Also reaches the descendants of a supervisor that is already dead.
             self.registry.terminate(&mut [&mut child], SESSION_STOP_GRACE, SESSION_STOP_GRACE);
+        }
+        if self.info.x11_display.is_some() {
+            // The supervisor removes it, unless it was killed.
+            xdisplay::remove_displays(self.info.kwin_pid as u32);
         }
         let warnings = self.registry.remove_temp_paths(&mem::take(&mut self.owned_paths));
         let kept = KeptPaths {
@@ -1004,9 +1018,16 @@ fn virtual_app_vars(
     set_app_vars(&mut vars, info);
     set_runtime_dir(&mut vars);
     set_isolated_home(&mut vars, info.home_dir.as_deref());
-    // X11 apps would silently open on the user's real desktop instead of failing: the virtual
-    // compositor starts no Xwayland. An explicit DISPLAY in extra_env still applies.
+    // X11 apps would silently open on the user's real desktop instead of failing, or register with
+    // its session manager. An explicit DISPLAY in extra_env still applies, with the host's key.
     unset(&mut vars, "DISPLAY");
+    unset(&mut vars, "SESSION_MANAGER");
+    if let (Some(display), Some(service_dir)) = (&info.x11_display, &info.service_dir)
+        && !extra_env.contains_key("DISPLAY")
+    {
+        set(&mut vars, "DISPLAY", display);
+        set(&mut vars, "XAUTHORITY", service_dir.join(xdisplay::AUTHORITY_FILE));
+    }
     set_sound_vars(&mut vars, info);
     vars.extend(extra_env.iter().map(|(name, value)| (name.into(), value.into())));
     set_dbus_address(&mut vars, info);
@@ -1036,6 +1057,7 @@ fn session_vars(mut vars: Vars, info: &RunningInfo) -> Vars {
 #[derive(Debug)]
 struct Startup {
     dbus_address: String,
+    x11_display: Option<String>,
     sound: sound::Available,
     ready: bool,
     /// Every other line, bounded: `FAILED`, `WARN: ...` and stray output.
@@ -1047,6 +1069,7 @@ struct Startup {
 struct Handshake {
     pending: Vec<u8>,
     dbus_address: String,
+    x11_display: Option<String>,
     sound: sound::Available,
     ready: bool,
     failed: bool,
@@ -1067,6 +1090,8 @@ impl Handshake {
     fn line(&mut self, line: &str) {
         if let Some(address) = line.strip_prefix("DBUS_SESSION_BUS_ADDRESS=") {
             self.dbus_address = address.to_owned();
+        } else if let Some(display) = line.strip_prefix("X11=") {
+            self.x11_display = Some(display.to_owned());
         } else if let Some(sound) = sound::Available::parse(line) {
             self.sound = sound;
         } else if line == "READY" {
@@ -1096,6 +1121,7 @@ impl Handshake {
         }
         Startup {
             dbus_address: self.dbus_address,
+            x11_display: self.x11_display,
             sound: self.sound,
             ready: self.ready,
             tail: String::from_utf8_lossy(&self.tail).trim().to_owned(),

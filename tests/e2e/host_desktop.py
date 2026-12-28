@@ -35,6 +35,14 @@ def wait_until(condition: Callable[[], object], message: str, timeout: float = 2
         time.sleep(0.05)
 
 
+def program(pid: int) -> str:
+    """The name of a process, empty if it ended meanwhile."""
+    try:
+        return Path(f"/proc/{pid}/comm").read_text().strip()
+    except (FileNotFoundError, ProcessLookupError):
+        return ""
+
+
 def is_gone(pid: int) -> bool:
     """Whether ``pid`` exited; in a container nobody may reap it."""
     try:

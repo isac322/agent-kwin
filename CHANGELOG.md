@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- X11 apps in virtual sessions: `session_start(enable_xwayland=true)` adds Xwayland, and `app_launch` passes its display to apps. The display is reachable only with the session's own key. `session_info` reports it as `x11_display`. The option is off by default, and needs the `Xwayland` program. ([#134](https://github.com/isac322/agent-kwin/issues/134))
+
+### Changed
+
+- Apps in a virtual session no longer get the host's `SESSION_MANAGER`, with which an X11 app registered with the session manager of the host.
+
 ### Fixed
 
 - The kernel can no longer kill the KWin of a virtual session on a busy host without rtkit. PipeWire 1.4 inside KWin set the realtime limit of the whole process to 0 there. PipeWire in the KWin of virtual sessions no longer asks for realtime scheduling. ([#233](https://github.com/isac322/agent-kwin/issues/233))

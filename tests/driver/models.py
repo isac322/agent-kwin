@@ -989,6 +989,7 @@ class SessionInfo(BaseModel):
     dbus_address: str
     screen: ScreenSize | None
     home_dir: str | None = None
+    x11_display: str | None = None
     retention: Retention = Field(default_factory=Retention)
     artifacts_dir: str
     input_backend: Literal["eis"] | None
@@ -1000,6 +1001,8 @@ class SessionInfo(BaseModel):
         lines: list[str] = []
         if self.home_dir is not None:
             lines.append(f"Isolated home: {self.home_dir}")
+        if self.x11_display is not None:
+            lines.append(f"X11 display: {self.x11_display}")
         screen = "unknown" if self.screen is None else f"{self.screen.width}x{self.screen.height}"
         lines.append(f"Screen: {screen}")
         lines.append(f"Artifacts: {self.artifacts_dir}")

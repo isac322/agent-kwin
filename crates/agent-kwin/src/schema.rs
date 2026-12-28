@@ -81,6 +81,7 @@ params! {
         home: HomeMode,
         retention: Retention,
         output_count: i64,
+        enable_xwayland: bool,
     }
     SessionConnectParams {
         dbus_address: String,

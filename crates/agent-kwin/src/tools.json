@@ -56,6 +56,11 @@
             "description": "Number of virtual outputs; positive integer.",
             "minimum": 1,
             "type": "integer"
+          },
+          "enable_xwayland": {
+            "default": false,
+            "description": "Also run X11 apps. app_launch passes them DISPLAY; an app that prefers Wayland needs env, such as QT_QPA_PLATFORM=xcb.",
+            "type": "boolean"
           }
         },
         "type": "object",
@@ -101,6 +106,17 @@
             ]
           },
           "home_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "x11_display": {
             "anyOf": [
               {
                 "type": "string"
@@ -264,6 +280,17 @@
             ]
           },
           "home_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "x11_display": {
             "anyOf": [
               {
                 "type": "string"
@@ -492,6 +519,17 @@
                     ]
                   },
                   "home_dir": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null
+                  },
+                  "x11_display": {
                     "anyOf": [
                       {
                         "type": "string"

@@ -48,6 +48,7 @@ Key files in `crates/agent-kwin/src/`:
 - `cli.rs`, `daemon.rs`: One-shot commands and the background process that keeps their session
 - `repl.rs`: Interactive prompt and pipe mode
 - `session.rs`, `supervisor.rs`: Virtual sessions (`dbus-daemon` + `kwin_wayland --virtual`) and live session attachment (`session_connect` to real desktop or container)
+- `xdisplay.rs`: X display of a virtual session with Xwayland
 - `process.rs`: Process groups and temporary paths the program owns
 - `screenshot.rs`, `topology.rs`: KWin ScreenShot2, Spectacle and X11 capture, mapped to logical pixels
 - `a11y.rs`, `spoken_name.rs`: AT-SPI2 queries, element refs, actions and name matching

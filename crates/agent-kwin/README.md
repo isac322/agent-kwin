@@ -39,14 +39,16 @@ agent-kwin needs KDE Plasma 6 on Wayland. The binary links only libc, libm and l
 | `libxkbcommon` | The keyboard layout of a live desktop. It comes with KWin |
 | PipeWire (optional) | `pipewire`, `wireplumber` 0.5 or later and `pipewire-pulse`: the private, silent sound server of a virtual session |
 | `spectacle` (optional) | Screenshot fallback when KWin's ScreenShot2 interface is unavailable |
+| `Xwayland` (optional) | X11 apps in virtual sessions (`session_start` with `enable_xwayland`) |
 
-If `kwin_wayland`, `dbus-daemon`, `libxkbcommon` or `spectacle` is needed but missing, the error names the package to install.
+If `kwin_wayland`, `dbus-daemon`, `libxkbcommon`, `Xwayland` or `spectacle` is needed but missing, the error names the package to install.
 
 **Debian 13 (Trixie), and Ubuntu-based releases with Plasma 6**
 
 ```bash
 sudo apt install kwin-wayland kwin-common qt6-wayland dbus-daemon at-spi2-core
 sudo apt install kde-spectacle  # optional
+sudo apt install xwayland  # optional
 ```
 
 **Arch Linux / Manjaro**
@@ -54,6 +56,7 @@ sudo apt install kde-spectacle  # optional
 ```bash
 sudo pacman -S kwin qt6-wayland dbus at-spi2-core
 sudo pacman -S spectacle  # optional
+sudo pacman -S xorg-xwayland  # optional
 ```
 
 **Fedora**
@@ -61,6 +64,7 @@ sudo pacman -S spectacle  # optional
 ```bash
 sudo dnf install kwin qt6-qtwayland dbus-daemon at-spi2-core
 sudo dnf install spectacle  # optional
+sudo dnf install xorg-x11-server-Xwayland  # optional
 ```
 
 **openSUSE Tumbleweed**
@@ -68,6 +72,7 @@ sudo dnf install spectacle  # optional
 ```bash
 sudo zypper install kwin6 qt6-wayland dbus-1-daemon at-spi2-core
 sudo zypper install spectacle  # optional
+sudo zypper install xwayland  # optional
 ```
 
 ## Installation
