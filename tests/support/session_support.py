@@ -89,8 +89,13 @@ def stopped(pid: int) -> Generator[Callable[[], None]]:
 
 
 def group(pgid: int) -> dict[str, int]:
-    """The live members of a process group by program."""
-    return {process.program: process.pid for process in processes() if process.group == pgid}
+    """The live members of a process group by program.
+
+    A forked child has the name of its parent until it executes its own program. The parent, which
+    has the lower PID, counts.
+    """
+    members = sorted((p for p in processes() if p.group == pgid), key=lambda p: -p.pid)
+    return {process.program: process.pid for process in members}
 
 
 def tagged(tag: str) -> set[int]:

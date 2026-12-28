@@ -71,6 +71,9 @@ class TestCommands:
     ) -> None:
         """``session connect`` attaches a second session to the first one."""
         pid = commands("app", "launch", "kcalc")["pid"]
+        # The app lists its elements before KWin has its window.
+        oracle = KWinOracle(session["dbus_address"])
+        oracle.wait_for_windows(lambda windows: any(w.pid == pid for w in windows))
         locator = ("--locator", "app=kcalc,query=Seven")
         found = commands("element", "query", *locator, "--wait", '{"timeout_ms": 15000}')
         ref = next(e["ref"] for e in found["elements"] if e["name"] == "Seven" and e["rect"])
@@ -114,9 +117,7 @@ class TestCommands:
         assert commands("session", "stop", session="live")["stopped"] is True
 
         commands("window", "close", selector)
-        KWinOracle(session["dbus_address"]).wait_for_windows(
-            lambda windows: all(w.id != window["id"] for w in windows)
-        )
+        oracle.wait_for_windows(lambda windows: all(w.id != window["id"] for w in windows))
         assert commands.tools | {"screen_capture"} == set(TOOL_NAMES)
 
     @staticmethod

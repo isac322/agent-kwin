@@ -119,6 +119,10 @@ async def test_every_tool_of_a_virtual_session_without_helper_programs(tmp_path:
         assert (await tour("session_info"))["session"]["screen"] == started["screen"]
 
         app = await tour("app_launch", {"command": "kcalc"})
+        # The app lists its elements before KWin has its window.
+        KWinOracle(started["dbus_address"]).wait_for_windows(
+            lambda windows: any(w.pid == app["pid"] for w in windows)
+        )
         locator = {"app": "kcalc", "query": "Seven"}
         found = await tour("element_query", {"locator": locator, "wait": APP_WAIT})
         assert found["wait"]["satisfied"] is True, found

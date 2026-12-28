@@ -196,9 +196,10 @@ jobs:
         working-directory: integrations/opencode/plugin
         run: node test/opencode-smoke.mjs "$PACKED_ARTIFACT"
 
-  # A required check, which stands for the jobs that are not. A skipped job would count as passed.
+  # A required check, which stands for the jobs above that are not. A skipped job would count as
+  # passed. `opencode-plugin` is not among them, because it depends on downloads of OpenCode.
   build:
-    needs: [rust, integration, wheel, sdist, opencode-plugin]
+    needs: [rust, integration, wheel, sdist]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     steps:
