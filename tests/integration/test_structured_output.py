@@ -228,7 +228,6 @@ async def _check_resources(tour: Tour, client: Any) -> None:
 @pytest.mark.qa("QA-MCP-028")
 @pytest.mark.qa("QA-SCEN-008")
 @pytest.mark.qa("QA-SES-014")
-@pytest.mark.visual
 async def test_a_live_session_with_captures_resources_and_consent() -> None:
     user = ScriptedUser()
     with (

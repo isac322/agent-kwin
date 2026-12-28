@@ -97,7 +97,6 @@ pythonpath = ["tests/support"]
 # Most tests drive a real KWin session; keep failures readable.
 addopts = "-ra --strict-markers"
 markers = [
-    "visual: tests that require the visual QA environment",
     "qa(id): QA list id covered by this test",
     "slow: waits long for a real timeout; runs nightly, not on pull requests",
 ]
