@@ -7,12 +7,13 @@ the user.
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from tool_surface import REMOVED_TOOL_NAMES
 
-from ._server import Server, published
+from ._server import MINIMAL_ARGUMENTS, Server, published
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -202,7 +203,8 @@ def test_removed_tool_names_point_to_replacement(server: Server) -> None:
         expected = (
             f"Unknown tool: {name}. Removed in kwin-mcp 1.0; use {_REMOVED_TOOL_REMEDIES[name]}."
         )
-        assert server.error(name) == expected
+        # The name counts before the arguments of the old tool.
+        assert server.error(name, {"x": 1}) == expected
         assert "\n" not in expected
     assert server.error("no_such_tool") == "Unknown tool: no_such_tool"
 
@@ -239,3 +241,33 @@ def test_union_arm_overlap_rejected(server: Server) -> None:
         [parameter] = arguments.keys() - {"action"}
         for arm in arms:
             assert f"\n{parameter}.{arm}." in text, (tool, arm, text)
+
+
+def _wrong_arguments() -> Iterator[tuple[str, dict[str, Any], str]]:
+    """Each tool with a required field missing or null, or a scalar of the wrong type."""
+    for tool in published():
+        name, schema = tool["name"], tool["inputSchema"]
+        base = MINIMAL_ARGUMENTS.get(name, {})
+        for field in schema.get("required", []):
+            yield name, {key: value for key, value in base.items() if key != field}, field
+            yield name, {**base, field: None}, field
+        for field, prop in schema.get("properties", {}).items():
+            if prop.get("type") == "integer":
+                yield name, {**base, field: "abc"}, field
+                yield name, {**base, field: True}, field
+            elif prop.get("type") == "boolean":
+                yield name, {**base, field: 2}, field
+    yield "pointer_click", {"target": {"x": "zero", "y": 0}}, "x"
+    yield "keyboard_hold", {"phase": "hold", "keys": "a"}, "phase"
+    yield "pointer_click", {"target": {"x": 1, "y": 1}, "count": 4}, "count"
+
+
+@pytest.mark.qa("QA-GATE-012")
+def test_a_wrong_argument_is_named(server: Server) -> None:
+    cases = list(_wrong_arguments())
+    assert len(cases) > 60
+    for tool, arguments, field in cases:
+        text = server.error(tool, arguments)
+        assert "validation error" in text, (tool, arguments, text)
+        assert re.search(rf"(?<!\w){field}(?!\w)", text), (tool, arguments, field, text)
+    assert server.call("session_info") == (False, "No session running.")

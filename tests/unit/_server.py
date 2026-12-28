@@ -23,6 +23,29 @@ NO_DESKTOP_ENV = {
     "XDG_RUNTIME_DIR": "/nonexistent",
 }
 
+# The smallest valid arguments of the tools that need any.
+MINIMAL_ARGUMENTS: dict[str, dict[str, Any]] = {
+    "app_launch": {"command": "true"},
+    "app_log": {"pid": 1},
+    "element_act": {"element": {"ref": "e1.1"}, "action": "Press"},
+    "window_focus": {"window": {"id": "{k1}"}},
+    "window_place": {"window": {"id": "{k1}"}, "frame": {"x": 0}},
+    "window_close": {"window": {"id": "{k1}"}},
+    "pointer_click": {"target": {"x": 1, "y": 1}},
+    "pointer_move": {"target": {"x": 1, "y": 1}},
+    "pointer_scroll": {"target": {"x": 1, "y": 1}, "delta": 1},
+    "pointer_drag": {"from": {"x": 1, "y": 1}, "to": {"x": 2, "y": 2}},
+    "pointer_hold": {"phase": "press", "target": {"x": 1, "y": 1}},
+    "keyboard_press": {"keys": "a"},
+    "keyboard_type": {"text": "a"},
+    "keyboard_hold": {"phase": "press", "keys": "a"},
+    "touch_tap": {"target": {"x": 1, "y": 1}},
+    "touch_swipe": {"from": {"x": 1, "y": 1}, "to": {"x": 2, "y": 2}},
+    "touch_pinch": {"center": {"x": 5, "y": 5}, "start_distance": 10, "end_distance": 20},
+    "clipboard_write": {"text": "a"},
+    "dbus_call": {"service": "a.b", "path": "/", "interface": "a.b", "method": "M"},
+}
+
 
 @cache
 def published(*flags: str) -> list[dict[str, Any]]:

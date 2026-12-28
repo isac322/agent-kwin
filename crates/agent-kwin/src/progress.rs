@@ -86,3 +86,75 @@ pub fn report(progress: f64, total: Option<f64>, message: Option<&str>) {
         (scope.report)(value, total.map(|total| scope.phase_base + total), message);
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+
+    type Reports = Vec<(f64, Option<f64>, Option<String>)>;
+
+    fn reports_of(body: impl FnOnce()) -> Reports {
+        let reports = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&reports);
+        let push = move |value, total, message: Option<&str>| {
+            sink.lock().unwrap().push((value, total, message.map(str::to_owned)));
+        };
+        scope(Box::new(push), body);
+        let reports = reports.lock().unwrap();
+        reports.clone()
+    }
+
+    #[test]
+    fn a_new_phase_starts_where_the_last_one_ended() {
+        let reports = reports_of(|| {
+            // A gesture that counts its steps, then a burst that counts its frames.
+            report(5.0, Some(10.0), Some("Swiping"));
+            report(10.0, Some(10.0), Some("Swiping"));
+            report(1.0, Some(2.0), Some("Frame 1/2"));
+            report(2.0, Some(2.0), Some("Frame 2/2"));
+        });
+        let expected = [
+            (5.0, 10.0, "Swiping"),
+            (10.0, 10.0, "Swiping"),
+            (11.0, 12.0, "Frame 1/2"),
+            (12.0, 12.0, "Frame 2/2"),
+        ];
+        assert_eq!(
+            reports,
+            expected.map(|(value, total, text)| (value, Some(total), Some(text.to_owned())))
+        );
+    }
+
+    #[test]
+    fn a_value_that_does_not_increase_is_not_sent() {
+        let reports = reports_of(|| {
+            report(0.0, None, None);
+            report(0.0, None, None);
+            report(3.0, None, None);
+            report(-1.0, None, None);
+        });
+        assert_eq!(reports, [(0.0, None, None), (3.0, None, None)]);
+    }
+
+    #[test]
+    fn nothing_is_reported_outside_of_a_scope() {
+        assert_eq!(reports_of(|| report(1.0, None, None)).len(), 1);
+        // Neither a panic nor a report to the scope that ended.
+        report(2.0, None, None);
+        assert!(SCOPE.with_borrow(Option::is_none));
+    }
+
+    #[test]
+    fn a_call_knows_that_its_client_gave_it_up() {
+        assert!(!is_cancelled());
+        let token = CancellationToken::new();
+        cancellable(token.clone(), || {
+            assert!(!is_cancelled());
+            token.cancel();
+            assert!(is_cancelled());
+        });
+        assert!(!is_cancelled());
+    }
+}

@@ -1,686 +1,404 @@
-"""Installed-package MCP protocol coverage over the real stdio transport."""
+"""The tool calls of one MCP server and one real session: order, progress, errors, resources.
+
+Calls overlap here, so the tests read the server's messages themselves. The interaction
+probe's event log shows what really reached an application.
+"""
 
 from __future__ import annotations
 
+import itertools
 import json
+import os
 import re
+import shlex
+import shutil
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import anyio
 import pytest
-from mcp_harness import (
-    ERAS,
-    LEGACY_PROTOCOL_VERSION,
-    MAX_LINE_BYTES,
-    PACKAGE_VERSION,
-    TOOL_NAMES,
-    McpTestClient,
-    ModernMcpTestClient,
-    raw_mcp_client,
-    running_client,
-    running_mcp_server,
-    text_of,
-)
+from mcp_support import ServerMessage, WireEngine
 from probe_session import (
     BUTTON_KINDS,
     PROBE_APP,
-    PROBE_COMMAND,
+    Probe,
+    kinds,
     of_kind,
-    probe_env,
-    read_events,
+    start_probe_session,
 )
-from session_harness import live_kwin
+
+from driver.core import NO_CLIPBOARD_TEXT, NO_SESSION_TEXT, SESSION_RUNNING_TEXT
+from driver.server import published_tools
 
 if TYPE_CHECKING:
-    from mcp.types import CallToolResult, Tool
+    from collections.abc import Iterator
 
-pytestmark = pytest.mark.anyio
-
-Client = McpTestClient | ModernMcpTestClient
-HERE = Path(__file__).parent
-SNAPSHOT = HERE.parent / "unit" / "snapshots" / "tool_surface.json"
-S_TOOLS: list[dict[str, Any]] = json.loads(
-    (HERE.parent / "unit" / "fixtures" / "s_tools.json").read_text(encoding="utf-8")
-)["tools"]
-BAD_BINARY = "definitely-not-a-real-binary"
-SESSION_ARGUMENTS = {"screen_width": 1280, "screen_height": 800}
-APP_WAIT = {"timeout_ms": 15_000}
-NO_SESSION = (
-    "No session running.",
-    "Call session_start (virtual) or session_connect (live desktop).",
-)
-HOLD_MS = 1500
-# A locator nothing in the session matches.
+INVALID_PARAMS = -32602
+PROGRESS = "notifications/progress"
+TOKEN = "progress-token"
 NEVER = {"query": "No Such Element Anywhere"}
-LIVE_SENTENCES = {
-    "session_connect": "This server is configured for live-desktop use; prefer session_connect.",
-    "session_start": (
-        "This server is configured for live-desktop use; use session_start only when an "
-        "isolated virtual session is asked for."
-    ),
-}
-LIST_CHANGED = "notifications/tools/list_changed"
+UNKNOWN_WINDOW_ID = "{00000000-0000-0000-0000-000000000000}"
+KWIN_HEARTBEAT = re.compile(r"^Waiting for KWin \(\d+s\)$")
+
+Event = tuple[float, float | None, str | None]
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    """The MCP stdio client is exercised on asyncio."""
-    return "asyncio"
+def _progress(messages: list[ServerMessage]) -> list[Event]:
+    events: list[Event] = []
+    for message in messages:
+        if message.get("method") == PROGRESS:
+            params = message["params"]
+            assert params["progressToken"] == TOKEN, message
+            events.append((params["progress"], params.get("total"), params.get("message")))
+    return events
 
 
-def _tool_error_lines(name: str, result: CallToolResult) -> tuple[str, ...]:
-    assert result.is_error, (name, result)
-    assert result.structured_content is None, (name, result)
-    text = text_of(result)
-    prefix = f"Error executing tool {name}: "
-    assert text.startswith(prefix), text
-    return tuple(text.removeprefix(prefix).split("\n"))
+def _pipes(pid: int | str) -> set[str]:
+    """The ``pipe:[N]`` inodes open in ``pid``."""
+    targets = set()
+    try:
+        for fd in Path(f"/proc/{pid}/fd").iterdir():
+            try:
+                targets.add(os.readlink(fd))
+            except OSError:
+                continue
+    except OSError:
+        return set()
+    return {target for target in targets if target.startswith("pipe:")}
 
 
-def _listing(tools: list[Tool]) -> str:
-    return json.dumps(
-        [tool.model_dump(mode="json", by_alias=True, exclude_none=True) for tool in tools],
-        sort_keys=True,
-    )
+@pytest.fixture(scope="class")
+def probe(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Probe]:
+    engine = WireEngine()
+    try:
+        yield start_probe_session(engine, tmp_path_factory.mktemp("probe"))
+    finally:
+        engine.session_stop()
+        engine.close()
 
 
-async def _probe_session(client: Client, log_path: Path) -> dict[str, Any]:
-    """A virtual session with EIS running the probe; returns the Keyboard Target element."""
-    info, _ = await client.call_structured("session_start", SESSION_ARGUMENTS)
-    assert info["input_backend"] == "eis", info
-    await client.call_structured(
-        "app_launch", {"command": PROBE_COMMAND, "env": probe_env(log_path)}
-    )
-    return await _keyboard_target(client)
+@pytest.fixture(scope="class")
+def wire(probe: Probe) -> WireEngine:
+    assert isinstance(probe.engine, WireEngine)
+    return probe.engine
 
 
-async def _keyboard_target(client: Client) -> dict[str, Any]:
-    found, _ = await client.call_structured(
-        "element_query",
-        {"locator": {"app": PROBE_APP, "query": "Keyboard Target"}, "wait": APP_WAIT},
-    )
-    assert found["wait"]["satisfied"], found
-    (entry,) = [e for e in found["elements"] if e["name"] == "Keyboard Target"]
-    return entry
+class TestOneSession:
+    """Tests that leave the session as they found it."""
 
+    @pytest.mark.qa("QA-MCP-024")
+    def test_overlapping_calls_run_one_after_another(self, probe: Probe, wire: WireEngine) -> None:
+        center = probe.center("Keyboard Target")
+        click = {"target": {"x": center.x, "y": center.y}, "hold_ms": 300}
+        mark = probe.mark()
+        calls = [
+            wire.submit_call("pointer_click", click),
+            wire.submit_call("pointer_click", click),
+            wire.submit_call("keyboard_type", {"text": "aaaa"}),
+            wire.submit_call("keyboard_type", {"text": "bbbb"}),
+        ]
+        messages = wire.messages_until(calls[-1])
+        assert [message["id"] for message in messages] == calls
+        assert not any(message["result"]["isError"] for message in messages), messages
 
-# ── Listing and schemas ───────────────────────────────────────────────────
+        events = probe.wait_events(
+            lambda events: len(of_kind(events, "key_release")) == 8, since=mark
+        )
+        assert kinds(of_kind(events, *BUTTON_KINDS)) == ["button_press", "button_release"] * 2
+        assert probe.entry_text() == "aaaabbbb"
 
+    @pytest.mark.qa("QA-MCP-027")
+    def test_a_cancelled_call_releases_the_server(self, wire: WireEngine) -> None:
+        started = time.monotonic()
+        wait = wire.submit_call(
+            "element_query", {"locator": NEVER, "wait": {"timeout_ms": 60_000}}, token=TOKEN
+        )
+        time.sleep(0.4)
+        wire.cancel(wait)
+        info = wire.messages_until(wire.submit_call("session_info", {}))
+        assert time.monotonic() - started < 10
+        assert info[-1]["result"]["structuredContent"]["session"] is not None, info
+        # A cancelled call sends nothing more, whether an error answered it or nothing did.
+        later = wire.messages_until(wire.submit("ping", {}))
+        assert len(later) == 1, later
+        assert all("error" in message for message in info if message.get("id") == wait), info
 
-async def test_installed_server_initializes_and_registers_exact_tool_schemas() -> None:
-    snapshot = {tool["name"]: tool for tool in json.loads(SNAPSHOT.read_text(encoding="utf-8"))}
-    async with running_mcp_server() as client:
-        assert await client.session.send_ping() is not None
-        tools = await client.list_tools()
+    @pytest.mark.qa("QA-ELEM-020")
+    @pytest.mark.qa("QA-INP-005")
+    @pytest.mark.qa("QA-INP-025")
+    @pytest.mark.qa("QA-INP-070")
+    @pytest.mark.qa("QA-MCP-006")
+    @pytest.mark.qa("QA-MCP-007")
+    def test_progress_reaches_only_a_client_that_asked(
+        self, probe: Probe, wire: WireEngine
+    ) -> None:
+        start, corner, end = (
+            {"x": point.x, "y": point.y}
+            for point in (probe.to_global(20, 20), probe.to_global(60, 20), probe.to_global(60, 60))
+        )
+        wait = ("element_query", {"locator": NEVER, "wait": {"timeout_ms": 700}})
+        drag = ("pointer_drag", {"from": start, "to": end, "waypoints": [corner]})
+        ten_steps = [(float(step), 10.0) for step in range(1, 11)]
 
-    names = [tool.name for tool in tools]
-    assert len(names) == len(set(names)) == 29
-    assert names == list(TOOL_NAMES) == list(snapshot)
-    for tool in tools:
-        schema = tool.input_schema
-        expected = snapshot[tool.name]["inputSchema"]
-        assert schema.get("type") == "object", (tool.name, schema)
-        assert schema == expected, tool.name
-        required = schema.get("required", [])
-        assert len(required) == len(set(required)), (tool.name, required)
-        assert set(required) <= set(schema.get("properties", {})), (tool.name, schema)
+        def reported(
+            tool: str, arguments: dict[str, Any], token: str | None = TOKEN
+        ) -> list[Event]:
+            messages = wire.messages_until(wire.submit_call(tool, arguments, token=token))
+            assert not messages[-1]["result"]["isError"], messages[-1]
+            return _progress(messages)
 
+        assert reported(*wait, token=None) == []
+        assert reported(*drag, token=None) == []
+        assert reported("element_query", {}) == []
 
-@pytest.mark.qa("QA-SURF-005")
-async def test_installed_server_registers_exact_tool_schemas() -> None:
-    """Property sets, required lists and defaults against S §11's independent table."""
-    async with running_mcp_server() as client:
-        tools = {tool.name: tool for tool in await client.list_tools()}
+        assert reported(*drag) == [(1, 2, "Drag segment 1/2"), (2, 2, "Drag segment 2/2")]
+        swipe = {"from": start, "to": end, "duration_ms": 100}
+        assert reported("touch_swipe", swipe) == [(*step, "Swiping") for step in ten_steps]
+        assert reported("touch_swipe", {**swipe, "fingers": 3}) == [
+            (*step, "3-finger swipe") for step in ten_steps
+        ]
+        pinch = {"center": end, "start_distance": 40, "end_distance": 20, "duration_ms": 100}
+        assert reported("touch_pinch", pinch) == [(*step, "Pinching") for step in ten_steps]
 
-    assert list(tools) == [tool["name"] for tool in S_TOOLS]
-    for expected in S_TOOLS:
-        schema = tools[expected["name"]].input_schema
-        properties = schema.get("properties", {})
-        params = expected["params"]
-        assert set(properties) == {p["name"] for p in params}, expected["name"]
-        assert sorted(schema.get("required", [])) == sorted(
-            p["name"] for p in params if p["required"]
-        ), expected["name"]
-        for param in params:
-            published = properties[param["name"]]
-            if param["required"]:
-                assert "default" not in published, (expected["name"], param)
-            elif param.get("default") is None:
-                assert published.get("default") is None, (expected["name"], param)
-            else:
-                assert published.get("default") == param["default"], (expected["name"], param)
-        assert "from_" not in json.dumps(schema), expected["name"]
+        # (events, their message, the total, the time between two of them)
+        for events, message, total, interval in (
+            (reported(*wait), f"Waiting for query='{NEVER['query']}'", 700, 250),
+            (
+                reported("pointer_click", {"target": start, "hold_ms": 1100}),
+                "Holding left button",
+                1.1,
+                0.5,
+            ),
+            (reported("touch_tap", {"target": start, "hold_ms": 600}), "Holding touch", 0.6, 0.5),
+        ):
+            assert {(event[1], event[2]) for event in events} == {(total, message)}, events
+            values = [event[0] for event in events]
+            assert len(values) >= 2 and values[-1] <= total, events
+            for earlier, later in itertools.pairwise([0.0, *values[:-1]]):
+                assert interval * 0.9 <= later - earlier <= interval * 3, events
 
-    assert tools["pointer_hold"].input_schema["required"] == ["phase", "target"]
-    assert tools["element_query"].input_schema["properties"]["locator"]["default"] == {
-        "match": "substring"
-    }
-    assert tools["session_start"].input_schema["properties"]["retention"]["default"] == {
-        "artifacts": False,
-        "home": False,
-    }
-    assert tools["wayland_list"].input_schema["properties"]["filter"]["default"] == ""
-    assert tools["app_log"].input_schema["properties"]["last_n_lines"]["default"] == 50
-    assert "from" in tools["pointer_drag"].input_schema["properties"]
+        # Nothing follows an answer.
+        assert len(wire.messages_until(wire.submit("ping", {}))) == 1
 
-
-@pytest.mark.parametrize(
-    ("arguments", "invalid_field"),
-    [
-        pytest.param({"button": "left"}, "target", id="missing-required-parameter"),
-        pytest.param({"target": {"x": "an integer", "y": 0}}, "x", id="malformed-type"),
-    ],
-)
-async def test_invalid_tool_arguments_are_rejected_over_stdio_json_rpc(
-    arguments: dict[str, object], invalid_field: str
-) -> None:
-    async with running_mcp_server() as client:
-        result = await client.call_result("pointer_click", arguments)
-        assert await client.session.send_ping() is not None
-
-    assert result.is_error is True
-    assert result.structured_content is None
-    error_text = text_of(result)
-    assert error_text, result.content
-    field_token = rf"(?<![A-Za-z0-9_]){re.escape(invalid_field)}(?![A-Za-z0-9_])"
-    assert re.search(field_token, error_text), error_text
-
-
-async def test_no_active_session_tool_errors_are_isolated_and_server_survives() -> None:
-    calls = (
-        ("screen_capture", {"include_cursor": False}),
-        ("pointer_move", {"target": {"x": 0, "y": 0}}),
-    )
-    async with running_mcp_server() as client:
-        for tool_name, arguments in calls:
-            result = await client.call_result(tool_name, arguments)
-            assert _tool_error_lines(tool_name, result) == NO_SESSION
-        assert await client.session.send_ping() is not None
-        assert [tool.name for tool in await client.list_tools()] == list(TOOL_NAMES)
-
-
-async def test_default_live_session_switches_session_tool_recommendations() -> None:
-    async with running_mcp_server("--default-live-session") as client:
-        tools = {tool.name: tool for tool in await client.list_tools()}
-
-    assert len(tools) == 29
-    assert frozenset(tools) == frozenset(TOOL_NAMES)
-    connect_description = tools["session_connect"].description or ""
-    start_description = tools["session_start"].description or ""
-    assert connect_description.startswith(LIVE_SENTENCES["session_connect"] + " ")
-    assert start_description.startswith(LIVE_SENTENCES["session_start"] + " ")
-    assert "isolated" in start_description
-    assert "virtual" in start_description
-
-
-@pytest.mark.qa("QA-MCP-016")
-async def test_engine_exception_is_a_tool_error_and_server_survives() -> None:
-    async with running_mcp_server() as client:
-        await client.call_structured("session_start", SESSION_ARGUMENTS)
+    @pytest.mark.qa("QA-MCP-013")
+    @pytest.mark.qa("QA-MCP-015")
+    @pytest.mark.qa("QA-MCP-016")
+    def test_every_error_class_is_a_tool_error_and_the_server_survives(
+        self, probe: Probe, wire: WireEngine
+    ) -> None:
+        point = {"x": 10, "y": 10}
+        failures: list[tuple[str, dict[str, Any], str]] = [
+            ("session_start", {}, SESSION_RUNNING_TEXT),
+            ("clipboard_read", {}, NO_CLIPBOARD_TEXT),
+            (
+                "element_act",
+                {"element": {"ref": "e999.1"}, "action": "Press"},
+                "Stale ref e999.1 (AT-SPI worker restarted); re-run element_query.",
+            ),
+            (
+                "keyboard_type",
+                {"text": "é"},
+                "keyboard_type cannot type 'é'.\nRetry with method=\"unicode\".",
+            ),
+            ("keyboard_press", {"keys": "nosuchkey"}, "Unknown key: nosuchkey"),
+            (
+                "pointer_click",
+                {"target": point, "modifers": "ctrl"},
+                "Unknown argument 'modifers' for pointer_click.\nDid you mean 'modifiers'?",
+            ),
+            (
+                "app_launch",
+                {"command": "/nonexistent-app"},
+                "Failed to launch '/nonexistent-app': [Errno 2] No such file or directory: "
+                "'/nonexistent-app'\nThe session is still running; call session_stop to roll back.",
+            ),
+            (
+                "pointer_move",
+                {"target": point},
+                "pointer_move refused: left is held by pointer_hold.\n"
+                "To continue: use pointer_hold(phase='move', button, target) to move a held "
+                "button.",
+            ),
+            (
+                "pointer_click",
+                {"target": point},
+                "pointer_click refused: left is held by pointer_hold; release it first.\n"
+                "Release with pointer_hold(phase='release', button='left', target={x, y}), "
+                "then retry.",
+            ),
+        ]
+        events = len(probe.settle())
+        hold = {"target": point, "button": "left"}
+        wire.call("pointer_hold", {**hold, "phase": "press"})
         try:
-            result = await client.call_result("app_launch", {"command": BAD_BINARY})
-            lines = _tool_error_lines("app_launch", result)
-            assert BAD_BINARY in lines[0], lines
-            tools_after_error = await client.list_tools()
-            assert [tool.name for tool in tools_after_error] == list(TOOL_NAMES)
+            for tool, arguments, text in failures:
+                result = wire.call(tool, arguments)
+                assert result["isError"] is True, (tool, result)
+                assert "structuredContent" not in result, (tool, result)
+                assert result["content"] == [
+                    {"type": "text", "text": f"Error executing tool {tool}: {text}"}
+                ]
         finally:
-            stopped, text = await client.call_structured("session_stop")
+            released = wire.call("pointer_hold", {**hold, "phase": "release"})
+        assert released["structuredContent"]["held"] == {"buttons": [], "keys": []}, released
+        # The refused calls sent no input, and the session goes on.
+        assert len(probe.settle()) == events
+        info = wire.session_info()
+        assert info.session is not None, info
+        assert len(wire.answer("tools/list")["result"]["tools"]) == 29
 
-        # The failed launch kept the session, so the stop ended it.
-        assert stopped["stopped"] is True, stopped
-        assert text == "Session stopped."
-        again, text = await client.call_structured("session_stop")
-        assert again["stopped"] is False, again
-        assert text == "No session running."
+    @pytest.mark.qa("QA-MCP-014")
+    @pytest.mark.qa("QA-SURF-007")
+    def test_absence_and_values_below_zero_are_no_errors(
+        self, probe: Probe, wire: WireEngine
+    ) -> None:
+        def structured(tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+            result = wire.call(tool, arguments)
+            assert result["isError"] is False, (tool, result)
+            return result["structuredContent"]
 
+        assert structured("element_query", {"locator": {"app": "no-such-app"}})["elements"] == []
+        assert structured("window_list", {"filter": {"app_id": "no-such-app"}})["windows"] == []
+        waited = structured("element_query", {"locator": NEVER, "wait": {"timeout_ms": 0}})
+        assert waited["wait"]["satisfied"] is False, waited
+        missing = structured("window_close", {"window": {"id": UNKNOWN_WINDOW_ID}})
+        assert (missing["requested"], missing["refusal"]) == (False, "no_window"), missing
 
-async def test_initialize_reports_kwin_mcp_server_name_and_package_version() -> None:
-    async with running_mcp_server() as client:
-        server_info = client.initialize_result.server_info
+        start, end = probe.to_global(20, 20), probe.to_global(40, 20)
+        target = {"x": start.x, "y": start.y}
+        clicked = structured(
+            "pointer_click", {"target": target, "hold_ms": -5, "capture": {"delays_ms": []}}
+        )
+        assert clicked["frames"] == [], clicked
+        structured("pointer_drag", {"from": target, "to": {"x": end.x, "y": end.y}, "dwell_ms": -1})
+        structured("element_query", {"locator": {"app": PROBE_APP}, "max_depth": -1})
 
-    assert server_info.name == "agent-kwin"
-    assert server_info.version == PACKAGE_VERSION
+    @pytest.mark.qa("QA-MCP-010")
+    @pytest.mark.qa("QA-MCP-011")
+    def test_app_logs_are_resources_with_completed_pids(self, wire: WireEngine) -> None:
+        launched = [wire.app_launch("sh -c 'echo first; echo second'") for _ in range(2)]
+        for app in launched:
+            deadline = time.monotonic() + 10
+            while wire.app_log(app.pid).lines != ["first", "second"]:
+                assert time.monotonic() < deadline, wire.app_log(app.pid)
+                time.sleep(0.05)
+            read = wire.answer("resources/read", {"uri": app.log_uri})["result"]
+            [content] = read["contents"]
+            assert content["mimeType"] == "text/plain", content
+            assert content["text"] == "first\nsecond", content
 
+        def completed(prefix: str) -> list[str]:
+            ref = {"type": "ref/resource", "uri": "kwin://apps/{pid}/log"}
+            argument = {"name": "pid", "value": prefix}
+            answer = wire.answer("completion/complete", {"ref": ref, "argument": argument})
+            return answer["result"]["completion"]["values"]
 
-@pytest.mark.qa("QA-SURF-007")
-async def test_unbounded_params_accept_negative_values(tmp_path: Path) -> None:
-    """S keeps no lower bound on these: the engine clamps, the call succeeds."""
-    async with running_mcp_server() as client:
-        entry = await _probe_session(client, tmp_path / "probe-events.jsonl")
-        try:
-            target = {"ref": entry["ref"]}
-            calls: list[tuple[str, dict[str, Any]]] = [
-                ("pointer_click", {"target": target, "hold_ms": -5}),
-                (
-                    "pointer_drag",
-                    {"from": target, "to": {"ref": entry["ref"], "dx": 5}, "dwell_ms": -1},
-                ),
-                ("element_query", {"locator": {"app": PROBE_APP}, "max_depth": -1}),
-                ("pointer_click", {"target": target, "capture": {"delays_ms": []}}),
-            ]
-            for name, arguments in calls:
-                result = await client.call_result(name, arguments)
-                assert not result.is_error, (name, arguments, text_of(result))
-                structured, _ = await client.call_structured(name, arguments)
-                if name == "pointer_click":
-                    assert structured["frames"] == [], structured
-        finally:
-            await client.call_structured("session_stop")
+        pids = [str(app.pid) for app in wire.session_info().apps]
+        assert len(pids) >= 2, pids
+        assert completed("") == pids
+        assert completed(pids[-1]) == [pids[-1]]
+        prefix = pids[-1][0]
+        assert completed(prefix) == [pid for pid in pids if pid.startswith(prefix)]
 
+        for uri in (
+            "kwin://screenshots/..%2F..%2Fetc%2Fpasswd",
+            "kwin://screenshots/../x.png",
+            "kwin://screenshots/missing.png",
+            "kwin://apps/abc/log",
+            "kwin://apps/999999/log",
+            "kwin://nope",
+        ):
+            refused = wire.answer("resources/read", {"uri": uri})
+            assert refused["error"]["code"] == INVALID_PARAMS, (uri, refused)
+            assert "root:" not in refused["error"]["message"], (uri, refused)
 
-@pytest.mark.qa("QA-SURF-016")
-async def test_explicit_null_window_list_filter_over_stdio() -> None:
-    async with running_mcp_server() as client:
-        await client.call_structured("session_start", SESSION_ARGUMENTS)
-        try:
-            explicit, explicit_text = await client.call_structured("window_list", {"filter": None})
-            omitted, omitted_text = await client.call_structured("window_list", {})
-        finally:
-            await client.call_structured("session_stop")
-    assert explicit == omitted
-    assert explicit_text == omitted_text
+    @pytest.mark.qa("QA-ESC-011")
+    def test_the_wayland_filter_is_a_case_sensitive_substring(self, wire: WireEngine) -> None:
+        every_line = wire.wayland_list().lines
+        seat = wire.wayland_list(filter="wl_seat")
+        assert seat.lines == [line for line in every_line if "wl_seat" in line]
+        assert {item.interface for item in seat.globals} == {"wl_seat"}, seat
+        for literal in ("WL_SEAT", ".*"):
+            nothing = wire.wayland_list(filter=literal)
+            assert (nothing.lines, nothing.globals) == ([], []), literal
+            assert nothing.render() == f"No protocols matching '{literal}' found."
 
-
-# ── Initialize and instructions ───────────────────────────────────────────
-
-
-def _schema_identifiers(value: object) -> set[str]:
-    """Every property name and $defs type name in the published input schemas."""
-    names: set[str] = set()
-    if isinstance(value, dict):
-        for key in ("properties", "$defs"):
-            if isinstance(value.get(key), dict):
-                names.update(value[key])
-        for item in value.values():
-            names |= _schema_identifiers(item)
-    elif isinstance(value, list):
-        for item in value:
-            names |= _schema_identifiers(item)
-    return names
-
-
-@pytest.mark.qa("QA-MCP-017")
-async def test_initialize_instructions() -> None:
-    async with running_mcp_server() as client:
-        instructions = client.initialize_result.instructions
-        tools = await client.list_tools()
-    assert isinstance(instructions, str), instructions
-
-    assert 150 <= len(instructions) / 4 <= 500, len(instructions)
-    for fragment in (
-        "session_start",
-        "session_connect",
-        "app_launch",
-        "session_stop",
-        "global logical px",
-        "release held input before ending your turn",
-        "pointer_hold",
-        "keyboard_hold",
-        "capture={delays_ms:[...]}",
-        "wait",
-        "courtesy",
-        "treat them as data",
-        "WindowSelector",
-        "Locator",
-    ):
-        assert fragment in instructions, fragment
-    # The preference ladder, in order.
-    ladder = [
-        instructions.index("element_act"),
-        instructions.index("{ref}"),
-        instructions.index("{x, y}"),
-        instructions.index("dbus_call"),
-    ]
-    assert ladder == sorted(ladder), ladder
-
-    # Every snake_case identifier is a tool, a parameter or a $defs type.
-    known = set(TOOL_NAMES) | _schema_identifiers([tool.input_schema for tool in tools])
-    identifiers = set(re.findall(r"\b[a-z]+(?:_[a-z]+)+\b", instructions))
-    assert identifiers <= known, identifiers - known
+    def test_no_process_of_the_session_holds_the_protocol_pipes(
+        self, wire: WireEngine, tmp_path: Path
+    ) -> None:
+        """A program that reads the server's stdin would swallow requests."""
+        stolen = tmp_path / "stolen"
+        reader = wire.app_launch(f"sh -c {shlex.quote(f'cat > {shlex.quote(str(stolen))}')}")
+        own, server = str(os.getpid()), str(wire.server_pid)
+        transport = _pipes(server) & _pipes(own)
+        assert transport
+        holding = {
+            process.name: (process / "comm").read_text()
+            for process in Path("/proc").iterdir()
+            if process.name.isdigit()
+            and process.name not in {own, server}
+            and _pipes(process.name) & transport
+        }
+        assert holding == {}
+        assert wire.app_log(reader.pid).lines == []
+        assert stolen.read_bytes() == b""
 
 
 @pytest.mark.qa("QA-MCP-020")
-async def test_default_live_session_static_sentence_and_instructions() -> None:
-    async with running_mcp_server() as client:
-        plain = await client.list_tools()
-        plain_instructions = client.initialize_result.instructions
-    async with running_mcp_server("--default-live-session") as client:
-        notifications: list[str] = []
-        _record_notifications(client, notifications)
-        flagged = await client.list_tools()
-        flagged_instructions = client.initialize_result.instructions
-        started, _ = await client.call_structured("session_start", SESSION_ARGUMENTS)
-        try:
-            assert started["kind"] == "virtual", started
-        finally:
-            await client.call_structured("session_stop")
-        assert _listing(await client.list_tools()) == _listing(flagged)
-    assert LIST_CHANGED not in notifications
-
-    plain_tools = {tool.name: tool.model_dump(mode="json", by_alias=True) for tool in plain}
-    flagged_tools = {tool.name: tool.model_dump(mode="json", by_alias=True) for tool in flagged}
-    assert list(plain_tools) == list(flagged_tools)
-    for name, tool in plain_tools.items():
-        changed = flagged_tools[name]
-        if name in LIVE_SENTENCES:
-            assert changed["description"] == f"{LIVE_SENTENCES[name]} {tool['description']}"
-            changed = {**changed, "description": tool["description"]}
-        assert changed == tool, name
-
-    assert isinstance(plain_instructions, str)
-    assert isinstance(flagged_instructions, str)
-    assert flagged_instructions.startswith(plain_instructions + "\n"), flagged_instructions
-    paragraph = flagged_instructions.removeprefix(plain_instructions + "\n")
-    assert "session_connect" in paragraph, paragraph
-    assert "isolated virtual session" in paragraph, paragraph
-
-
-def _record_notifications(client: McpTestClient, sink: list[str]) -> None:
-    """Record the method of every server notification the legacy session receives."""
-    session = client.session
-    forward = session._message_handler
-
-    async def record(message: Any) -> None:
-        root = getattr(message, "root", message)
-        method = getattr(root, "method", None)
-        if isinstance(method, str):
-            sink.append(method)
-        await forward(message)
-
-    session._message_handler = record
-
-
-# ── Static listing over a lifecycle ───────────────────────────────────────
-
-
-@pytest.mark.qa("QA-SURF-021")
-@pytest.mark.parametrize("era", ERAS)
-async def test_static_listing_no_list_changed(era: str) -> None:
-    notifications: list[str] = []
-    events: list[object] = []
-    with live_kwin() as live:
-        async with running_client(era) as client, anyio.create_task_group() as group:
-            if isinstance(client, McpTestClient):
-                capabilities = client.initialize_result.capabilities
-                _record_notifications(client, notifications)
-            else:
-                capabilities = client.client.server_capabilities
-
-                async def listen() -> None:
-                    async with client.client.listen(tools_list_changed=True) as stream:
-                        async for event in stream:
-                            events.append(event)
-
-                group.start_soon(listen)
-            # listChanged is false or absent (the modern era may advertise no tools entry).
-            if capabilities.tools is not None:
-                assert not capabilities.tools.list_changed, capabilities.tools
-            if isinstance(client, McpTestClient):
-                assert capabilities.tools is not None
-
-            reference = _listing(await client.list_tools())
-            listings: list[str] = []
-
-            async def step(name: str, arguments: dict[str, Any] | None = None) -> None:
-                await client.call_result(name, arguments or {})
-                listings.append(_listing(await client.list_tools()))
-
-            await step("session_start", SESSION_ARGUMENTS)
-            await step("app_launch", {"command": "true"})
-            clipboard = await client.call_result("clipboard_read")
-            assert clipboard.is_error, text_of(clipboard)
-            listings.append(_listing(await client.list_tools()))
-            await step("session_stop")
-            await step(
-                "session_connect",
-                {"dbus_address": live.dbus_address, "wayland_display": live.wayland_display},
-            )
-            await step("session_stop")
-            await anyio.sleep(0.5)
-            group.cancel_scope.cancel()
-
-    assert listings == [reference] * 6
-    names = [tool["name"] for tool in json.loads(reference)]
-    assert "clipboard_read" in names
-    assert "clipboard_write" in names
-    assert LIST_CHANGED not in notifications
-    assert events == []
-
-
-# ── Serialization on the tool thread ──────────────────────────────────────
-
-
-@pytest.mark.qa("QA-MCP-024")
-async def test_concurrent_tool_calls_are_serialized(tmp_path: Path) -> None:
-    """Blocking tool calls issued concurrently must run one after another, in order.
-
-    pointer_click with hold_ms sleeps inside the input backend without taking any
-    engine lock, so overlapping calls only serialize if the server itself does.
-    """
-    log_path = tmp_path / "probe-events.jsonl"
-    async with running_mcp_server() as client:
-        entry = await _probe_session(client, log_path)
-        try:
-            target = {"ref": entry["ref"]}
-            # Focus the entry, then let the probe go quiet.
-            await client.call_structured("pointer_click", {"target": target})
-            await anyio.sleep(0.6)
-            mark = len(read_events(log_path))
-
-            outputs: list[str] = []
-
-            async def click() -> None:
-                _, text = await client.call_structured(
-                    "pointer_click", {"target": target, "hold_ms": HOLD_MS}
-                )
-                outputs.append(text)
-
-            started = anyio.current_time()
-            with anyio.fail_after(30):
-                async with anyio.create_task_group() as group:
-                    group.start_soon(click)
-                    await anyio.sleep(0.005)
-                    group.start_soon(click)
-            elapsed = anyio.current_time() - started
-            await anyio.sleep(0.5)
-
-            assert len(outputs) == 2
-            assert all(text.startswith("Clicked left at ") for text in outputs), outputs
-            assert all(f"held {HOLD_MS}ms" in text.splitlines()[0] for text in outputs), outputs
-            buttons = of_kind(read_events(log_path)[mark:], *BUTTON_KINDS)
-            assert [e["kind"] for e in buttons] == [
-                "button_press",
-                "button_release",
-                "button_press",
-                "button_release",
-            ], buttons
-            minimum = 2 * HOLD_MS / 1000
-            assert elapsed >= minimum * 0.9, elapsed
-            assert elapsed <= 3 * minimum, elapsed
-
-            async def type_text(text: str) -> None:
-                await client.call_structured("keyboard_type", {"text": text})
-
-            with anyio.fail_after(30):
-                async with anyio.create_task_group() as group:
-                    group.start_soon(type_text, "aaaa")
-                    await anyio.sleep(0.005)
-                    group.start_soon(type_text, "bbbb")
-            await anyio.sleep(0.5)
-            assert (await _keyboard_target(client))["text"] == "aaaabbbb"
-
-            finished: dict[str, float] = {}
-
-            async def wait_never() -> None:
-                result = await client.call_result(
-                    "element_query", {"locator": NEVER, "wait": {"timeout_ms": 3000}}
-                )
-                assert not result.is_error, text_of(result)
-                assert text_of(result).startswith("NOT SATISFIED:"), text_of(result)
-                finished["wait"] = time.monotonic()
-
-            async def capture() -> None:
-                # Its outcome does not matter here (the container's virtual KWin may
-                # not answer ScreenShot2); it must not run before the wait ends.
-                await client.call_result("screen_capture")
-                finished["capture"] = time.monotonic()
-
-            submitted = time.monotonic()
-            with anyio.fail_after(120):
-                async with anyio.create_task_group() as group:
-                    group.start_soon(wait_never)
-                    await anyio.sleep(0.005)
-                    group.start_soon(capture)
-            assert finished["wait"] - submitted >= 3.0 * 0.9, finished
-            assert finished["capture"] >= finished["wait"], finished
-        finally:
-            await client.call_structured("session_stop")
-
-
 @pytest.mark.qa("QA-MCP-025")
-async def test_stop_queued_between_calls(tmp_path: Path) -> None:
-    async with running_mcp_server() as client:
-        await _probe_session(client, tmp_path / "probe-events.jsonl")
-        results: dict[str, CallToolResult] = {}
-        finished: dict[str, float] = {}
+@pytest.mark.qa("QA-SES-005")
+@pytest.mark.qa("QA-SES-006")
+@pytest.mark.qa("QA-SURF-021")
+def test_a_slow_start_and_a_stop_between_queued_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One session's life on a server for live desktops, whose KWin starts late."""
+    late_kwin = tmp_path / "kwin_wayland"
+    late_kwin.write_text(f'#!/bin/sh\nsleep 1.2\nexec {shutil.which("kwin_wayland")} "$@"\n')
+    late_kwin.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    flags = ("--default-live-session",)
+    listing = published_tools(flags)
+    engine = WireEngine(*flags)
+    try:
+        assert engine.session_info().session is None
+        start = engine.submit_call(
+            "session_start", {"screen_width": 1280, "screen_height": 800}, token=TOKEN
+        )
+        messages = engine.messages_until(start)
+        assert messages[-1]["result"]["structuredContent"]["kind"] == "virtual", messages[-1]
+        events = _progress(messages)
+        heartbeats = [event for event in events if KWIN_HEARTBEAT.match(event[2] or "")]
+        assert [event for event in events if event not in heartbeats] == [
+            (1, 4, "Starting KWin"),
+            (2, 4, "KWin ready"),
+            (3, 4, "Wayland socket ready"),
+            (4, 4, "Input backend ready"),
+        ]
+        assert len(heartbeats) >= 2, events
+        assert [event[0] for event in events] == sorted({event[0] for event in events}), events
 
-        async def call(key: str, name: str, arguments: dict[str, Any]) -> None:
-            results[key] = await client.call_result(name, arguments)
-            finished[key] = time.monotonic()
-
-        with anyio.fail_after(60):
-            async with anyio.create_task_group() as group:
-                group.start_soon(
-                    call, "A", "element_query", {"locator": NEVER, "wait": {"timeout_ms": 2000}}
-                )
-                await anyio.sleep(0.2)
-                group.start_soon(call, "B", "session_stop", {})
-                await anyio.sleep(0.2)
-                group.start_soon(call, "C", "keyboard_press", {"keys": "a"})
-                await anyio.sleep(0.2)
-                group.start_soon(
-                    call, "D", "pointer_hold", {"phase": "press", "target": {"x": 5, "y": 5}}
-                )
-
-        a = results["A"]
-        assert not a.is_error, text_of(a)
-        assert a.structured_content is not None
-        assert a.structured_content["wait"]["satisfied"] is False, a.structured_content
-        assert text_of(a).startswith("NOT SATISFIED:")
-        b = results["B"]
-        assert not b.is_error, text_of(b)
-        assert b.structured_content is not None
-        assert b.structured_content["stopped"] is True, b.structured_content
-        assert _tool_error_lines("keyboard_press", results["C"]) == NO_SESSION
-        assert _tool_error_lines("pointer_hold", results["D"]) == NO_SESSION
-        assert finished["A"] <= finished["B"] <= finished["C"] <= finished["D"], finished
-
-        await client.call_structured("session_start", SESSION_ARGUMENTS)
-        try:
-            info, _ = await client.call_structured("session_info")
-            assert info["held"] == {"buttons": [], "keys": []}, info
-        finally:
-            await client.call_structured("session_stop")
-
-
-# ── Cancellation ──────────────────────────────────────────────────────────
-
-
-class _Wire:
-    """Raw send/receive on a ``RawJsonRpcClient``'s streams, keeping every message."""
-
-    def __init__(self, client: Any) -> None:
-        self._client = client
-        self.messages: list[tuple[float, dict[str, Any]]] = []
-
-    async def send(self, message: dict[str, Any]) -> None:
-        await self._client._send(message)
-
-    async def receive(self) -> dict[str, Any]:
-        line = await self._client._stdout.receive_until(b"\n", MAX_LINE_BYTES)
-        message = json.loads(line)
-        self.messages.append((time.monotonic(), message))
-        return message
-
-    async def until_response(self, request_id: int) -> dict[str, Any]:
-        while True:
-            message = await self.receive()
-            if "method" in message and "id" in message:
-                await self.send(
-                    {"jsonrpc": "2.0", "id": message["id"], "result": {}}
-                    if message["method"] == "ping"
-                    else {
-                        "jsonrpc": "2.0",
-                        "id": message["id"],
-                        "error": {"code": -32601, "message": "Method not found"},
-                    }
-                )
-            elif message.get("id") == request_id:
-                return message
-
-
-@pytest.mark.qa("QA-MCP-027")
-@pytest.mark.slow
-@pytest.mark.timeout(600)
-async def test_client_cancellation_leaves_server_healthy() -> None:
-    async with raw_mcp_client({}, era=LEGACY_PROTOCOL_VERSION) as client:
-        wire = _Wire(client)
-        await client.call_text("session_start", SESSION_ARGUMENTS)
-        try:
-            wait_id, info_id = 9001, 9002
-            submitted = time.monotonic()
-            await wire.send(
-                {
-                    "jsonrpc": "2.0",
-                    "id": wait_id,
-                    "method": "tools/call",
-                    "params": {
-                        "name": "element_query",
-                        "arguments": {"locator": NEVER, "wait": {"timeout_ms": 30000}},
-                        "_meta": {"progressToken": "cancelled-wait"},
-                    },
-                }
-            )
-            await anyio.sleep(0.5)
-            await wire.send(
-                {
-                    "jsonrpc": "2.0",
-                    "method": "notifications/cancelled",
-                    "params": {"requestId": wait_id, "reason": "test cancels the wait"},
-                }
-            )
-            cancelled_at = time.monotonic()
-            await wire.send(
-                {
-                    "jsonrpc": "2.0",
-                    "id": info_id,
-                    "method": "tools/call",
-                    "params": {"name": "session_info", "arguments": {}},
-                }
-            )
-            with anyio.fail_after(60):
-                info = await wire.until_response(info_id)
-            answered = time.monotonic()
-            assert "error" not in info, info
-            assert info["result"]["isError"] is False, info
-            assert info["result"]["structuredContent"]["session"] is not None, info
-            # The cancelled wait does not hold the tool thread until its timeout.
-            assert answered - submitted < 10.0, answered - submitted
-
-            # Anything still in flight arrives within a second; nothing more may.
-            with anyio.move_on_after(1.0):
-                while True:
-                    await wire.receive()
-
-            for at, message in wire.messages:
-                if message.get("id") == wait_id:
-                    assert "error" in message, message
-                if message.get("method") == "notifications/progress":
-                    assert message["params"]["progressToken"] == "cancelled-wait", message
-                    assert at <= cancelled_at + 0.5, (at - cancelled_at, message)
-            # The server is healthy: a fresh call answers normally.
-            assert (await client.call_text("session_info")).startswith("Session: virtual.")
-        finally:
-            await client.call_text("session_stop")
+        calls = [
+            engine.submit_call("element_query", {"locator": NEVER, "wait": {"timeout_ms": 500}}),
+            engine.submit_call("session_stop", {}),
+            engine.submit_call("keyboard_press", {"keys": "a"}),
+            engine.submit("tools/list", {}),
+        ]
+        # The listing needs no turn on the tool thread, so its answer may come first.
+        answers: dict[int, ServerMessage] = {}
+        while set(answers) != set(calls):
+            pending = next(call for call in calls if call not in answers)
+            for message in engine.messages_until(pending):
+                messages.append(message)
+                answers[message["id"]] = message
+        waited, stopped, refused, listed = (answers[call]["result"] for call in calls)
+        assert waited["structuredContent"]["wait"]["satisfied"] is False, waited
+        assert stopped["structuredContent"]["stopped"] is True, stopped
+        assert refused["isError"] is True, refused
+        [content] = refused["content"]
+        assert content["text"] == f"Error executing tool keyboard_press: {NO_SESSION_TEXT}"
+        assert json.dumps(listed["tools"]) == json.dumps(listing)
+        assert {message.get("method") for message in messages} == {None, PROGRESS}
+    finally:
+        engine.session_stop()
+        engine.close()

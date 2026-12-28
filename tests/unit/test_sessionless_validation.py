@@ -151,3 +151,10 @@ def test_malformed_max_edge_flag_stops_the_server(argv: list[str], message: str)
     assert result.stderr.startswith("usage: agent-kwin mcp ")
     assert "agent-kwin mcp: error: " in result.stderr
     assert message in result.stderr
+
+
+def test_connect_without_a_bus_names_the_parameter(server: Server) -> None:
+    assert server.error("session_connect") == (
+        "Error executing tool session_connect: No D-Bus address available. Provide dbus_address "
+        "parameter or ensure $DBUS_SESSION_BUS_ADDRESS is set."
+    )

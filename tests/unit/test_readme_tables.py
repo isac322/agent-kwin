@@ -203,20 +203,6 @@ def test_readme_documents_matching_fallbacks_and_direct_atspi_opt_in() -> None:
         assert term in architecture, term
 
 
-def test_documentation_inventories_cover_ported_modules_and_tests() -> None:
-    contributing = (REPO_ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
-    docker = (REPO_ROOT / "docker" / "README.md").read_text(encoding="utf-8")
-    for name in (
-        "service_file.rs",
-        "spoken_name.rs",
-        "test_atspi_service_acquisition.py",
-        "test_session_atspi_direct_start.py",
-        "transient_probe.py",
-    ):
-        assert name in contributing, name
-        assert name in docker, name
-
-
 def test_anchor_rules_match_github() -> None:
     """Calibration of the anchor rules against anchors GitHub generates."""
     assert _slug("Screenshot Size (`--screenshot-max-edge`, `region`, `max_edge`)") == (

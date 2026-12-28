@@ -7,12 +7,11 @@ import json
 import re
 import sys
 from pathlib import Path
-from typing import Any
 
 import pytest
 from tool_surface import REMOVED_TOOL_NAMES, TOOL_NAMES
 
-from ._server import Server, instructions, output, published
+from ._server import MINIMAL_ARGUMENTS, Server, instructions, output, published
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _NO_SESSION_TEXT = (
@@ -42,6 +41,7 @@ _FLAG_COMBINATIONS: list[list[str]] = [
 
 
 @pytest.mark.qa("QA-SURF-001")
+@pytest.mark.qa("QA-SURF-017")
 def test_list_tools_is_static_29_names() -> None:
     with Server() as server:
         first, second = (server.request("tools/list")["result"] for _ in range(2))
@@ -50,8 +50,9 @@ def test_list_tools_is_static_29_names() -> None:
     assert names == list(TOOL_NAMES)
     assert len(names) == len(set(names)) == 29
     assert set(names).isdisjoint(REMOVED_TOOL_NAMES)
-    # Static: the same listing on every call, and no list changes are announced.
-    assert second == first
+    # Static: the same listing on every call and in every process, and no list changes are
+    # announced.
+    assert second == first == {**first, "tools": published()}
     assert not capabilities["tools"].get("listChanged")
 
 
@@ -122,6 +123,9 @@ def test_instructions_content() -> None:
         for fragment in fragments:
             assert fragment in text, (topic, fragment)
     assert 150 <= len(text) / 4 <= 500
+    # The preference ladder, in order.
+    ladder = [text.index(rung) for rung in ("element_act", "{ref}", "{x, y}", "dbus_call")]
+    assert ladder == sorted(ladder), ladder
     # Codex may decide with the first 512 characters only.
     assert text.index("agent-kwin migrate --guide") < 512
     valid = set(TOOL_NAMES) | {
@@ -180,27 +184,6 @@ def test_default_live_session_sentence() -> None:
 
 # The 25 tools that need a running session (all but session_start/connect/stop/info).
 _SESSION_BOUND = [name for name in TOOL_NAMES if not name.startswith("session_")]
-_MINIMAL_ARGUMENTS: dict[str, dict[str, Any]] = {
-    "app_launch": {"command": "true"},
-    "app_log": {"pid": 1},
-    "element_act": {"element": {"ref": "e1.1"}, "action": "Press"},
-    "window_focus": {"window": {"id": "{k1}"}},
-    "window_place": {"window": {"id": "{k1}"}, "frame": {"x": 0}},
-    "window_close": {"window": {"id": "{k1}"}},
-    "pointer_click": {"target": {"x": 1, "y": 1}},
-    "pointer_move": {"target": {"x": 1, "y": 1}},
-    "pointer_scroll": {"target": {"x": 1, "y": 1}, "delta": 1},
-    "pointer_drag": {"from": {"x": 1, "y": 1}, "to": {"x": 2, "y": 2}},
-    "pointer_hold": {"phase": "press", "target": {"x": 1, "y": 1}},
-    "keyboard_press": {"keys": "a"},
-    "keyboard_type": {"text": "a"},
-    "keyboard_hold": {"phase": "press", "keys": "a"},
-    "touch_tap": {"target": {"x": 1, "y": 1}},
-    "touch_swipe": {"from": {"x": 1, "y": 1}, "to": {"x": 2, "y": 2}},
-    "touch_pinch": {"center": {"x": 5, "y": 5}, "start_distance": 10, "end_distance": 20},
-    "clipboard_write": {"text": "a"},
-    "dbus_call": {"service": "a.b", "path": "/", "interface": "a.b", "method": "M"},
-}
 
 
 @pytest.mark.qa("QA-GATE-001")
@@ -209,7 +192,7 @@ def test_no_session_text_constant() -> None:
     assert len(_SESSION_BOUND) == 25
     with Server(capabilities={"elicitation": {"form": {}}}) as server:
         for name in _SESSION_BOUND:
-            text = server.error(name, _MINIMAL_ARGUMENTS.get(name))
+            text = server.error(name, MINIMAL_ARGUMENTS.get(name))
             assert text == f"Error executing tool {name}: {_NO_SESSION_TEXT}"
         assert server.requests == []
 

@@ -44,6 +44,7 @@ def test_live_consent_argv_parsing(argv: list[str]) -> None:
     assert "agent-kwin mcp: error: " in result.stderr
 
 
+@pytest.mark.qa("QA-MCP-021")
 def test_usage_lists_every_flag() -> None:
     """``--help`` documents the four flags and help itself."""
     usage = output("mcp", "--help")
@@ -66,3 +67,18 @@ def test_usage_lists_every_flag() -> None:
         "--screenshot-max-edge",
         "--live-consent",
     ]
+
+
+@pytest.mark.qa("QA-MCP-021")
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--default-live-session", "--help"],
+        ["--bogus", "-h"],
+        ["--help", "--screenshot-max-edge", "abc"],
+        ["--live-consent=bogus", "--help"],
+    ],
+    ids=" ".join,
+)
+def test_help_wins_over_every_other_argument(argv: list[str]) -> None:
+    assert output("mcp", *argv) == output("mcp", "--help")

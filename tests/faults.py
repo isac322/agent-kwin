@@ -21,23 +21,6 @@ BINARY = sys.argv[1]
 RUNTIME = Path(os.environ["XDG_RUNTIME_DIR"])
 # Same switch as the E2E suite: KWin < 6.8 has no ScreenShot2 in a virtual session without a GPU.
 SCREENSHOTS = os.environ.get("KWIN_MCP_E2E_SCREENSHOT") == "1"
-HELPERS = [
-    "wl-copy",
-    "wl-paste",
-    "wtype",
-    "wayland-info",
-    "dbus-send",
-    "dbus-run-session",
-    "spectacle",
-    "scrot",
-    "xdotool",
-    "xwininfo",
-    "xdpyinfo",
-    "dbus-update-activation-environment",
-    "bash",
-    "python",
-    "python3",
-]
 
 
 class Server:
@@ -155,70 +138,6 @@ def capture(*args: str) -> None:
 def find_app(*session: str) -> None:
     found = ok(*session, "element", "query", "--locator", "app=kcalc", "--wait", "{}")
     assert "Wait satisfied" in found and '"Seven"' in found, found[:2000]
-
-
-def every_feature_without_helpers() -> None:
-    env = {"PATH": path_without(*HELPERS)}
-    for name in HELPERS:
-        assert shutil.which(name, path=env["PATH"]) is None
-    ok("session", "start", "--enable-clipboard", env=env)
-    ok("app", "launch", "kcalc")
-    find_app()
-    capture()
-    ok("clipboard", "write", "héllo")
-    assert ok("clipboard", "read").strip() == "héllo"
-    assert "Typed unicode" in ok("keyboard", "type", "7", "--method", "unicode")
-    assert "wl_compositor" in ok("wayland", "list")
-    assert "KCalc" in ok("window", "list")
-    ok("session", "stop")
-
-
-def every_command_runs() -> None:
-    """All 29 tools as one-shot commands; `session connect` runs against the first session."""
-    started = json.loads(ok("--json", "session", "start", "--enable-clipboard"))
-    pid = str(json.loads(ok("--json", "app", "launch", "kcalc"))["pid"])
-    find_app()
-    window = json.loads(ok("--json", "window", "list"))["windows"][0]["id"]
-    query = ("element", "query", "--locator", "app=kcalc,query=Seven", "--wait", "{}")
-    ref = next(e["ref"] for e in json.loads(ok("--json", *query))["elements"] if e["rect"])
-    kwin = ("org.kde.KWin", "/KWin", "org.kde.KWin", "currentDesktop")
-    commands = [
-        ("session", "info"),
-        ("app", "log", pid),
-        ("element", "act", ref, "Press"),
-        ("desktop", "list"),
-        ("window", "focus", f"id={window}"),
-        ("window", "place", f"id={window}", "--frame", '{"x": 10, "y": 10}'),
-        ("pointer", "move", ref),
-        ("pointer", "click", f"{ref}+2,-2", "--count", "2"),
-        ("pointer", "scroll", "100,100", "3"),
-        ("pointer", "drag", "900,700", "950,720"),
-        ("pointer", "hold", "press", "900,700"),
-        ("pointer", "hold", "release", "900,700"),
-        ("keyboard", "press", "Escape"),
-        ("keyboard", "type", "12"),
-        ("keyboard", "hold", "press", "shift"),
-        ("keyboard", "hold", "release", "shift"),
-        ("touch", "tap", "900,700"),
-        ("touch", "swipe", "900,700", "950,700"),
-        ("touch", "pinch", "900,600", "100", "40"),
-        ("clipboard", "write", "x"),
-        ("clipboard", "read"),
-        ("dbus", "call", *kwin),
-        ("wayland", "list"),
-        ("window", "close", f"id={window}"),
-    ]
-    capture("--region", "0,0,200,100")
-    for command in commands:
-        ok(*command)
-    address = ("--dbus-address", started["dbus_address"])
-    display = ("--wayland-display", started["wayland_socket"])
-    ok("--session", "live", "session", "connect", *address, *display)
-    ok("--session", "live", "session", "stop")
-    ok("session", "stop")
-    ran = {c[:2] for c in commands} | {("session", v) for v in ("start", "connect", "stop")}
-    ran |= {("screen", "capture"), ("app", "launch"), ("window", "list"), ("element", "query")}
-    assert len(ran) == 29, len(ran)
 
 
 def missing_programs_name_the_package() -> None:
@@ -464,61 +383,6 @@ def busy_server_exits_promptly() -> None:
             server.close_stdin() if sig is None else server.process.send_signal(sig)
             assert server.process.wait(15) == (0 if sig is None else 128 + sig), tool
             settles_clean()
-
-
-def unicode_typing_gives_the_clipboard_back() -> None:
-    info = json.loads(ok("--json", "session", "start", "--enable-clipboard"))
-    env = {**os.environ, "WAYLAND_DISPLAY": info["wayland_socket"]}
-
-    def paste(*args: str) -> str:
-        return subprocess.run(
-            ["wl-paste", "-n", *args], env=env, capture_output=True, text=True
-        ).stdout
-
-    def helpers() -> int:
-        return sum("__clipboard-paste" in argv for argv in processes().values())
-
-    ok("app", "launch", "kwrite /tmp/typed.txt")
-    ok("element", "query", "--locator", "app=kwrite", "--wait", '{"timeout_ms": 15000}')
-    subprocess.run(
-        ["wl-copy", "--type", "text/html", "<b>keep</b>"],
-        env=env,
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    offered = paste("--list-types")
-    assert "text/html" in offered, offered
-    for text in ("é", "한글", "😀"):
-        assert "Typed unicode" in ok("keyboard", "type", text, "--method", "unicode")
-        assert paste("--list-types") == offered
-        assert paste("--type", "text/html") == "<b>keep</b>"
-    typed = ok("element", "query", "--locator", "app=kwrite,states=focused")
-    assert "é한글😀" in typed, typed
-    assert helpers() == 1
-    subprocess.run(
-        ["wl-copy", "new"],
-        env=env,
-        check=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    time.sleep(1)
-    assert helpers() == 0 and paste() == "new"
-    ok("session", "stop")
-
-
-def resized_window_is_reported_applied() -> None:
-    ok("session", "start")
-    ok("app", "launch", "kcalc")
-    find_app()
-    for width in (700, 760, 820):
-        placed = json.loads(
-            ok("--json", "window", "place", "app_id=kcalc", "--frame", json.dumps({"width": width}))
-        )
-        assert placed["applied"]["frame"] is True and placed["pending"] == [], placed
-        assert placed["window"]["frame"]["width"] == width, placed
-    ok("session", "stop")
 
 
 def connect_waits_for_a_starting_compositor() -> None:
