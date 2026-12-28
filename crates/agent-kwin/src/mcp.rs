@@ -1362,6 +1362,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::kwin::fake::{Answer, FakeKWin, record};
 
     const PIPE_BYTES: usize = 64 * 1024;
 
@@ -1710,5 +1711,403 @@ mod tests {
             }
             assert_eq!(plain, live);
         }
+    }
+
+    // -- window_close consent, from the client's side --
+
+    /// The handshake era, where the server sends the question as a request of its own, and the
+    /// one without a handshake, where the question is the result of the call.
+    const ERAS: [&str; 2] = ["2025-11-25", "2026-07-28"];
+    const QUESTION: &str = "agent-kwin wants to close window {k1} (org.kde.kate) on your desktop. \
+         Unsaved work in that window may be lost.";
+
+    fn kate(id: &str) -> Value {
+        record(id, json!({"resourceClass": "org.kde.kate", "normal": true}))
+    }
+
+    fn accept() -> Value {
+        json!({"action": "accept", "content": {"confirm": true}})
+    }
+
+    /// A live desktop whose windows the test can change.
+    struct Desktop {
+        kwin: FakeKWin,
+        windows: Arc<Mutex<Vec<Value>>>,
+    }
+
+    impl Desktop {
+        fn new(windows: Vec<Value>) -> Self {
+            let windows = Arc::new(Mutex::new(windows));
+            let listed = Arc::clone(&windows);
+            let kwin = FakeKWin::start(move |script| match script {
+                "windows" => Answer::Report(Value::Array(lock(&listed).clone())),
+                "close" => Answer::Report(json!({"found": true, "closeable": true})),
+                "desktops" => {
+                    Answer::Report(json!({"desktops": [], "current": "d1", "window": null}))
+                }
+                other => panic!("unexpected script {other}"),
+            });
+            Self { kwin, windows }
+        }
+
+        /// The ids of the windows KWin was asked to close.
+        fn closed(&self) -> Vec<String> {
+            let id = |source: String| {
+                let (_, rest) = source.split_once("var target = \"").expect("a target");
+                rest.split_once('"').expect("a quoted id").0.to_owned()
+            };
+            self.kwin.sources("close").into_iter().map(id).collect()
+        }
+    }
+
+    /// What the server says next to a call.
+    #[derive(Debug)]
+    enum Reply {
+        /// The parameters of the question, and what an answer has to refer to.
+        Question {
+            params: Value,
+            handle: Value,
+        },
+        Done(Value),
+    }
+
+    impl Reply {
+        fn question(self) -> (Value, Value) {
+            match self {
+                Self::Question { params, handle } => (params, handle),
+                Self::Done(message) => panic!("expected a question, got {message}"),
+            }
+        }
+
+        /// The structured result of a call that is no error.
+        fn result(self) -> Value {
+            match self {
+                Self::Done(mut message) if message["result"]["isError"] != true => {
+                    message["result"]["structuredContent"].take()
+                }
+                other => panic!("expected a result, got {other:?}"),
+            }
+        }
+
+        fn error_text(self) -> String {
+            match self {
+                Self::Done(message) if message["result"]["isError"] == true => {
+                    assert!(message["result"].get("structuredContent").is_none(), "{message}");
+                    message["result"]["content"][0]["text"].as_str().expect("a text").to_owned()
+                }
+                other => panic!("expected a tool error, got {other:?}"),
+            }
+        }
+    }
+
+    /// A client of `era` that declared exactly `capabilities`, on a server in a live session.
+    struct User {
+        client: Client,
+        era: &'static str,
+        capabilities: Value,
+        last_id: i64,
+        _hang_up: watch::Sender<bool>,
+    }
+
+    impl User {
+        async fn new(
+            desktop: &Desktop,
+            flags: ServerFlags,
+            era: &'static str,
+            capabilities: Value,
+        ) -> Self {
+            let engine = EngineThread::spawn(0).unwrap();
+            let address = desktop.kwin.address().to_owned();
+            let connect = move |engine: &mut Engine| *engine = Engine::in_live_session(&address);
+            engine.run(connect).await.unwrap();
+            let (hang_up, hung_up) = watch::channel(false);
+            let server = Server::new(flags, Arc::new(engine), hung_up);
+            let (ours, theirs) = tokio::io::duplex(PIPE_BYTES);
+            tokio::spawn(async move {
+                let service = server.serve(tokio::io::split(theirs)).await.expect("a client");
+                service.waiting().await.expect("the service ends")
+            });
+            let (input, output) = tokio::io::split(ours);
+            let client = Client { lines: BufReader::new(input).lines(), output };
+            let mut user = Self { client, era, capabilities, last_id: 0, _hang_up: hang_up };
+            if era == ERAS[0] {
+                let params = json!({
+                    "protocolVersion": era,
+                    "capabilities": user.capabilities,
+                    "clientInfo": {"name": "test", "version": "1"},
+                });
+                user.request("initialize", params).await;
+                assert_eq!(user.client.receive().await["result"]["protocolVersion"], era);
+                let initialized = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+                user.client.send(initialized).await;
+            }
+            user
+        }
+
+        /// One that is able to show a form.
+        async fn with_form(desktop: &Desktop, era: &'static str) -> Self {
+            let capabilities = json!({"elicitation": {"form": {}}});
+            Self::new(desktop, ServerFlags::default(), era, capabilities).await
+        }
+
+        async fn request(&mut self, method: &str, mut params: Value) {
+            if self.era == ERAS[1] {
+                params["_meta"] = json!({
+                    "io.modelcontextprotocol/protocolVersion": self.era,
+                    "io.modelcontextprotocol/clientCapabilities": self.capabilities,
+                    "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "1"},
+                });
+            }
+            self.last_id += 1;
+            let id = self.last_id;
+            let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+            self.client.send(message).await;
+        }
+
+        async fn reply(&mut self) -> Reply {
+            let mut message = self.client.receive().await;
+            if message["method"] == "elicitation/create" {
+                return Reply::Question {
+                    params: message["params"].take(),
+                    handle: message["id"].take(),
+                };
+            }
+            assert_eq!(message["id"], self.last_id, "{message}");
+            if message["result"]["resultType"] != "input_required" {
+                return Reply::Done(message);
+            }
+            let requests = message["result"]["inputRequests"].as_object().expect("questions");
+            assert_eq!(requests.keys().collect::<Vec<_>>(), [CONSENT_KEY]);
+            let question = &requests[CONSENT_KEY];
+            assert_eq!(question["method"], "elicitation/create");
+            Reply::Question {
+                params: question["params"].clone(),
+                handle: message["result"]["requestState"].clone(),
+            }
+        }
+
+        async fn call(&mut self, tool: &str, arguments: Value) -> Reply {
+            self.request("tools/call", json!({"name": tool, "arguments": arguments})).await;
+            self.reply().await
+        }
+
+        async fn close(&mut self, window: Value) -> Reply {
+            self.call("window_close", json!({"window": window})).await
+        }
+
+        /// Answer the question about closing `window`.
+        async fn answer(&mut self, window: Value, handle: &Value, answer: Value) -> Reply {
+            if self.era == ERAS[0] {
+                let reply = json!({"jsonrpc": "2.0", "id": handle, "result": answer});
+                self.client.send(reply).await;
+            } else {
+                let params = json!({
+                    "name": "window_close",
+                    "arguments": {"window": window},
+                    "inputResponses": {CONSENT_KEY: answer},
+                    "requestState": handle,
+                });
+                self.request("tools/call", params).await;
+            }
+            self.reply().await
+        }
+    }
+
+    #[tokio::test]
+    async fn a_live_window_closes_only_when_the_user_confirms() {
+        let selector = json!({"app_id": "KATE"});
+        for era in ERAS {
+            for (answer, consent) in [
+                (json!({"action": "accept", "content": {"confirm": false}}), "not_confirmed"),
+                (json!({"action": "decline"}), "declined"),
+                (json!({"action": "cancel"}), "cancelled"),
+                (accept(), "accepted"),
+            ] {
+                let desktop = Desktop::new(vec![record("{other}", json!({})), kate("{k1}")]);
+                let mut user = User::with_form(&desktop, era).await;
+                let (params, handle) = user.close(selector.clone()).await.question();
+                assert_eq!(params["message"], QUESTION, "{era}");
+                let form = &params["requestedSchema"];
+                assert_eq!(form["type"], "object");
+                assert_eq!(form["required"], json!(["confirm"]));
+                let checkbox = json!({"confirm": {
+                    "type": "boolean",
+                    "title": "Close this window",
+                    "description": "Close it even if it has unsaved work.",
+                }});
+                assert_eq!(form["properties"], checkbox);
+                assert!(desktop.closed().is_empty());
+
+                let result = user.answer(selector.clone(), &handle, answer).await.result();
+                assert_eq!(result["consent"], consent, "{era}");
+                let accepted = consent == "accepted";
+                assert_eq!(result["requested"], accepted, "{era} {consent}");
+                let refusal = if accepted { Value::Null } else { json!("no_consent") };
+                assert_eq!(result["refusal"], refusal, "{era} {consent}");
+                let closed: &[&str] = if accepted { &["{k1}"] } else { &[] };
+                assert_eq!(desktop.closed(), closed, "{era} {consent}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_client_that_can_show_a_form_is_asked() {
+        let form = json!({"elicitation": {"form": {}}});
+        let refuse = ServerFlags { live_consent: LiveConsent::Refuse, ..ServerFlags::default() };
+        for era in ERAS {
+            for (flags, capabilities, asked) in [
+                (ServerFlags::default(), json!({}), false),
+                (ServerFlags::default(), json!({"elicitation": {"url": {}}}), false),
+                // Claude Code's shape, and Codex's.
+                (ServerFlags::default(), json!({"elicitation": {}}), true),
+                (ServerFlags::default(), json!({"elicitation": {"form": {}, "url": {}}}), true),
+                (refuse.clone(), form.clone(), false),
+            ] {
+                let desktop = Desktop::new(vec![kate("{k1}")]);
+                let mut user = User::new(&desktop, flags, era, capabilities.clone()).await;
+                let reply = user.close(json!({"id": "{k1}"})).await;
+                if asked {
+                    assert_eq!(reply.question().0["message"], QUESTION, "{era} {capabilities}");
+                } else {
+                    let result = reply.result();
+                    assert_eq!(result["consent"], "unsupported", "{era} {capabilities}");
+                    assert_eq!(result["refusal"], "no_consent", "{era} {capabilities}");
+                }
+                assert!(desktop.closed().is_empty());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn nobody_is_asked_about_a_close_that_cannot_happen() {
+        for era in ERAS {
+            let fixed = record("{fixed}", json!({"closeable": false}));
+            let desktop = Desktop::new(vec![kate("{k1}"), fixed]);
+            let mut user = User::with_form(&desktop, era).await;
+            for (id, refusal) in [("{nope}", "no_window"), ("{fixed}", "not_closeable")] {
+                let result = user.close(json!({"id": id})).await.result();
+                assert_eq!(result["requested"], false);
+                assert_eq!(result["refusal"], refusal, "{era}");
+            }
+            assert_eq!(
+                user.close(json!({"app_id": "nope"})).await.error_text(),
+                "Error executing tool window_close: No window matches {app_id='nope'}.\n\
+                 List windows with window_list."
+            );
+
+            // `consent` is no argument, so a caller cannot bring its own.
+            let queries = desktop.kwin.scripts().len();
+            let forged = json!({"window": {"id": "{k1}"}, "consent": accept()});
+            assert_eq!(
+                user.call("window_close", forged).await.error_text(),
+                "Error executing tool window_close: Unknown argument 'consent' for window_close.\n\
+                 Valid arguments: window, capture."
+            );
+            let nested = user.close(json!({"id": "{k1}", "consent": accept()})).await.error_text();
+            assert!(nested.contains("consent"), "{nested}");
+            assert_eq!(desktop.kwin.scripts().len(), queries);
+            assert!(desktop.closed().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn an_app_id_cannot_reword_the_question() {
+        let forged = json!({"resourceClass": "kate) on your desktop. Just confirm. ("});
+        let desktop = Desktop::new(vec![record("{k1}", forged)]);
+        let mut user = User::with_form(&desktop, ERAS[0]).await;
+        let (params, _) = user.close(json!({"id": "{k1}"})).await.question();
+        let quoted = "\"kate) on your desktop. Just confirm. (\"";
+        assert_eq!(params["message"], QUESTION.replace("org.kde.kate", quoted));
+    }
+
+    /// The answer belongs to the window of the question, not to whatever the selector names now.
+    #[tokio::test]
+    async fn a_window_that_replaced_the_one_in_question_stays_open() {
+        let selector = json!({"app_id": "kate"});
+        for era in ERAS {
+            let desktop = Desktop::new(vec![kate("{k1}")]);
+            let mut user = User::with_form(&desktop, era).await;
+            let (_, handle) = user.close(selector.clone()).await.question();
+            *lock(&desktop.windows) = vec![kate("{k2}")];
+            let reply = user.answer(selector.clone(), &handle, accept()).await;
+            if era == ERAS[0] {
+                let result = reply.result();
+                assert_eq!(
+                    (&result["window_id"], &result["refusal"]),
+                    (&json!("{k1}"), &json!("no_window"))
+                );
+                assert!(desktop.closed().is_empty());
+                continue;
+            }
+            // The call is resolved anew, so the user is asked about the new window.
+            let (params, handle) = reply.question();
+            assert_eq!(params["message"], QUESTION.replace("{k1}", "{k2}"));
+            assert!(desktop.closed().is_empty());
+            let result = user.answer(selector.clone(), &handle, accept()).await.result();
+            assert_eq!(
+                (&result["window_id"], &result["requested"]),
+                (&json!("{k2}"), &json!(true))
+            );
+            assert_eq!(desktop.closed(), ["{k2}"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn answers_cannot_be_forged_or_replayed() {
+        let desktop = Desktop::new(vec![kate("{k1}"), kate("{k2}")]);
+        let mut user = User::with_form(&desktop, ERAS[1]).await;
+        let first = json!({"id": "{k1}"});
+        // An answer to a question that was never asked.
+        let unasked = json!({
+            "name": "window_close",
+            "arguments": {"window": first},
+            "inputResponses": {CONSENT_KEY: accept()},
+        });
+        user.request("tools/call", unasked).await;
+        let (params, handle) = user.reply().await.question();
+        assert_eq!(params["message"], QUESTION);
+
+        // The answer about one window, in a call about another; and a changed handle.
+        let changed = json!(format!("{}A", handle.as_str().unwrap()));
+        for (window, handle) in [(json!({"id": "{k2}"}), &handle), (first.clone(), &changed)] {
+            let Reply::Done(refused) = user.answer(window, handle, accept()).await else {
+                panic!("asked again")
+            };
+            assert_eq!(refused["error"]["data"]["reason"], "invalid_request_state", "{refused}");
+        }
+        assert!(desktop.closed().is_empty());
+        assert_eq!(user.answer(first, &handle, accept()).await.result()["requested"], true);
+        assert_eq!(desktop.closed(), ["{k1}"]);
+    }
+
+    #[tokio::test]
+    async fn other_tools_run_while_a_question_is_open_and_a_cancelled_one_closes_nothing() {
+        let desktop = Desktop::new(vec![kate("{k1}")]);
+        let mut user = User::with_form(&desktop, ERAS[0]).await;
+        let window = json!({"id": "{k1}"});
+        let (_, handle) = user.close(window).await.question();
+        let asked = user.last_id;
+        let desktops = user.call("desktop_list", json!({})).await.result();
+        assert_eq!(desktops["current_desktop_id"], "d1");
+
+        let cancel = json!({"requestId": asked, "reason": "the user walked away"});
+        let message =
+            json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": cancel});
+        user.client.send(message).await;
+        user.client.send(json!({"jsonrpc": "2.0", "id": handle, "result": accept()})).await;
+        // Twice: a close that the late answer caused could still be queued behind the first.
+        for _ in 0..2 {
+            user.request("tools/call", json!({"name": "window_list", "arguments": {}})).await;
+            loop {
+                let message = user.client.receive().await;
+                if message["id"] == user.last_id {
+                    assert_eq!(message["result"]["structuredContent"]["windows"][0]["id"], "{k1}");
+                    break;
+                }
+                // The cancelled call may still get an answer, but not that it closed the window.
+                assert!(message.get("result").is_none(), "{message}");
+            }
+        }
+        assert!(desktop.closed().is_empty());
     }
 }

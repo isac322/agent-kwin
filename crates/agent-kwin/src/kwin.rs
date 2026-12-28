@@ -1009,12 +1009,14 @@ pub(crate) mod fake {
         Fail(&'static str),
         /// Run it without ever reporting back.
         Silent,
+        /// Answer neither this call nor any later one, like a stopped process.
+        Hang,
     }
 
     /// A KWin whose scripting engine gives canned answers, on a bus of its own.
     pub(crate) struct FakeKWin {
         bus: PrivateBus,
-        scripts: Arc<Mutex<Vec<&'static str>>>,
+        scripts: Arc<Mutex<Vec<(&'static str, String)>>>,
     }
 
     impl FakeKWin {
@@ -1035,7 +1037,13 @@ pub(crate) mod fake {
 
         /// The names of the scripts loaded so far, in order.
         pub(crate) fn scripts(&self) -> Vec<&'static str> {
-            self.scripts.lock().expect("no panic").clone()
+            self.scripts.lock().expect("no panic").iter().map(|(name, _)| *name).collect()
+        }
+
+        /// The source of every loaded script with this name.
+        pub(crate) fn sources(&self, name: &str) -> Vec<String> {
+            let scripts = self.scripts.lock().expect("no panic");
+            scripts.iter().filter(|(of, _)| *of == name).map(|(_, source)| source.clone()).collect()
         }
     }
 
@@ -1057,7 +1065,7 @@ pub(crate) mod fake {
 
     fn serve(
         address: &str,
-        scripts: &Mutex<Vec<&'static str>>,
+        scripts: &Mutex<Vec<(&'static str, String)>>,
         ready: &mpsc::Sender<()>,
         mut answer: impl FnMut(&'static str) -> Answer,
     ) {
@@ -1083,10 +1091,11 @@ pub(crate) mod fake {
                         let path: String = message.body().deserialize()?;
                         let source = std::fs::read_to_string(path).expect("a readable script");
                         let name = script_name(&source);
-                        scripts.lock().expect("no panic").push(name);
+                        scripts.lock().expect("no panic").push((name, source.clone()));
                         report = match answer(name) {
                             Answer::Report(payload) => Some((source, payload.to_string())),
                             Answer::Silent => None,
+                            Answer::Hang => return std::future::pending().await,
                             Answer::Fail(text) => {
                                 let error = "org.freedesktop.DBus.Error.Failed";
                                 let error = Message::error(&header, error).build(&text)?;
@@ -1202,6 +1211,19 @@ mod tests {
         let error = KWin::new(kwin.address()).windows().unwrap_err();
         assert_eq!(error, Error::runtime("KWin did not answer the script within 5s"));
         assert!((REPLY_TIMEOUT..QUERY_TIMEOUT).contains(&started.elapsed()));
+    }
+
+    /// The bound of a query also holds when KWin answers nothing at all, not even the unloading.
+    #[test]
+    fn a_kwin_that_hangs_ends_the_query_at_its_bound() {
+        let kwin = FakeKWin::start(|_| Answer::Hang);
+        let limit = UNLOAD_RESERVE + Duration::from_millis(300);
+        let started = Instant::now();
+        let client = KWin::new(kwin.address());
+        let error = client.run_script_within(WINDOWS_SCRIPT, limit).unwrap_err();
+        assert_eq!(error, Error::runtime("KWin query timed out after 5s"));
+        let elapsed = started.elapsed();
+        assert!((limit..limit + UNLOAD_RESERVE).contains(&elapsed), "{elapsed:?}");
     }
 
     /// No E2E session has an X11 group transient, so the guard is checked in the script itself.
