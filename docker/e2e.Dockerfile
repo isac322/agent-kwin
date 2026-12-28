@@ -88,9 +88,6 @@ ENV SYSTEM_PACKAGES="\
         dbus \
         dconf-gsettings-backend \
         fonts-dejavu-core \
-        fonts-noto-cjk \
-        fonts-noto-color-emoji \
-        fonts-noto-core \
         fuse3 \
         gir1.2-atspi-2.0 \
         gir1.2-gtk-3.0 \
@@ -107,12 +104,9 @@ ENV SYSTEM_PACKAGES="\
         kwrite \
         libcap2-bin \
         libegl-mesa0 \
-        libei1 \
-        libgirepository-2.0-0 \
         libgl1-mesa-dri \
         libglx-mesa0 \
         libkscreen-bin \
-        mesa-utils \
         pipewire \
         pipewire-alsa \
         pipewire-bin \
@@ -121,15 +115,12 @@ ENV SYSTEM_PACKAGES="\
         python3 \
         python3-dbus \
         python3-gi \
-        python3-numpy \
         python3-pil \
         python3-venv \
         qt6-wayland \
-        scrot \
         wayland-utils \
         wireplumber \
         wl-clipboard \
-        wtype \
         x11-utils \
         xauth \
         xdg-desktop-portal \
@@ -154,9 +145,6 @@ ENV SYSTEM_PACKAGES="\
         dejavu-sans-fonts \
         fuse3 \
         gobject-introspection \
-        google-noto-color-emoji-fonts \
-        google-noto-sans-cjk-vf-fonts \
-        google-noto-sans-fonts \
         gstreamer1 \
         gstreamer1-plugins-base \
         gtk-layer-shell \
@@ -167,9 +155,7 @@ ENV SYSTEM_PACKAGES="\
         kwin \
         kwrite \
         libcap \
-        libei \
         libkscreen \
-        mesa-demos \
         mesa-dri-drivers \
         mesa-libEGL \
         mesa-libGL \
@@ -183,16 +169,13 @@ ENV SYSTEM_PACKAGES="\
         python3 \
         python3-dbus \
         python3-gobject \
-        python3-numpy \
         python3-pillow \
         qt6-qtwayland \
-        scrot \
         shadow-utils \
         spectacle \
         wayland-utils \
         wireplumber \
         wl-clipboard \
-        wtype \
         xdg-desktop-portal \
         xdotool \
         xdpyinfo \
@@ -217,22 +200,17 @@ ENV SYSTEM_PACKAGES="\
         dejavu-fonts \
         diffutils \
         fuse3 \
-        google-noto-coloremoji-fonts \
-        google-noto-sans-cjk-fonts \
         gsettings-backend-dconf \
         gstreamer-plugin-pipewire \
         gstreamer-plugins-base \
         gstreamer-utils \
-        imlib2-loaders \
         kate \
         kcalc \
         konsole \
         kwin6 \
         kwrite \
         libcap-progs \
-        libei1 \
         libkscreen6-plugin \
-        Mesa-demo-x \
         Mesa-dri \
         Mesa-libEGL1 \
         Mesa-libGL1 \
@@ -244,10 +222,8 @@ ENV SYSTEM_PACKAGES="\
         python313-dbus-python \
         python313-gobject \
         python313-gobject-Gdk \
-        python313-numpy \
         python313-Pillow \
         qt6-wayland \
-        scrot \
         shadow \
         spectacle \
         typelib-1_0-Atspi-2_0 \
@@ -256,7 +232,6 @@ ENV SYSTEM_PACKAGES="\
         wayland-utils \
         wireplumber \
         wl-clipboard \
-        wtype \
         xauth \
         xdg-desktop-portal \
         xdotool \
@@ -301,14 +276,9 @@ ENV SYSTEM_PACKAGES="\
         konsole \
         kwin \
         libcap \
-        libei \
         libkscreen \
         libpulse \
         mesa \
-        mesa-utils \
-        noto-fonts \
-        noto-fonts-cjk \
-        noto-fonts-emoji \
         pipewire \
         pipewire-alsa \
         pipewire-audio \
@@ -316,17 +286,14 @@ ENV SYSTEM_PACKAGES="\
         python \
         python-dbus \
         python-gobject \
-        python-numpy \
         python-pillow \
         qt6-declarative \
         qt6-wayland \
-        scrot \
         spectacle \
         ttf-dejavu \
         wayland-utils \
         wireplumber \
         wl-clipboard \
-        wtype \
         xdg-desktop-portal \
         xdotool \
         xorg-server-xvfb \
@@ -348,7 +315,7 @@ RUN setcap -r /usr/bin/kwin_wayland 2>/dev/null; test -z "$(getcap /usr/bin/kwin
     && install -d -m 1777 -o root -g root /tmp/.X11-unix \
     && install -d -m 0755 -o tester -g tester /app /artifacts \
     && install -d -m 0700 -o tester -g tester /tmp/xdg-runtime
-# PyGObject, dbus-python, Pillow and NumPy are the distribution's.
+# PyGObject, dbus-python and Pillow are the distribution's.
 COPY pyproject.toml uv.lock /tmp/lock/
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
     uv venv --system-site-packages --python /usr/bin/python3 /opt/kwin-mcp-venv \
