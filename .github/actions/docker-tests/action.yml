@@ -25,7 +25,9 @@ runs:
     - name: Let containers capture screens and mount
       shell: bash
       run: |
-        sudo modprobe --all udmabuf fuse
+        for device in udmabuf fuse; do
+          test -c "/dev/$device" || sudo modprobe "$device"
+        done
         sudo udevadm settle --timeout=10
         test -c /dev/udmabuf && test -c /dev/fuse
         sudo sysctl --write kernel.apparmor_restrict_unprivileged_userns=0
