@@ -122,7 +122,6 @@ ENV SYSTEM_PACKAGES="\
         wireplumber \
         wl-clipboard \
         x11-utils \
-        xauth \
         xdg-desktop-portal \
         xdotool \
         xvfb \
@@ -182,7 +181,6 @@ ENV SYSTEM_PACKAGES="\
         xdpyinfo \
         xorg-x11-server-Xvfb \
         xorg-x11-server-Xwayland \
-        xorg-x11-xauth \
         xwininfo"
 RUN dnf -y install --setopt=install_weak_deps=False $SYSTEM_PACKAGES \
     && dnf clean all
@@ -199,7 +197,6 @@ ENV SYSTEM_PACKAGES="\
         dbus-1-tools \
         dconf \
         dejavu-fonts \
-        diffutils \
         fuse3 \
         gsettings-backend-dconf \
         gstreamer-plugin-pipewire \
@@ -233,7 +230,6 @@ ENV SYSTEM_PACKAGES="\
         wayland-utils \
         wireplumber \
         wl-clipboard \
-        xauth \
         xdg-desktop-portal \
         xdotool \
         xdpyinfo \
@@ -298,7 +294,6 @@ ENV SYSTEM_PACKAGES="\
         xdg-desktop-portal \
         xdotool \
         xorg-server-xvfb \
-        xorg-xauth \
         xorg-xdpyinfo \
         xorg-xwayland \
         xorg-xwininfo"
@@ -314,7 +309,7 @@ RUN setcap -r /usr/bin/kwin_wayland 2>/dev/null; test -z "$(getcap /usr/bin/kwin
     && groupadd --gid 1000 tester \
     && useradd --create-home --uid 1000 --gid 1000 --shell /bin/sh tester \
     && install -d -m 1777 -o root -g root /tmp/.X11-unix \
-    && install -d -m 0755 -o tester -g tester /app /artifacts \
+    && install -d -m 0755 -o tester -g tester /app \
     && install -d -m 0700 -o tester -g tester /tmp/xdg-runtime
 # PyGObject, dbus-python and Pillow are the distribution's.
 COPY pyproject.toml uv.lock /tmp/lock/
@@ -330,7 +325,6 @@ LABEL org.opencontainers.image.title="agent-kwin E2E (${DISTRO})" \
 ENV PATH="/opt/kwin-mcp-venv/bin:${PATH}" \
     HOME=/home/tester \
     XDG_RUNTIME_DIR=/tmp/xdg-runtime \
-    KWIN_MCP_ARTIFACT_DIR=/artifacts \
     PYTHONUNBUFFERED=1 \
     LIBGL_ALWAYS_SOFTWARE=1
 WORKDIR /app
