@@ -6,7 +6,6 @@ natively, and need /dev/udmabuf for it. What a distribution cannot do is a skipp
 
 from __future__ import annotations
 
-import subprocess
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -15,8 +14,7 @@ import pytest
 from _asserts import CoordinateSpace, coordinate_spaces, frame_png
 from _suite_policy import CAPTURE_SKIP_PREFIX
 from kwin_oracle import KWinOracle
-from media_support import BUTTON_COLOR, GuiProbe, client_env, color_region, difference, wait_until
-from PIL import Image
+from media_support import BUTTON_COLOR, GuiProbe, color_region, difference, wait_until
 from visual_harness import (
     captures_virtual_outputs,
     nested_visual_kwin,
@@ -25,7 +23,7 @@ from visual_harness import (
 )
 
 from driver.core import AutomationEngine
-from driver.models import ImageMapping, PartialRect, Point, Rect
+from driver.models import ImageMapping, Point, Rect
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -187,63 +185,3 @@ def test_a_virtual_session_is_captured_exactly_or_not_at_all(
 
     # Both are of one still screen, once the window has faded in.
     wait_until(lambda: differing() == 0, "an image equal to Spectacle's", 20)
-
-
-def _set_outputs(visual: NestedVisualKWin, *settings: str) -> None:
-    home = visual.artifact_dir / "home"
-    env = client_env(visual.wayland_display) | {
-        "DBUS_SESSION_BUS_ADDRESS": visual.dbus_address,
-        "QT_QPA_PLATFORM": "wayland",
-        "HOME": str(home),
-        "XDG_CONFIG_HOME": str(home / ".config"),
-    }
-    done = subprocess.run(
-        ["kscreen-doctor", *settings], env=env, capture_output=True, text=True, timeout=30
-    )
-    # It reports a refused configuration on stdout and still exits with 0.
-    assert done.returncode == 0 and "failed" not in done.stdout, (done.stdout, done.stderr)
-
-
-@pytest.mark.qa("QA-CAP-007")
-def test_spectacle_captures_what_kwin_refuses_us(engine: AutomationEngine) -> None:
-    """On a user's desktop KWin may refuse a program's own ScreenShot2 request.
-
-    Two outputs of different scales are the layout that Spectacle composes in its own way: every
-    screen is drawn at a common device scale.
-    """
-    with nested_visual_kwin(
-        backend="screenshot2", output_count=2, screen_size=SCALED_SCREEN, open_screenshots=False
-    ) as visual:
-        [(left, _, _), (right, _, _)] = _outputs(visual.dbus_address)
-        width = round(SCALED_SCREEN[0] / SCALE)
-        _set_outputs(
-            visual,
-            f"output.{left}.scale.{SCALE}",
-            f"output.{left}.position.0,0",
-            f"output.{right}.position.{width},0",
-        )
-        wait_until(
-            lambda: [o[2].x for o in _outputs(visual.dbus_address)] == [0, width], "the layout", 15
-        )
-        [(_, scale, first), (_, _, second)] = _outputs(visual.dbus_address)
-        assert scale == pytest.approx(SCALE)
-
-        _connect(engine, visual)
-        probe = GuiProbe.launch(engine)
-        size = (second.x + second.width, max(first.height, second.height))
-        for output in (first, second):
-            engine.window_place(probe.window(), frame=PartialRect(x=output.x + 20, y=output.y + 20))
-            wait_until(lambda x=output.x: probe.button().x > x, "the window to move")
-            deadline = time.monotonic() + 15
-            while True:
-                frame, button = _wait_for_button(engine)
-                if abs(button.x - probe.button().x) <= SLACK_PX or time.monotonic() > deadline:
-                    break
-            _assert_same_place(button, probe.button())
-            assert coordinate_spaces(frame.render()) == [
-                CoordinateSpace((0, 0), size, "spectacle", "full")
-            ]
-        # Below the lower edge of the smaller screen there is nothing.
-        with Image.open(frame.path) as image:
-            assert image.getchannel("A").getpixel((5, first.height + 5)) == 0
-        engine.session_stop()

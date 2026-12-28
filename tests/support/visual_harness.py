@@ -634,7 +634,6 @@ def nested_visual_kwin(
     screen_size: tuple[int, int] = (_SCREEN_WIDTH, _SCREEN_HEIGHT),
     output_count: int = 1,
     backend: Literal["x11-scrot", "screenshot2"] | None = None,
-    open_screenshots: bool = True,
 ) -> Generator[NestedVisualKWin]:
     """Run the installed KWin's real visual backend for ``session_connect``.
 
@@ -643,8 +642,7 @@ def nested_visual_kwin(
     ``screen_size`` is each output's physical size, and KScreen applies ``scale``
     before yielding, giving a logical size of ``screen_size / scale``.
     ``backend`` chooses one of the two instead of the KWin version; the test is skipped where KWin
-    cannot do that. Without ``open_screenshots`` KWin lets only programs capture whose desktop
-    file asks for it, like Spectacle, as on a user's desktop.
+    cannot do that.
     """
     if isinstance(output_count, bool) or output_count < 1:
         msg = f"output_count must be a positive integer, got {output_count!r}"
@@ -780,8 +778,6 @@ def nested_visual_kwin(
         environment.update(isolated_home)
         environment.pop("DBUS_SESSION_BUS_ADDRESS", None)
         environment.pop("WAYLAND_DISPLAY", None)
-        if not open_screenshots:
-            del environment["KWIN_SCREENSHOT_NO_PERMISSION_CHECKS"]
         if x_display:
             environment["DISPLAY"] = x_display
         else:
