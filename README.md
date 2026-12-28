@@ -781,54 +781,26 @@ The [1.0.0 entry of the CHANGELOG](CHANGELOG.md#100---2026-12-26) has the full t
 
 ## End-to-End Testing
 
-The Docker suite runs every test under `tests/e2e` against the installed package. `docker/e2e.Dockerfile` builds the wheel from the checkout and installs it into `/opt/kwin-mcp-venv`. The tests are written in Python and drive the installed `agent-kwin`, `kwin-mcp` and `kwin-mcp-cli` from outside: over MCP stdio JSON-RPC, through the REPL, or as shell commands.
+The tests are at four levels. Each behavior is checked at the lowest level that can show it:
 
-The suite starts its own KWin compositors, virtual ones and ones that stand in for a live desktop. It does not cover a real Plasma desktop session.
+| Level | What it checks | Where it runs |
+|---|---|---|
+| `cargo test` in `crates/agent-kwin` | The program's own logic | Every pull request, once |
+| `tests/unit` | The installed package without a desktop: tool listing, flags, documentation | Every pull request, once |
+| `tests/integration` | The program as a process, against scripted peers and the KWin of one distribution | Every pull request, on Debian; every night, on every distribution |
+| `tests/e2e` | What depends on the distribution: KWin, Qt, GTK, AT-SPI2, libxkbcommon, Mesa, PipeWire, portals, Xwayland | Every pull request, on every distribution |
 
-Run the complete suite from the repository root:
+The distributions are Debian trixie, Fedora 44, openSUSE Tumbleweed (each on amd64 and arm64) and Arch Linux (amd64). The tests start their own KWin compositors, virtual ones and ones that stand in for a live desktop. They do not cover a real Plasma desktop session, a physical GPU, or several physical outputs.
+
+Run them from the repository root. Docker and Python are enough:
 
 ```bash
-scripts/run-e2e-docker.sh
+scripts/run_docker_tests.py                                # tests/e2e on Debian
+scripts/run_docker_tests.py --distro fedora                # tests/e2e on Fedora
+scripts/run_docker_tests.py tests/integration -k window    # any pytest arguments
 ```
 
-The runner builds the image for Docker's native architecture, creates `artifacts/e2e/<UTC-timestamp>-<pid>/`, runs pytest, and prints the artifact path. Additional arguments pass directly to pytest:
-
-```bash
-scripts/run-e2e-docker.sh -- tests/e2e/test_installed_package.py -v
-scripts/run-e2e-docker.sh -- -k "visual or screenshot" -v
-```
-
-Fast checks that need no KWin run on the host. `cargo test --locked` in `crates/agent-kwin` covers the program's modules. `uv run pytest tests/unit` checks the published tool listing against the design (names, parameters, annotations, output schemas) and the documentation gates (this README's tool tables and the CHANGELOG migration table).
-
-Coverage of the Docker suite includes:
-
-- virtual KWin tests for session lifecycle, AT-SPI2 observation, element refs, window listing, placement and closing (including ids that contain a quote), EIS pointer/keyboard/touch input and held input, clipboard, cleanup, and error handling;
-- failing-session lifecycle regressions that stub `kwin_wayland` on `PATH`: `session_start` must fail within its startup deadline and surface the captured session stderr plus stray stdout (including a newline-free partial line), and teardown must reap the entire owned process group even when the session leader was already reaped or a descendant ignores `SIGTERM`;
-- a KWin bus-name readiness regression whose `kwin_wayland` stub creates the Wayland socket before starting the real compositor: `session_start` must wait until `org.kde.KWin` has an owner before it sets up EIS input, and must fail with a clear error when KWin exits first or never takes the name;
-- an accessibility-bus check that `org.a11y.Bus` has an owner as soon as `session_start` returns, before any app or AT-SPI2 query could activate it, and that a failed activation is reported as a `Warning:` line in the `session_start` output;
-- the `org.a11y.Status.IsEnabled` switch: on in virtual sessions, and in live sessions reported, left off by default, switched on by `enable_accessibility=true`, and restored by `session_stop` and by a server exit while a tool is still running;
-- exact input- and output-schema checks for all 29 registered tools, plus installed-server stdio calls through every MCP tool, resource and the live-consent elicitation flow;
-- version-aware visual tests that use Xvfb and the X11 backend on KWin 6.3 and 6.7, and private `--virtual` ScreenShot2 capture with `/dev/udmabuf` on KWin 6.8 and later;
-- KCalc before/after pixel transitions and a deterministic GUI probe for mouse hover, cursor inclusion, animation frame bursts, and CJK text rendered differently from a missing-glyph tofu control;
-- screenshot coordinate mapping at output scales 1.0 and 1.45 (the fractional scale is set through `kscreen-doctor`): a probe button found by pixel color in the screenshot is clicked at origin plus pixel and must activate, and single captures and frame bursts report the logical workspace as their coordinate space;
-- artifact retention and failure behavior, environment provenance, installed distribution metadata (version 1.0.0, the `Production/Stable` classifier), the three executables, and process/socket cleanup.
-
-Pull requests run every E2E test except the ones marked `slow`; `.github/workflows/e2e-slow.yml` runs the `slow` set.
-
-The container uses software rendering. KWin 6.8 and later actual test containers also receive `/dev/udmabuf` and its host group for the private virtual compositor; quality and collect-only containers remain device-free. The suite needs no `--privileged`, `--cap-add`, physical GPU, or `/dev/dri` passthrough. KWin 6.3 and 6.7 visual tests keep their test-owned nested Xvfb server, so the host does not need an X server. CI runs the suite natively in four images: Debian trixie (`docker/e2e.Dockerfile`), Fedora 44 (`docker/e2e-fedora.Dockerfile`), openSUSE Tumbleweed (`docker/e2e-opensuse.Dockerfile`), and Arch Linux (`docker/e2e-arch.Dockerfile`, amd64 only). A failure in any of them fails the workflow.
-
-| Jobs | GitHub Actions runner |
-|---|---|
-| `amd64`, `fedora-amd64`, `opensuse-amd64`, `archlinux-amd64` | `ubuntu-26.04` |
-| `arm64`, `fedora-arm64`, `opensuse-arm64` | `ubuntu-26.04-arm` |
-
-A completed run retains `environment.json`, `junit.xml`, `pytest.log`, nested-KWin/Xvfb/MCP logs, and visual PNG evidence below its artifact directory. Failed runs also collect Docker inspect, container log, and process-list diagnostics.
-
-Exact-virtual ScreenShot2 coverage follows the installed KWin version. KWin 6.3 and 6.7 keep the legacy opt-in probe and the Xvfb/X11 visual path. KWin 6.8 and later actual test containers use `/dev/udmabuf` with its host group and automatically opt into the exact probe, which compares the product PNG with an independent Spectacle PNG at scale 1.
-
-Provider-unavailable checks use the real `org.kde.KWin /Plugins` lifecycle: unloading the screenshot plugin removes the provider and makes Spectacle fail without a PNG; reloading the plugin must restore the provider. Semantic pixel, cursor, animation, scaling, crop, retention, and coordinate-mapping failure checks remain in scope. The slow physical-X11 cases stay on the Debian slow lane.
-
-Physical multi-output capture and negative-origin layouts remain unverified, as does Spectacle partial coverage on those layouts. See [docker/README.md](docker/README.md) for the process topology, complete test-file inventory, evidence layout, and targeted commands.
+See [docker/README.md](docker/README.md) for the images and the CI workflows, and [CONTRIBUTING.md](CONTRIBUTING.md#testing-changes) for choosing the level of a new test.
 
 ## Contributing
 

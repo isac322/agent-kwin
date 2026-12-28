@@ -80,6 +80,19 @@ Key style rules:
 
 ## Testing Changes
 
+### Choosing the Level
+
+Check a behavior at the lowest level that can show it. Ask in this order:
+
+1. **Is it the program's own logic?** Parsing, validation, rendering, matching, held state, timeouts, a protocol against a scripted peer: write a Rust test next to the code.
+2. **Is it a property of the installed package that needs no desktop?** The tool listing, flags, package contents, documentation: `tests/unit`.
+3. **Does the program have to run against KWin or another process, with the same result on every distribution?** `tests/integration`. Pull requests run it once, on Debian.
+4. **Can the result differ between distributions**, because KWin, Qt, GTK, AT-SPI2, libxkbcommon, Mesa, PipeWire, a portal, a D-Bus service file or Xwayland gives it? `tests/e2e`. Pull requests run it seven times, so it has one case per dependency and feature: no option matrices, no error texts.
+
+Mark a test that has to wait more than 10 seconds for a real timeout with `@pytest.mark.slow`. It then runs only at night, together with all other tests on all distributions. Prefer a Rust test of the decision behind the timeout.
+
+Most of the time of a test goes into starting a session and an application. Put tests that can share them into a class with class-scoped fixtures.
+
 ### Unit Tests (No KWin)
 
 ```bash
@@ -87,14 +100,14 @@ Key style rules:
 uv run pytest tests/unit
 ```
 
-The Rust tests cover the program's modules; some start a private `dbus-daemon`. `tests/unit` checks the published schemas of all 29 tools against the design, the shard-status aggregation, and the documentation gates: the README tool tables, the CHANGELOG migration table, and a repository-wide scan that keeps removed tool names out of current docs. It runs the binary named by `AGENT_KWIN_BINARY`, or else `agent-kwin` on `PATH`. After a change to the Rust code, point it at a fresh build:
+Some Rust tests start a private `dbus-daemon`. `tests/unit` runs the binary named by `AGENT_KWIN_BINARY`, or else `agent-kwin` on `PATH`. After a change to the Rust code, point it at a fresh build:
 
 ```bash
 (cd crates/agent-kwin && cargo build --release)
 AGENT_KWIN_BINARY="$PWD/crates/agent-kwin/target/release/agent-kwin" uv run pytest tests/unit
 ```
 
-Mark a test that covers a QA item with `@pytest.mark.qa("QA-...")`.
+`tests/qa_trace.toml` maps the QA items to the tests that check them. Mark a Python test that covers an item with `@pytest.mark.qa("QA-...")`.
 
 ### Manual Checks
 
@@ -121,76 +134,22 @@ target/release/agent-kwin session stop
 
 > **Note**: A session daemon or MCP server that started before your change still runs the old code. Stop it and start a new one.
 
-### Complete Docker End-to-End Proof
+### Integration and End-to-End Tests
 
-Before opening a pull request with runtime changes, run the installed-package Docker suite from the repository root:
-
-```bash
-scripts/run-e2e-docker.sh
-```
-
-Pass pytest selectors after `--` when you need a focused run:
+Before opening a pull request with runtime changes, run both levels from the repository root. They need Docker:
 
 ```bash
-scripts/run-e2e-docker.sh -- -k screenshot -v
+scripts/run_docker_tests.py tests/integration -m "not slow"
+scripts/run_docker_tests.py
 ```
 
-The runner builds `docker/e2e.Dockerfile`, which compiles the wheel, installs it, and contains the suite. The image pins its Rust and Debian base-image digests and its dated Debian package snapshot. You can also use the image without the runner:
+The second command runs `tests/e2e` on Debian. Add `--distro fedora`, `--distro opensuse` or `--distro archlinux` when a change touches what a distribution provides. Any other argument goes to pytest. While you work on tests, `--no-build --live` runs the ones of the working tree in the image built last.
 
-```bash
-docker build -f docker/e2e.Dockerfile -t kwin-mcp-e2e .
-docker run --rm kwin-mcp-e2e
-```
+A failure prints the log of its container. All logs, `junit.xml`, `environment.json` and the screenshots of the visual tests are in the directory that the last line names.
 
-To run the same suite on another distribution, pass `--distro fedora`, `--distro opensuse`, or `--distro archlinux`. These build `docker/e2e-fedora.Dockerfile` (Fedora 44), `docker/e2e-opensuse.Dockerfile` (openSUSE Tumbleweed), and `docker/e2e-arch.Dockerfile` (the official `archlinux:base` image). They install the same wheel; only the distro package layer differs. Use them when a change touches distro-sensitive behavior such as KWin, Qt, or AT-SPI2 versions:
+The expected values come from oracles in `tests/support` that do not use the program: `kwin_oracle.py` reads KWin through its own scripts, `atspi_oracle.py` reads AT-SPI2, and the probe applications record the events they receive.
 
-```bash
-scripts/run-e2e-docker.sh --distro fedora
-scripts/run-e2e-docker.sh --distro opensuse
-scripts/run-e2e-docker.sh --distro archlinux
-```
-
-The tests drive the installed program from outside. Together they prove:
-
-- the behavior of every tool in isolated virtual KWin sessions, checked with oracles that do not use the program;
-- the `kwin-mcp` command over real MCP stdio JSON-RPC, including the exact input and output schemas, structured results, resources, and live-consent elicitation of all 29 tools;
-- GUI pixels, cursor capture, repaint changes, and frame bursts in version-aware visual fixtures: KWin 6.3 and 6.7 use nested Xvfb/KWin sessions with X11 capture, while KWin 6.8 and later use a private `kwin_wayland --virtual` session with `/dev/udmabuf`, ScreenShot2, and an independent Spectacle PNG observer;
-- screenshot coordinate mapping at output scales 1.0 and 1.45: pixels read from a screenshot, offset by its reported origin, must click the intended widget;
-- failing session starts, driven by a stub `kwin_wayland` on `PATH`: they must stay deadline-bounded, report the captured session output, and leave no process behind, even when a descendant ignores `SIGTERM`;
-- exit cleanup of the server and the REPL: stdin EOF, `SIGTERM`, `SIGHUP`, and `SIGINT` must stop the session exactly as `session_stop` would (live-session KWin and pre-existing apps untouched), and neither a running tool nor a full output pipe may delay the exit;
-- accessibility-bus startup: `org.a11y.Bus` must have an owner as soon as `session_start` returns, and a failed activation must reach the caller as a `Warning:` line.
-
-They do not cover a real Plasma desktop session.
-
-`tests/faults.py` checks broken compositors, killed processes, missing programs and parallel sessions. It counts and kills processes, so run it only in a container of its own:
-
-```bash
-docker run --rm kwin-mcp-e2e \
-  /opt/kwin-mcp-venv/bin/python tests/faults.py /opt/kwin-mcp-venv/bin/agent-kwin
-```
-
-The image uses Mesa llvmpipe software rendering and needs no `--privileged`, physical GPU, or `/dev/dri` passthrough. The tests that mount FUSE filesystems need `/dev/fuse` and `SYS_ADMIN`, which the runner script passes when the host has the device. KWin 6.8 and later test containers need `/dev/udmabuf` with its matching host group for UID 1000. The host does not need an X server.
-
-The runner always removes its named container, including after a failure or handled signal, and prints the retained artifact directory:
-
-```text
-E2E artifacts: .../artifacts/e2e/<timestamp>-<pid>
-```
-
-Inspect that directory before reporting a failure or claiming the full loop passed:
-
-```bash
-artifact_dir=artifacts/e2e/<timestamp>-<pid>
-cat "$artifact_dir/environment.json"
-cat "$artifact_dir/pytest.log"
-find "$artifact_dir" -maxdepth 2 -type f -print
-```
-
-`environment.json` records allowlisted architecture, container, Python, KWin, distribution, and package provenance. `junit.xml` contains the machine-readable test result. Nested `visual-kwin-*` directories retain PNG oracles plus Xvfb, KWin, MCP server, and application logs. On failure, the runner also records Docker inspection, container log, and process-list diagnostics.
-
-CI runs the same images natively. Debian, Fedora 44, and openSUSE Tumbleweed run on both `ubuntu-26.04` amd64 and `ubuntu-26.04-arm` arm64 runners; Arch Linux runs on amd64 only. Each of the seven distro-and-architecture rows has five test shards and one required check, which reads only that row's results. `.github/workflows/rust.yml` runs the format, lint and unit checks of the Rust code.
-
-See `docker/README.md` for backend details, CI artifacts, and test-by-test coverage.
+See [docker/README.md](docker/README.md) for the images, the devices they need, and the CI workflows.
 
 ## Project Structure
 
@@ -227,34 +186,25 @@ crates/agent-kwin/               # The program: MCP server, one-shot commands, R
         +-- dbus_call.rs         # The dbus_call tool (over dbus_args.rs)
         # Smaller modules omitted here: D-Bus client, Wayland globals, progress, text formatting
 docker/
-  +-- e2e.Dockerfile             # Reproducible installed-package E2E image (Debian trixie)
-  +-- e2e-arch.Dockerfile        # Arch Linux (archlinux:base) variant of the same E2E image
-  +-- e2e-fedora.Dockerfile      # Fedora 44 variant of the E2E image
-  +-- e2e-opensuse.Dockerfile    # openSUSE Tumbleweed variant of the E2E image
-  +-- e2e-entrypoint.sh          # Records environment evidence, then executes the test command
-  +-- e2e-environment.py         # Writes allowlisted environment.json provenance
-  +-- README.md                  # Container backends, coverage, test-file inventory, and limitations
+  +-- e2e.Dockerfile             # Test images of all distributions, and the wheels
+  +-- e2e-environment.py         # Prints what an image contains, for environment.json
+  +-- kwin-mcp-smoke.py          # A live-desktop stand-in for scripts/client_smoke.sh
+  +-- README.md                  # Image stages, devices and CI workflows
 scripts/
-  +-- run-e2e-docker.sh          # Recommended local Docker E2E runner and artifact collector
-  +-- check_e2e_shards.py        # Validates one row's five shard results and collection counts
+  +-- run_docker_tests.py        # Builds a test image and shares the tests among containers
   +-- check_docs_seo.py          # Documentation/SEO consistency checker (tool count, keywords, SKILL mirror)
   +-- check_wheel.py             # Built-wheel gate: file list, version, platform, and description
   +-- check_uvx_listing.py       # Runs a built wheel through uvx and checks its tool listing
   +-- render_tool_surface.py     # Generates before/after MCP tool-surface grid (HTML, Markdown, JSON)
   +-- sync_plugin_version.py     # Syncs project version and SKILL.md into integrations
-  +-- update_e2e_durations.py    # Refreshes tests/e2e/durations.json used for E2E sharding
 tests/
-  +-- conftest.py                # Suite policy: markers (qa, slow, visual), strict skips, sharding
-  +-- tool_surface.py            # The 29 tool names and the 28 removed names, written out independently of the server
-  +-- faults.py                  # Failure and isolation checks; a script for a container of its own
-  +-- driver/                    # The tests' client: the tools as Python methods over MCP stdio
-  +-- unit/                      # KWin-free checks of the published listing, repository tooling, and docs gates
-  +-- e2e/                       # Installed-package Docker tests: per-tool, cross-cutting, and MCP stdio
-        +-- test_atspi_service_acquisition.py  # Service-file lookup and literal argv execution
-        +-- test_session_atspi_direct_start.py # Explicit opt-in, activation denial, rollback, and XDG roots
-        +-- transient_probe.py                  # GTK parent, child, and nested transient-window test fixture
-        # Harnesses: mcp_harness.py, session_harness.py, visual_harness.py
-        # Oracles: kwin_oracle.py, atspi_oracle.py; other test files omitted here
+  +-- conftest.py                # Session fixtures, strict skips, sharing tests among containers
+  +-- qa_trace.toml              # QA items and the tests that check them
+  +-- unit/                      # The published schemas of all 29 tools, repository tooling, docs
+  +-- integration/               # The program against scripted peers and the KWin of one distribution
+  +-- e2e/                       # What depends on the distribution
+  +-- support/                   # Oracles, probe applications, fakes, and
+        +-- driver/              # the tests' client: the tools as Python methods over MCP stdio
 integrations/
   +-- claude-code/
   |     +-- .claude-plugin/plugin.json                   # Claude Code plugin manifest
@@ -279,7 +229,7 @@ Read the exit path before changing session teardown. When the server exits, `mcp
 1. Fork the repository and create a feature branch
 2. Make your changes following the code style guidelines above
 3. Run the static checks and unit tests of [Code Style](#code-style) and [Unit Tests](#unit-tests-no-kwin)
-4. For runtime changes, run `scripts/run-e2e-docker.sh` and inspect the printed artifact directory
+4. For runtime changes, run the [integration and end-to-end tests](#integration-and-end-to-end-tests)
 5. Update `CHANGELOG.md` if your change is user-facing (new tools, bug fixes, behavior changes)
 6. Update `README.md` if you add new tools or change existing tool behavior
 7. **If you bumped `pyproject.toml [project].version`**: set the same version in `crates/agent-kwin/Cargo.toml`, and run `python3 scripts/sync_plugin_version.py` to update `.claude-plugin/marketplace.json`, `integrations/claude-code/.claude-plugin/plugin.json`, and `integrations/opencode/plugin/package.json`. Verify with `python3 scripts/sync_plugin_version.py --check` (CI runs the same check).
@@ -292,9 +242,11 @@ Read the exit path before changing session teardown. When the server exits, `mcp
 Dependabot opens one pull request per ecosystem every week. Two of them need a manual step on their branch:
 
 - **Rust crates**: run `python3 scripts/third_party_licenses.py` and commit `THIRD-PARTY-LICENSES.txt`. The `build` check fails until then.
-- **Docker images**: copy a new `rust` image to `.github/workflows/rust.yml`, and new `rust` and `uv` versions to `docker/README.md`.
+- **Docker images**: copy a new `rust` image to `.github/workflows/ci.yml`.
 
 Dependabot does not update the distribution images or the `maturin` version in `docker/`. A new distribution image changes the KWin version under test, so update it in a pull request of its own.
+
+A pull request that changes the crates, the Python packages or the image runs longer, because CI has to build the affected stages of the test image again.
 
 ## Reporting Issues
 

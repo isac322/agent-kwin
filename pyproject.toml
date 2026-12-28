@@ -99,7 +99,7 @@ addopts = "-ra --strict-markers"
 markers = [
     "visual: tests that require the visual QA environment",
     "qa(id): QA list id covered by this test",
-    "slow: long-running E2E tests; PR shards run -m 'not slow', e2e-slow.yml runs -m slow",
+    "slow: waits long for a real timeout; runs nightly, not on pull requests",
 ]
 # pytest-timeout: a hung test fails alone and the junit output survives.
 # Slow tests raise their own limit with @pytest.mark.timeout(600).

@@ -26,6 +26,7 @@ uv run ruff check .           # Lint the Python test code
 uv run ruff format .          # Format it
 uv run ty check tests         # Type-check it
 uv run pytest tests/unit      # Tests that need no KWin
+scripts/run_docker_tests.py   # tests/e2e on Debian, in Docker; --distro and paths select others
 uv build                      # Build the sdist and the wheel
 ```
 
@@ -60,7 +61,11 @@ Key files in `crates/agent-kwin/src/`:
 
 Other directories:
 
-- `tests/driver`: The tests' client of the binary; `tests/e2e`, `tests/unit` and `tests/faults.py` use the binary only from outside
+- `tests/unit`: The installed package without a desktop
+- `tests/integration`: The binary against scripted peers and the KWin of one distribution; pull requests run it once
+- `tests/e2e`: Only what depends on the distribution; pull requests run it on seven images, so keep it small
+- `tests/support`: Oracles, probe applications, fakes and `driver`, the tests' client of the binary. Tests use the binary only from outside
+- Check a behavior at the lowest level that can show it; CONTRIBUTING.md has the rules
 
 ## Verification & Sync Checks
 
@@ -70,4 +75,4 @@ Other directories:
 
 ## Release Gate
 
-Before tagging a release, verify every agent-kwin tool end to end on the release commit with the Docker E2E suite (`scripts/run-e2e-docker.sh`, once per `--distro` variant).
+Before tagging a release, start the `Nightly` workflow on the release commit and wait until it passes. It runs all tests, including the slow ones, on every distribution with the program as published.
