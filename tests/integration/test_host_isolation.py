@@ -82,8 +82,9 @@ def test_a_stop_does_not_follow_a_replaced_service_directory(
     # Killed, because the session's own portal would unmount through the symlink as it exits.
     os.killpg(leader, signal.SIGKILL)
     wait_until(lambda: not group(leader), "the session survived")
-    if mount_type(services / "doc"):
-        subprocess.run(["fusermount3", "-u", "-z", services / "doc"], check=True)
+    # Its mount can go by itself at any moment now.
+    subprocess.run(["fusermount3", "-u", "-z", services / "doc"], check=False)
+    assert not mount_type(services / "doc")
     services.rename(tmp_path / "moved")
     services.symlink_to(RUNTIME)
     engine.session_stop()

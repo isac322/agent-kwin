@@ -18,8 +18,6 @@ FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada
 # Debian trixie has the oldest glibc of the distributions, so that one build runs on all of them.
 # Keep the Rust image in sync with .github/workflows/ci.yml.
 FROM rust:1.100.1-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS dependencies
-COPY --from=uv /uv /usr/local/bin/uv
-RUN uv tool install --managed-python maturin@1.17.1
 # Optimized dependencies cost a `dev` build nothing, because they are compiled only once.
 RUN printf '%s\n' '[profile.dev]' 'debug = false' '[profile.dev.package."*"]' 'opt-level = 3' \
     > "$CARGO_HOME/config.toml"
@@ -41,6 +39,8 @@ RUN cargo build --profile "$PROFILE" --locked --all-features \
     && install -D -t /program target/*/agent-kwin target/*/kwin-mcp target/*/kwin-mcp-cli
 
 FROM dependencies AS wheel-builder
+COPY --from=uv /uv /usr/local/bin/uv
+RUN uv tool install --managed-python maturin@1.17.1
 WORKDIR /build
 COPY pyproject.toml README.md LICENSE THIRD-PARTY-LICENSES.txt ./
 COPY crates/agent-kwin/ ./crates/agent-kwin/

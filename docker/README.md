@@ -18,7 +18,7 @@ The logs and `junit.xml` of every container, the evidence of the visual tests, a
 
 | Stage | Content | Changes with |
 |---|---|---|
-| `dependencies` | Rust toolchain, maturin and the compiled dependencies of the program | `Cargo.toml`, `Cargo.lock` |
+| `dependencies` | Rust toolchain and the compiled dependencies of the program | `Cargo.toml`, `Cargo.lock` |
 | `program` | The program, in the `release` profile or, with `--profile dev`, compiled much faster | The program |
 | `wheel` | The two wheels: `docker build --target wheel --output type=local,dest=dist .` | The program, `packaging/` |
 | `packages-<distro>` | The packages of the distribution | `e2e.Dockerfile` |
