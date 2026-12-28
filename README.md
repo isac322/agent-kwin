@@ -757,7 +757,7 @@ uvx agent-kwin migrate             # files of the clients above that mention kwi
 uvx agent-kwin migrate .           # every text file here, also in subdirectories
 ```
 
-The [1.0.0 entry of the CHANGELOG](CHANGELOG.md#100---2026-12-26) has the full tool migration table (every 0.11 and 0.12 tool and the 1.0 call that replaces it), the parameter migration table, and the 24 intentional behavior changes.
+The [1.0.0 entry of the CHANGELOG](CHANGELOG.md#100---2026-12-26) has the full tool migration table (every 0.11 and 0.12 tool and the 1.0 call that replaces it), the parameter migration table, and the 28 intentional behavior changes.
 
 ## Limitations
 

@@ -16,8 +16,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The Python code. The applications of the tests use PyGObject and dbus-python, which have no
-  # wheels, so ty needs the headers to build them.
+  # The Python code and the documents. The applications of the tests use PyGObject and
+  # dbus-python, which have no wheels, so ty needs the headers to build them.
   lint:
     runs-on: ubuntu-26.04
     steps:
@@ -30,6 +30,8 @@ jobs:
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync ruff format --check .
       - run: uv run --no-sync ty check tests
+      - run: python3 scripts/check_docs_seo.py
+      - run: python3 scripts/sync_plugin_version.py --check
 
   # The unit tests. Some start a private dbus-daemon or compile keymaps with libxkbcommon.
   rust:

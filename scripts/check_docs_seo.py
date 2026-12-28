@@ -7,9 +7,9 @@ Validates two scopes:
    present across README.md, CLAUDE.md, ROADMAP.md, CONTRIBUTING.md, pyproject.toml.
 
 2) Plugin & integrations sync — that integrations/* plugin manifests carry the
-   required keyword subset, that the Claude Code source SKILL.md and OpenCode
-   plugin's bundled SKILL.md remain byte-identical, and that the canonical tool
-   count is reflected consistently across all locations.
+   required keyword subset, and that the canonical tool count is reflected
+   consistently across all locations.
+
 Exit code:
     0  — all checks passed (no-op)
     1  — one or more checks failed (documentation/plugin may need updating)
@@ -100,27 +100,20 @@ PLUGIN_MANIFESTS: list[tuple[str, str]] = [
 ]
 
 SKILL_SOURCE = "integrations/claude-code/skills/kwin-desktop-automation/SKILL.md"
-SKILL_MIRRORS: list[str] = [
-    "integrations/opencode/plugin/skill/kwin-desktop-automation/SKILL.md",
-]
 
 TOOL_COUNT_CANONICAL = 29
 TOOLS_JSON = "crates/agent-kwin/src/tools.json"
 
 # Files that state the tool count, with the phrase each must contain. Every other
-# count phrase in them ("<N> MCP tools", "<N> capabilities", "all <N> tools",
-# "tool_count: <N>") must name TOOL_COUNT_CANONICAL too.
+# count phrase in them ("<N> MCP tools", "<N> capabilities", "all <N> tools") must name
+# TOOL_COUNT_CANONICAL too.
 TOOL_COUNT_REFERENCES: list[tuple[str, str]] = [
     ("README.md", f"{TOOL_COUNT_CANONICAL} MCP tools"),
     ("CONTRIBUTING.md", f"all {TOOL_COUNT_CANONICAL} tools"),
     ("integrations/claude-code/.claude-plugin/plugin.json", f"{TOOL_COUNT_CANONICAL} MCP tools"),
     (SKILL_SOURCE, f"{TOOL_COUNT_CANONICAL} capabilities"),
 ]
-TOOL_COUNT_PHRASE = re.compile(
-    r"\b(\d+) (?:MCP tools|capabilities)\b"
-    r"|\ball (\d+) (?:registered )?tools\b"
-    r"|\btool_count(?:_canonical)?: (\d+)\b"
-)
+TOOL_COUNT_PHRASE = re.compile(r"\b(\d+) (?:MCP tools|capabilities)\b|\ball (\d+) tools\b")
 
 
 # ---------------------------------------------------------------------------
@@ -233,38 +226,6 @@ def check_plugin_keywords_sync() -> list[CheckResult]:
 
 
 # ---------------------------------------------------------------------------
-# SKILL.md identical check
-# ---------------------------------------------------------------------------
-
-
-def check_skill_identical() -> list[CheckResult]:
-    results: list[CheckResult] = []
-    source_path = ROOT / SKILL_SOURCE
-    if not source_path.exists():
-        results.append(
-            CheckResult(file=SKILL_SOURCE, missing=[f"<source not found: {SKILL_SOURCE}>"])
-        )
-        return results
-    source_bytes = source_path.read_bytes()
-    for mirror in SKILL_MIRRORS:
-        result = CheckResult(file=mirror)
-        mirror_path = ROOT / mirror
-        if not mirror_path.exists():
-            result.missing = [
-                f"<mirror not found: {mirror}> (run `python3 scripts/sync_plugin_version.py`)"
-            ]
-            results.append(result)
-            continue
-        if mirror_path.read_bytes() != source_bytes:
-            result.missing = [
-                f"drift (not byte-identical to {SKILL_SOURCE});"
-                f" run `python3 scripts/sync_plugin_version.py`"
-            ]
-        results.append(result)
-    return results
-
-
-# ---------------------------------------------------------------------------
 # Tool count check (the listing embedded in the binary)
 # ---------------------------------------------------------------------------
 
@@ -325,7 +286,6 @@ def main() -> int:
             results.append(check_file(rel_path, required))
 
     results.extend(check_plugin_keywords_sync())
-    results.extend(check_skill_identical())
     results.append(check_tool_count())
     results.extend(check_tool_count_references())
 

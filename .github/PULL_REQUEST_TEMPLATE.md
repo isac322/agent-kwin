@@ -17,6 +17,6 @@
 
 - [ ] `uv run ruff check .` passes
 - [ ] `uv run ruff format --check .` passes
-- [ ] `uv run ty check` passes
+- [ ] `uv run ty check tests` passes
 - [ ] CHANGELOG.md updated (if user-facing change)
 - [ ] README.md updated (if new tools or changed behavior)

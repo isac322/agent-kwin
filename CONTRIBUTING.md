@@ -45,7 +45,7 @@ uvx maturin build --release    # wheel in crates/agent-kwin/target/wheels/
 
 The project includes two consistency checkers that run in CI on pull requests:
 
-1. **`scripts/check_docs_seo.py`** — validates SEO keywords, canonical tool counts (29), and plugin manifest keyword alignment across `README.md`, `CLAUDE.md`, `ROADMAP.md`, `CONTRIBUTING.md`, `pyproject.toml`, and `integrations/*`, and verifies that the Claude Code source `SKILL.md` and the OpenCode plugin's bundled `SKILL.md` remain byte-identical.
+1. **`scripts/check_docs_seo.py`** — validates SEO keywords, canonical tool counts (29), and plugin manifest keyword alignment across `README.md`, `CLAUDE.md`, `ROADMAP.md`, `CONTRIBUTING.md`, `pyproject.toml`, and `integrations/*`.
 2. **`scripts/sync_plugin_version.py --check`** — verifies that `pyproject.toml [project].version` matches the version recorded in every plugin manifest, and that the OpenCode plugin's bundled `SKILL.md` mirrors the Claude Code source. Without `--check`, the script *writes* the synced state.
 
 Invoke locally:
@@ -191,7 +191,7 @@ docker/
   +-- README.md                  # Image stages, devices and CI workflows
 scripts/
   +-- run_docker_tests.py        # Builds a test image and shares the tests among containers
-  +-- check_docs_seo.py          # Documentation/SEO consistency checker (tool count, keywords, SKILL mirror)
+  +-- check_docs_seo.py          # Documentation/SEO consistency checker (tool count, keywords)
   +-- check_wheel.py             # Built-wheel gate: file list, version, platform, and description
   +-- check_uvx_listing.py       # Runs a built wheel through uvx and checks its tool listing
   +-- render_tool_surface.py     # Generates before/after MCP tool-surface grid (HTML, Markdown, JSON)
