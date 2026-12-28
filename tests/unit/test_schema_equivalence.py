@@ -1,4 +1,4 @@
-"""Release gate 4: the server accepts exactly what the published schemas accept.
+"""The server accepts exactly what the published schemas accept.
 
 The published side is judged by an independent validator (jsonschema, Draft
 2020-12), the server side by calling a real server. The corpus is

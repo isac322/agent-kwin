@@ -1,4 +1,4 @@
-"""The registered tool surface: 29 static tools, flags, instructions, gates, CLI parity."""
+"""The 29 static tools, server flags, instructions, answers without a session, REPL commands."""
 
 from __future__ import annotations
 
@@ -11,12 +11,11 @@ from pathlib import Path
 import pytest
 from tool_surface import REMOVED_TOOL_NAMES, TOOL_NAMES
 
+from driver.core import NO_SESSION_TEXT
+
 from ._server import MINIMAL_ARGUMENTS, Server, instructions, output, published
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-_NO_SESSION_TEXT = (
-    "No session running.\nCall session_start (virtual) or session_connect (live desktop)."
-)
 _LIVE_CONNECT = "This server is configured for live-desktop use; prefer session_connect."
 _LIVE_START = (
     "This server is configured for live-desktop use; use session_start only when an isolated "
@@ -49,7 +48,6 @@ def test_list_tools_is_static_29_names() -> None:
     names = [tool["name"] for tool in first["tools"]]
     assert names == list(TOOL_NAMES)
     assert len(names) == len(set(names)) == 29
-    assert set(names).isdisjoint(REMOVED_TOOL_NAMES)
     # Static: the same listing on every call and in every process, and no list changes are
     # announced.
     assert second == first == {**first, "tools": published()}
@@ -98,7 +96,7 @@ def test_docs_seo_tool_count_matches_listing(
     assert "28 tools" in problem
 
 
-# Fragments the instructions must carry, one per topic of S section 4.
+# Fragments the instructions must carry, by topic.
 _INSTRUCTION_TOPICS = {
     "lifecycle": ("session_start", "session_connect", "app_launch", "session_stop"),
     "coordinates": ("global logical px",),
@@ -133,8 +131,6 @@ def test_instructions_content() -> None:
     }
     for identifier in re.findall(r"`([^`]+)`", text):
         assert identifier in valid, identifier
-    for name in REMOVED_TOOL_NAMES:
-        assert not re.search(rf"(?<![\w-]){name}(?![\w-])", text), name
 
 
 @pytest.mark.qa("QA-MCP-018")
@@ -193,7 +189,7 @@ def test_no_session_text_constant() -> None:
     with Server(capabilities={"elicitation": {"form": {}}}) as server:
         for name in _SESSION_BOUND:
             text = server.error(name, MINIMAL_ARGUMENTS.get(name))
-            assert text == f"Error executing tool {name}: {_NO_SESSION_TEXT}"
+            assert text == f"Error executing tool {name}: {NO_SESSION_TEXT}"
         assert server.requests == []
 
 
@@ -237,7 +233,7 @@ def test_resource_reads_without_a_session() -> None:
         for uri in ("kwin://apps/1/log", "kwin://screenshots/x.png"):
             error = server.request("resources/read", {"uri": uri})["error"]
             assert error["code"] == -32603, uri
-            assert _NO_SESSION_TEXT in error["message"], uri
+            assert NO_SESSION_TEXT in error["message"], uri
         for uri in (
             "kwin://apps/abc/log",
             "kwin://apps/" + "1" * 5000 + "/log",

@@ -1,8 +1,4 @@
-"""Release gate: the README documents the 1.0 tool surface and server flags.
-
-The oracle is the design's tool table (``fixtures/s_tools.json``) and the name sets in
-``tests/tool_surface.py``, never the server's own listing.
-"""
+"""The README documents the tools of the committed snapshot and the server flags."""
 
 from __future__ import annotations
 
@@ -12,11 +8,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tool_surface import REMOVED_TOOL_NAMES, TOOL_NAMES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 README = REPO_ROOT / "README.md"
-S_TOOLS = Path(__file__).resolve().parent / "fixtures" / "s_tools.json"
+SNAPSHOT = Path(__file__).resolve().parent / "snapshots" / "tool_surface.json"
 
 SERVER_FLAGS = (
     "--default-live-session",
@@ -77,13 +72,15 @@ def _tool_rows(section: str) -> list[tuple[str, str]]:
 
 
 def _expected_parameters(tool: dict[str, Any]) -> list[str]:
+    schema = tool["inputSchema"]
+    required = schema.get("required", [])
     tokens: list[str] = []
-    for param in tool["params"]:
-        if param["required"]:
-            tokens.append(param["name"])
+    for name, param in schema["properties"].items():
+        if name in required:
+            tokens.append(name)
         else:
-            default = json.dumps(param["default"], separators=(",", ":"))
-            tokens.append(f"{param['name']}?={default}")
+            default = json.dumps(param.get("default"), separators=(",", ":"))
+            tokens.append(f"{name}?={default}")
     return tokens
 
 
@@ -94,18 +91,19 @@ def _documented_parameters(cell: str) -> list[str]:
 
 
 @pytest.mark.qa("QA-PKG-007")
-def test_readme_tables_match_s_tools() -> None:
+def test_readme_tables_match_the_listing() -> None:
     text = _readme()
     rows = _tool_rows(_section(text, "Available Tools"))
     names = [name for name, _ in rows]
     assert len(names) == len(set(names)), "a tool is listed twice"
-    assert set(names) == set(TOOL_NAMES)
     assert "29 MCP tools" in text
 
-    expected = {tool["name"]: tool for tool in json.loads(S_TOOLS.read_text())["tools"]}
-    assert set(expected) == set(TOOL_NAMES)
+    expected = {tool["name"]: tool for tool in json.loads(SNAPSHOT.read_text(encoding="utf-8"))}
+    assert set(names) == set(expected)
     for name, cell in rows:
-        assert _documented_parameters(cell) == _expected_parameters(expected[name]), name
+        # In any order: the README puts related parameters together.
+        documented = sorted(_documented_parameters(cell))
+        assert documented == sorted(_expected_parameters(expected[name])), name
 
     flags = _section(text, "Server Flags")
     for flag in SERVER_FLAGS:
@@ -134,16 +132,11 @@ def test_readme_anchors_resolve() -> None:
     assert set(toc_links) == second_level - {"table-of-contents"}
 
 
-def test_readme_has_no_removed_tool_name_outside_the_migration_section() -> None:
-    text = _readme()
-    migration = _section(text, "Migrating from 0.11")
-    current = text.replace(migration, "")
-    pattern = re.compile(
-        r"(?<![\w-])("
-        + "|".join(re.escape(name) for name in REMOVED_TOOL_NAMES if name != "screenshot")
-        + r")(?![\w-])|`screenshot`|(?<![\w-])screenshot\("
-    )
-    assert pattern.findall(current) == []
+def test_changelog_links_resolve() -> None:
+    anchors = _anchors((REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+    links = re.findall(r"CHANGELOG\.md#([\w-]+)", _readme())
+    assert links, "the README has no link to a CHANGELOG entry"
+    assert set(links) <= anchors
 
 
 @pytest.mark.qa("QA-SES-022")

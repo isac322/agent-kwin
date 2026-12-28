@@ -22,7 +22,6 @@ def server() -> Iterator[Server]:
 
 
 @pytest.mark.qa("QA-MCP-012")
-@pytest.mark.qa("QA-SURF-003")
 def test_name_icon_and_size_hints(server: Server) -> None:
     info = server.initialized["serverInfo"]
     assert info["name"] == "agent-kwin"

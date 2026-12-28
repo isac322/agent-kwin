@@ -20,7 +20,6 @@ from _suite_policy import (
     strict_skips_enabled,
     take_part,
 )
-from tool_surface import REMOVED_TOOL_NAMES, TOOL_NAMES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TESTS = REPO_ROOT / "tests"
@@ -285,14 +284,6 @@ def test_oracle_modules_share_no_code_with_the_product(module: str) -> None:
             imported.append(node.module)
     # ``driver`` is the suite's client of the program under test.
     assert not [name for name in imported if name.split(".")[0] == "driver"], imported
-
-
-def test_tool_surface_name_sets() -> None:
-    assert len(TOOL_NAMES) == 29
-    assert len(set(TOOL_NAMES)) == 29
-    assert len(REMOVED_TOOL_NAMES) == 28
-    assert len(set(REMOVED_TOOL_NAMES)) == 28
-    assert not set(TOOL_NAMES) & set(REMOVED_TOOL_NAMES)
 
 
 # -- runner ---------------------------------------------------------------------

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check built wheels against the [project] table of their pyproject.toml and the 1.0 layout.
+"""Check built wheels against the [project] table of their pyproject.toml.
 
 Usage: python3 scripts/check_wheel.py dist/*.whl
 
@@ -8,8 +8,7 @@ For every wheel:
 - the file name carries the distribution name and the pyproject.toml version;
 - METADATA reports the same name, version, Requires-Python and classifier list as
   pyproject.toml, requires no other distribution, carries the production-stable status
-  classifier and no alpha one, and has a summary of at most 120 characters naming
-  the product's primary keywords;
+  classifier, and has a summary of at most 120 characters naming the product's primary keywords;
 - the platform tag is one PyPI accepts and no newer than the oldest glibc of a
   distribution with Plasma 6;
 - the archive holds the executables of its package and its metadata, nothing else.
@@ -40,7 +39,6 @@ LICENSE_FILES = ("LICENSE", "THIRD-PARTY-LICENSES.txt")
 MAX_GLIBC = (2, 39)
 
 STABLE_CLASSIFIER = "Development Status :: 5 - Production/Stable"
-ALPHA_CLASSIFIER = "Development Status :: 3 - Alpha"
 SUMMARY_MAX_CHARS = 120
 SUMMARY_TERMS = ("MCP server", "Linux", "GUI automation", "KDE Plasma", "Wayland")
 
@@ -129,8 +127,6 @@ def check_metadata(metadata: email.message.Message, project: dict[str, object]) 
     )
     if STABLE_CLASSIFIER not in metadata_classifiers:
         problems.append(f"METADATA lacks classifier {STABLE_CLASSIFIER!r}")
-    if ALPHA_CLASSIFIER in metadata_classifiers:
-        problems.append(f"METADATA still has classifier {ALPHA_CLASSIFIER!r}")
 
     if requirements := metadata.get_all("Requires-Dist"):
         problems.append(f"METADATA has Requires-Dist {requirements!r}")

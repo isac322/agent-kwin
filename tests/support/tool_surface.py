@@ -1,15 +1,10 @@
-"""The kwin-mcp 1.0 tool-name contract, shared by the unit and end-to-end trees.
-
-Both sets are written out here instead of being read from the program so
-that a test comparing the server's ``tools/list`` against them is checking the
-server, not the server against itself.
-"""
+"""The names of the tools, written out so that tests can compare the program with them."""
 
 from __future__ import annotations
 
 from typing import Final
 
-# The 29 tools of the 1.0 surface, in the order of the design's tool table.
+# In the order of the listing.
 TOOL_NAMES: Final[tuple[str, ...]] = (
     "session_start",
     "session_connect",
@@ -42,8 +37,7 @@ TOOL_NAMES: Final[tuple[str, ...]] = (
     "wayland_list",
 )
 
-# Every tool name that 0.11 (35 tools) or PR #103 (virtual_desktops,
-# window_set_desktop) exposed and 1.0 does not keep: 35 + 2 - 9 kept = 28.
+# The names that 1.0 replaced. The program answers them with the replacement.
 REMOVED_TOOL_NAMES: Final[tuple[str, ...]] = (
     "accessibility_tree",
     "active_window",

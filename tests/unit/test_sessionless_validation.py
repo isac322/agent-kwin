@@ -102,7 +102,7 @@ def test_valid_last_n_lines_reach_the_session(server: Server, last_n_lines: int)
         ({"screen_width": True}, "screen_width\n"),
         *(
             ({"output_count": count}, "output_count\n")
-            for count in (0, -1, True, False, 1.5, "2", None, HUGE)
+            for count in (0, -1, True, False, 1.5, 2.0, "2", None, HUGE)
         ),
     ],
 )

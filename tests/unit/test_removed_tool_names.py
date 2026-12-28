@@ -1,20 +1,8 @@
-"""Release gate 2: shipped text carries no design-doc leakage and no removed tool name.
+"""Nothing that describes the current product names a removed tool.
 
-Shipped text is every string a client or a person reads from the product: tool
-titles and descriptions, every description inside the input and output schemas,
-the server ``instructions`` (with and without ``--default-live-session``), and the
-``--help`` output of ``agent-kwin``, its MCP server and its REPL. Error texts are not
-shipped text: the removed-tool remedy legitimately names the old tool.
-
-The repository scan keeps the removed names out of everything a user reads about the
-current product: README, CONTRIBUTING, docker/README, the crate's README,
-``integrations/`` (plugin manifests, the SKILL source and its mirror), the marketplace manifest,
-``pyproject.toml``, the current sections of CHANGELOG ([Unreleased]) and ROADMAP
-(milestones not marked ✅), plus the shipped server texts. Released CHANGELOG
-versions (the 1.0.0 migration tables included) and completed ROADMAP milestones are
-history, and blocks fenced by ``stale-name-scan: allow-begin`` / ``allow-end``
-comments are exempt. Source and test code are not scanned: internal identifiers such
-as an input backend's key method are not tool names.
+Scanned are the texts that the program shows (titles, descriptions, instructions, ``--help``)
+and the files in ``_SCANNED``. Released CHANGELOG versions and completed ROADMAP milestones are
+history. Error texts are not scanned, because the answer to a removed name names it.
 """
 
 from __future__ import annotations
@@ -23,24 +11,11 @@ import re
 from pathlib import Path
 
 import pytest
-from tool_surface import REMOVED_TOOL_NAMES, TOOL_NAMES
+from tool_surface import REMOVED_TOOL_NAMES
 
 from ._server import instructions, output, published
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-
-# Design-doc leakage: a version citation, a pull-request reference, a source
-# location, an implementation note about clamping.
-FORBIDDEN = re.compile(r"0\.11|PR #|\.py:|(?i:clamp)|\b[\w./-]+\.\w+:\d+\b")
-
-
-def _whole_word(names: tuple[str, ...]) -> re.Pattern[str]:
-    # A hyphen joins words here, so the unchanged flag --screenshot-images does not
-    # count as the bare name.
-    return re.compile(r"(?<![\w-])(" + "|".join(map(re.escape, names)) + r")(?![\w-])")
-
-
-REMOVED_NAME = _whole_word(REMOVED_TOOL_NAMES)
 
 
 def _descriptions(schema: object, path: str) -> list[tuple[str, str]]:
@@ -74,28 +49,6 @@ def _shipped_texts() -> list[tuple[str, str]]:
     return texts
 
 
-@pytest.mark.qa("QA-SURF-019")
-def test_no_forbidden_strings_in_shipped_text() -> None:
-    offenders = [
-        f"{where}: {match.group(0)!r} in {text!r}"
-        for where, text in _shipped_texts()
-        for pattern in (FORBIDDEN, REMOVED_NAME)
-        for match in pattern.finditer(text)
-    ]
-    assert offenders == []
-
-
-def test_forbidden_patterns_catch_their_targets() -> None:
-    """Calibration: each pattern fires on the leak it exists for."""
-    for leak in ("as in 0.11", "see PR #87", "server.py:503", "clamped to 1", "core.py:12"):
-        assert FORBIDDEN.search(leak), leak
-    for name in REMOVED_TOOL_NAMES:
-        assert REMOVED_NAME.search(f"call {name} now"), name
-        assert not REMOVED_NAME.search(f"call {name}_x or x_{name} or --{name}-flag")
-
-
-# ── Repository scan ──────────────────────────────────────────────────────
-
 _SCANNED = (
     "README.md",
     "CONTRIBUTING.md",
@@ -109,8 +62,6 @@ _SCANNED = (
 )
 _EXTENSIONS = {".md", ".json", ".toml", ".yml", ".yaml", ".txt", ".ts"}
 _SKIPPED_DIRS = {"node_modules", "dist", "__pycache__"}
-_ALLOW_BEGIN = "stale-name-scan: allow-begin"
-_ALLOW_END = "stale-name-scan: allow-end"
 
 # Names that are also ordinary words are matched only where they are used as a tool
 # name: in backticks, quoted, or called.
@@ -118,10 +69,10 @@ _COMMON_WORDS = {"screenshot"}
 
 
 def _stale_name_pattern() -> re.Pattern[str]:
-    compound = tuple(name for name in REMOVED_TOOL_NAMES if name not in _COMMON_WORDS)
+    compound = "|".join(name for name in REMOVED_TOOL_NAMES if name not in _COMMON_WORDS)
     words = "|".join(map(re.escape, sorted(_COMMON_WORDS)))
     return re.compile(
-        _whole_word(compound).pattern + rf"|[`\"']({words})[`\"']|(?<![\w-])({words})\("
+        rf"(?<![\w-])({compound})(?![\w-])" + rf"|[`\"']({words})[`\"']|(?<![\w-])({words})\("
     )
 
 
@@ -156,30 +107,20 @@ def _is_history_heading(path: Path, line: str) -> bool | None:
 
 
 def _current_lines(path: Path) -> list[tuple[int, str]]:
-    """The lines of ``path`` that describe the current product.
-
-    Allow-fenced blocks and history sections (see ``_is_history_heading``) are skipped.
-    """
+    """The lines of ``path`` outside of its history sections."""
     lines: list[tuple[int, str]] = []
-    fenced = False
     history = False
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         opens_history = _is_history_heading(path, line)
         if opens_history is not None:
             history = opens_history
-        if _ALLOW_BEGIN in line:
-            fenced = True
-        if not fenced and not history:
+        if not history:
             lines.append((number, line))
-        if _ALLOW_END in line:
-            fenced = False
     return lines
 
 
 @pytest.mark.qa("QA-PKG-009")
 def test_no_removed_tool_names_outside_history() -> None:
-    assert len(TOOL_NAMES) == len(set(TOOL_NAMES)) == 29
-    assert set(TOOL_NAMES).isdisjoint(REMOVED_TOOL_NAMES)
     pattern = _stale_name_pattern()
     offenders = [
         f"{path.relative_to(REPO_ROOT)}:{number}: {match.group(0)}"

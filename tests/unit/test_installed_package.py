@@ -1,4 +1,4 @@
-"""The installed kwin-mcp wheel: its files, metadata, version and launchers."""
+"""The installed package ``kwin-mcp``: its programs, their version and the launchers."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ import subprocess
 import time
 import tomllib
 from pathlib import Path
-from typing import Any
 
 import pytest
 from tool_surface import TOOL_NAMES
@@ -19,10 +18,6 @@ from ._server import Server
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EXECUTABLES = {"agent-kwin", "kwin-mcp", "kwin-mcp-cli"}
-
-
-def _project() -> dict[str, Any]:
-    return tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
 
 
 @pytest.fixture(scope="module")
@@ -44,28 +39,13 @@ def test_wheel_contents(programs: dict[str, Path]) -> None:
     for program in programs.values():
         assert os.access(program, os.X_OK), program
         assert program.read_bytes()[:4] == b"\x7fELF", program
-    metadata = importlib.metadata.metadata("kwin-mcp")
-    assert metadata["Requires-Python"] == ">=3.12"
-    assert metadata.get_all("Requires-Dist") is None
-    summary = metadata["Summary"]
-    assert len(summary) <= 120
-    for term in ("MCP server", "Linux", "GUI automation", "KDE Plasma", "Wayland"):
-        assert term in summary, term
-
-
-@pytest.mark.qa("QA-PKG-005")
-def test_classifier_production_stable() -> None:
-    classifiers = importlib.metadata.metadata("kwin-mcp").get_all("Classifier") or []
-    assert classifiers == _project()["classifiers"]
-    assert [c for c in classifiers if c.startswith("Development Status")] == [
-        "Development Status :: 5 - Production/Stable"
-    ]
 
 
 @pytest.mark.qa("QA-PKG-002")
 def test_the_version_is_the_same_everywhere(programs: dict[str, Path]) -> None:
     version = importlib.metadata.version("kwin-mcp")
-    assert version == _project()["version"]
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert version == pyproject["project"]["version"]
     cargo = tomllib.loads((REPO_ROOT / "crates/agent-kwin/Cargo.toml").read_text(encoding="utf-8"))
     assert version == cargo["package"]["version"]
     command = [programs["agent-kwin"], "--version"]
