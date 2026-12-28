@@ -7,8 +7,9 @@ Usage: ``python3 scripts/check_uvx_listing.py WHEEL``
 
 Runs the wheel the way users run kwin-mcp (``uvx``), speaks plain newline-delimited
 JSON-RPC on its stdio, and checks the ``tools/list`` answer: exactly the 29 tool
-names of ``tests/support/tool_surface.py``. Standard library only; exits 1 with the
-difference when the check fails.
+names of ``tests/support/tool_surface.py``, and a listing that costs a model no more than
+the token budget (characters / 4). Standard library only; exits 1 with the reasons when a
+check fails.
 """
 
 from __future__ import annotations
@@ -21,6 +22,9 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TOOL_SURFACE = REPO_ROOT / "tests" / "support" / "tool_surface.py"
+BUDGET_TOKENS = 9_510
+# The keys a client passes to the model.
+MODEL_VISIBLE_KEYS = ("name", "title", "description", "inputSchema", "annotations")
 PROTOCOL_VERSION = "2025-11-25"
 TIMEOUT_S = 300.0
 
@@ -30,6 +34,8 @@ def _tool_names() -> tuple[str, ...]:
     tree = ast.parse(TOOL_SURFACE.read_text(encoding="utf-8"))
     for node in tree.body:
         target = node.target if isinstance(node, ast.AnnAssign) else None
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
         if isinstance(target, ast.Name) and target.id == "TOOL_NAMES" and node.value:
             names = ast.literal_eval(node.value)
             return tuple(str(name) for name in names)
@@ -87,6 +93,12 @@ def _listing(wheel: Path) -> list[dict[str, object]]:
             process.kill()
 
 
+def _tokens(tools: list[dict[str, object]]) -> int:
+    view = [{key: tool[key] for key in MODEL_VISIBLE_KEYS if key in tool} for tool in tools]
+    text = json.dumps({"tools": view}, separators=(",", ":"), ensure_ascii=False)
+    return round(len(text) / 4)
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 1:
         print(__doc__, file=sys.stderr)
@@ -95,14 +107,21 @@ def main(argv: list[str]) -> int:
     if not wheel.is_file():
         print(f"no such wheel: {wheel}", file=sys.stderr)
         return 2
-    names = tuple(str(tool["name"]) for tool in _listing(wheel))
+    tools = _listing(wheel)
+    problems: list[str] = []
+    names = tuple(str(tool["name"]) for tool in tools)
     expected = _tool_names()
     if sorted(names) != sorted(expected) or len(names) != len(expected):
         missing = sorted(set(expected) - set(names))
         extra = sorted(set(names) - set(expected))
-        print(f"tool names differ: missing {missing}, unexpected {extra}", file=sys.stderr)
+        problems.append(f"tool names differ: missing {missing}, unexpected {extra}")
+    tokens = _tokens(tools)
+    if tokens > BUDGET_TOKENS:
+        problems.append(f"listing is {tokens} tokens, over the {BUDGET_TOKENS} budget")
+    if problems:
+        print("\n".join(problems), file=sys.stderr)
         return 1
-    print(f"OK: uvx {wheel.name} serves {len(names)} tools")
+    print(f"OK: uvx {wheel.name} serves {len(names)} tools in {tokens} tokens")
     return 0
 
 

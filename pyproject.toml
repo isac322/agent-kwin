@@ -101,7 +101,7 @@ markers = [
     "slow: waits long for a real timeout; runs nightly, not on pull requests",
 ]
 # pytest-timeout: a hung test fails alone and the junit output survives.
-# Slow tests raise their own limit with @pytest.mark.timeout(600).
+# A test that needs longer sets its own limit with @pytest.mark.timeout.
 timeout = 120
 
 [tool.ruff]
