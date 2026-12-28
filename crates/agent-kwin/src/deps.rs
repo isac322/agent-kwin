@@ -43,3 +43,21 @@ pub fn missing(name: &str) -> Error {
 pub fn require(name: &str) -> Result<PathBuf> {
     find(name).ok_or_else(|| missing(name))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_program_names_its_package() {
+        assert_eq!(
+            require("kwin_wayland-no-such").unwrap_err().to_string(),
+            "kwin_wayland-no-such not found."
+        );
+        assert_eq!(
+            missing("Xwayland").to_string(),
+            "Xwayland not found. Install Xwayland (e.g. 'sudo pacman -S xorg-xwayland' or \
+             'sudo apt install xwayland')."
+        );
+    }
+}
