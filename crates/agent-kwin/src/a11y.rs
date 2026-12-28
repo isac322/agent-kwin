@@ -2674,6 +2674,9 @@ mod tests {
         states: Vec<&'static str>,
         actions: Vec<&'static str>,
         extents: Option<(i32, i32, i32, i32)>,
+        text: String,
+        /// The current and the maximum value.
+        value: Option<(f64, f64)>,
         /// The method or property that answers with an error.
         broken: Option<&'static str>,
         children: Vec<FakeNode>,
@@ -2688,6 +2691,8 @@ mod tests {
             states: vec!["enabled", "visible"],
             actions: Vec::new(),
             extents: None,
+            text: String::new(),
+            value: None,
             broken: None,
             children,
         }
@@ -2708,6 +2713,8 @@ mod tests {
         calls: usize,
         dispatched: Vec<(String, String)>,
         refuse_actions: bool,
+        /// Actions run, but their calls get no reply.
+        actions_hang: bool,
         /// A client asked for the bus address, so removals are announced.
         announces: bool,
         /// Removed from the tree but, like GTK 3's, still answering.
@@ -2830,9 +2837,19 @@ mod tests {
                 let mut interfaces = vec![ACCESSIBLE];
                 interfaces.extend((!node.actions.is_empty()).then_some(ACTION));
                 interfaces.extend(node.extents.map(|_| COMPONENT));
+                interfaces.extend((!node.text.is_empty()).then_some(TEXT));
+                interfaces.extend(node.value.map(|_| VALUE));
                 reply.build(&interfaces)
             }
             "GetExtents" => reply.build(&(node.extents.expect("has extents"),)),
+            "CharacterCount" => reply.build(&Variant::from(node.text.chars().count() as i32)),
+            "GetText" => {
+                let (start, end) = body.deserialize::<(i32, i32)>()?;
+                let characters = node.text.chars().skip(start as usize);
+                reply.build(&characters.take((end - start) as usize).collect::<String>())
+            }
+            "CurrentValue" => reply.build(&Variant::from(node.value.expect("has a value").0)),
+            "MaximumValue" => reply.build(&Variant::from(node.value.expect("has a value").1)),
             "GetName" => reply.build(&node.actions[body.deserialize::<i32>()? as usize]),
             "DoAction" => {
                 let action = node.actions[body.deserialize::<i32>()? as usize];
@@ -2864,6 +2881,11 @@ mod tests {
                             continue;
                         }
                         let reply = answer(&mut desktop, &message)?;
+                        let is_action =
+                            message.header().member().is_some_and(|name| name == "DoAction");
+                        if desktop.actions_hang && is_action {
+                            continue;
+                        }
                         let removed = std::mem::take(&mut desktop.unannounced);
                         let first =
                             message.header().destination().is_some_and(|to| to == APP_NAMES[0]);
@@ -2925,6 +2947,13 @@ mod tests {
             desktop.unannounced.push(id);
             desktop.destroyed.push(node);
             id
+        }
+
+        /// Close the connection to the bus, which itself lives on.
+        fn close_connection(&self) {
+            let bus = &self.a11y.worker.as_ref().expect("connected").bus;
+            let connection = bus.connection().clone();
+            bus.block_on(TIMEOUT, async { Ok(connection.close().await?) }).expect("close");
         }
 
         fn read(&mut self, fields: Value, max_depth: i64) -> Reading {
@@ -3376,6 +3405,23 @@ mod tests {
     }
 
     #[test]
+    fn a_silent_new_application_does_not_outlast_the_wait() {
+        let mut fixture = Fixture::new(vec![kcalc(vec![button("Seven", &["Press"])])]);
+        fixture.a11y.startup_time = TIMEOUT;
+        fixture.desktop().answers_left = Some(0);
+        let locator = locator(json!({"app": "kcalc"}));
+        let (reading, satisfied, elapsed) = fixture
+            .a11y
+            .wait(&fixture.env, &locator, 15, WaitUntil::Present, 1000, 10)
+            .expect("wait");
+        assert!(!satisfied);
+        assert!((1000..5000).contains(&elapsed), "{elapsed}");
+        // Never named, it may be the application meant.
+        let [unanswered] = &reading.unanswered[..] else { panic!("{:?}", reading.unanswered) };
+        assert_eq!((&unanswered.app, unanswered.in_scope), (&None, true));
+    }
+
+    #[test]
     fn a_late_first_answer_does_not_double_the_wait() {
         let mut fixture = Fixture::new(vec![kcalc(Vec::new())]);
         fixture.a11y.startup_time = TIMEOUT;
@@ -3414,6 +3460,114 @@ mod tests {
         assert!(error.ends_with(retried), "{error}");
         // Each attempt is a connection of its own.
         assert_eq!(fixture.a11y.generation, 2);
+    }
+
+    /// Every request takes this path, with a limit of 30 s and more.
+    #[test]
+    fn a_request_past_its_limit_leaves_its_connection() {
+        const LIMIT: Duration = Duration::from_millis(100);
+        let mut fixture = Fixture::new(vec![kcalc(vec![button("Seven", &["Press"])])]);
+        let old = fixture.query(json!({"query": "Seven"})).remove(0).r#ref;
+        let Fixture { a11y, env, .. } = &mut fixture;
+
+        let mut attempts = 0;
+        let retried = a11y.run(env, "query", true, LIMIT, &mut || {}, async |_, _| {
+            attempts += 1;
+            if attempts == 1 {
+                std::future::pending::<()>().await;
+            }
+            Ok(attempts)
+        });
+        assert_eq!(retried, Ok(2));
+        assert_eq!(
+            a11y.check_ref(&old),
+            Err(Error::runtime("Stale ref e1.1 (AT-SPI worker restarted); re-run element_query."))
+        );
+
+        for (retry, attempts, end) in [
+            (true, 2, ". Retried once but still failed — the AT-SPI2 bus may be unstable."),
+            (false, 1, ""),
+        ] {
+            let mut begun = 0;
+            let started = Instant::now();
+            let result = a11y.run(env, "wait", retry, LIMIT, &mut || {}, async |_, _| {
+                begun += 1;
+                std::future::pending::<std::result::Result<(), String>>().await
+            });
+            assert!(started.elapsed() >= LIMIT * attempts);
+            assert_eq!(begun, attempts);
+            assert_eq!(
+                result,
+                Err(Error::runtime(format!("AT-SPI2 query timed out after 0.1s (op=wait){end}")))
+            );
+        }
+        assert_eq!(fixture.query(json!({"query": "Seven"})).len(), 1);
+    }
+
+    #[test]
+    fn a_lost_connection_is_replaced_and_its_refs_are_stale() {
+        let buttons = ["Seven", "Eight"].map(|name| button(name, &["Press"])).into();
+        let mut fixture = Fixture::new(vec![kcalc(buttons)]);
+        let seven = fixture.query(json!({"query": "Seven"})).remove(0).r#ref;
+        fixture.close_connection();
+
+        // Only the generation tells the first refs of both tables apart.
+        let eight = fixture.query(json!({"query": "Eight"})).remove(0).r#ref;
+        assert_eq!((seven.as_str(), eight.as_str()), ("e1.1", "e2.1"));
+        let stale = "Stale ref e1.1 (AT-SPI worker restarted); re-run element_query.";
+        assert_eq!(fixture.refusal(json!(seven), &["Press"]), stale);
+        assert_eq!(fixture.resolve(&seven).expect_err("stale").to_string(), stale);
+        assert!(fixture.dispatched().is_empty());
+        fixture.act(json!(eight), &["Press"]).expect("acts");
+        assert_eq!(fixture.dispatched(), [("Eight".to_owned(), "Press".to_owned())]);
+    }
+
+    #[test]
+    fn an_action_is_never_repeated_when_the_connection_is_lost() {
+        let seven = json!({"query": "Seven"});
+        let may_have_run = "The action may still have run; check the UI before retrying.";
+
+        // Lost before the action was sent.
+        let mut fixture = Fixture::new(vec![kcalc(vec![button("Seven", &["Press"])])]);
+        fixture.query(seven.clone());
+        fixture.bus.stop();
+        let refusal = fixture.refusal(seven.clone(), &["Press"]);
+        assert!(refusal.starts_with("AT-SPI2 query failed: "), "{refusal}");
+        assert!(!refusal.contains(may_have_run), "{refusal}");
+        assert_eq!(fixture.a11y.generation, 1);
+
+        // Lost while the application had not answered it.
+        let mut fixture = Fixture::new(vec![kcalc(vec![button("Seven", &["Press"])])]);
+        fixture.desktop().actions_hang = true;
+        fixture.query(seven.clone());
+        let address = ElementAddress::Strict(StrictAddr { strict: locator(seven) });
+        let Fixture { bus, desktop, env, a11y } = &mut fixture;
+        let refusal = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while desktop.lock().expect("no panic").dispatched.is_empty() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                bus.stop();
+            });
+            a11y.invoke(env, &address, &["Press".to_owned()]).expect_err("lost").to_string()
+        });
+        assert!(refusal.starts_with("AT-SPI2 query failed: "), "{refusal}");
+        assert!(refusal.ends_with(&format!(". {may_have_run}")), "{refusal}");
+        assert_eq!((fixture.dispatched().len(), fixture.a11y.generation), (1, 1));
+    }
+
+    #[test]
+    fn a_new_accessibility_bus_gets_a_new_connection() {
+        let mut fixture = Fixture::new(vec![kcalc(vec![button("Seven", &["Press"])])]);
+        let other = Fixture::new(vec![node("kwrite", "application", Vec::new())]);
+        let old = fixture.query(json!({"query": "Seven"})).remove(0).r#ref;
+        fixture.env = other.env.clone();
+        let names: Vec<String> = fixture.query(json!({})).into_iter().map(|e| e.name).collect();
+        assert_eq!(names, ["kwrite"]);
+        assert_eq!(
+            fixture.refusal(json!(old), &["Press"]),
+            "Stale ref e1.1 (AT-SPI worker restarted); re-run element_query."
+        );
     }
 
     #[test]
@@ -3489,10 +3643,51 @@ mod tests {
         let mut fixture = Fixture::with_windows(vec![placed_kcalc()], windows);
         for fields in [json!({"query": "Seven"}), json!({"query": "Nine"}), json!({"app": "none"})]
         {
-            snapshots.store(0, Ordering::Relaxed);
-            fixture.wait(fields.clone(), WaitUntil::Present, 0);
-            assert_eq!(snapshots.load(Ordering::Relaxed), 2, "{fields}");
+            // Without time to wait, one poll is made.
+            for timeout_ms in [0, -5, -999_999] {
+                snapshots.store(0, Ordering::Relaxed);
+                fixture.wait(fields.clone(), WaitUntil::Present, timeout_ms);
+                assert_eq!(snapshots.load(Ordering::Relaxed), 2, "{fields} {timeout_ms}");
+            }
         }
+    }
+
+    #[test]
+    fn a_wait_pauses_between_its_polls() {
+        let snapshots = Arc::new(AtomicUsize::new(0));
+        let count = snapshots.clone();
+        let windows = Arc::new(move |_: &str| {
+            count.fetch_add(1, Ordering::Relaxed);
+            Some(Vec::new())
+        });
+        let mut fixture = Fixture::with_windows(Vec::new(), windows);
+        let locator = locator(json!({"query": "zzz"}));
+        // An interval below the shortest one is raised to it.
+        for (interval_ms, most_polls) in [(200, 4), (0, 26), (-53, 26)] {
+            snapshots.store(0, Ordering::Relaxed);
+            let (_, satisfied, elapsed) = fixture
+                .a11y
+                .wait(&fixture.env, &locator, 15, WaitUntil::Present, 500, interval_ms)
+                .expect("wait");
+            assert!(!satisfied && elapsed >= 500, "{elapsed}");
+            let polls = snapshots.load(Ordering::Relaxed) / 2;
+            assert!((2..=most_polls).contains(&polls), "{interval_ms}: {polls}");
+        }
+    }
+
+    #[test]
+    fn text_is_cut_and_values_are_read_with_their_maximum() {
+        let entry = |text: String| FakeNode { text, ..node("Entry", "text", Vec::new()) };
+        let limit = MAX_TEXT_CHARS as usize;
+        let scale = FakeNode { value: Some((30.0, 100.0)), ..node("Scale", "slider", Vec::new()) };
+        let children = vec![entry("é".repeat(limit)), entry("é".repeat(limit + 1)), scale];
+        let mut fixture = Fixture::new(vec![kcalc(children)]);
+        let found = fixture.query(json!({"app": "kcalc", "states": ["enabled"]}));
+        let [_, _, whole, cut, scale] = &found[..] else { panic!("{found:?}") };
+        assert_eq!(whole.text, "é".repeat(limit));
+        assert_eq!(cut.text, "é".repeat(limit) + "…");
+        assert_eq!((whole.value, whole.value_max), (None, None));
+        assert_eq!((scale.value, scale.value_max), (Some(30.0), Some(100.0)));
     }
 
     #[test]
@@ -3505,11 +3700,16 @@ mod tests {
             Some(if *count == 1 { Vec::new() } else { vec![kcalc_window()] })
         });
         let mut fixture = Fixture::with_windows(vec![placed_kcalc()], windows);
-        let (found, satisfied, _) =
-            fixture.wait(json!({"query": "Seven"}), WaitUntil::Present, 5000);
-        assert!(satisfied);
-        assert_eq!(found[0].rect, Some(Rect { x: 160, y: 140, width: 30, height: 40 }));
-        assert_eq!(found[0].unavailable, None);
+        // Sooner than the poll interval says.
+        let locator = locator(json!({"query": "Seven"}));
+        let (reading, satisfied, elapsed) = fixture
+            .a11y
+            .wait(&fixture.env, &locator, 15, WaitUntil::Present, 20_000, 20_000)
+            .expect("wait");
+        assert!(satisfied && (900..10_000).contains(&elapsed), "{elapsed}");
+        let found = &reading.elements[0];
+        assert_eq!(found.rect, Some(Rect { x: 160, y: 140, width: 30, height: 40 }));
+        assert_eq!(found.unavailable, None);
     }
 
     #[test]
@@ -3767,6 +3967,15 @@ mod tests {
         );
         assert!(table.resolve("e3.3").is_ok());
         assert!(table.resolve("e3.01").is_err(), "refs are compared as text");
+
+        let mut table = Accessibility::new().refs;
+        for _ in 0..4096 {
+            table.mint(ref_entry());
+        }
+        assert!(table.resolve("e0.1").is_ok());
+        table.mint(ref_entry());
+        assert!(table.resolve("e0.2").is_err());
+        assert!(table.resolve("e0.4097").is_ok());
     }
 
     // ── Actions ──────────────────────────────────────────────────────────
@@ -3877,6 +4086,13 @@ mod tests {
         fixture.edit(|button| button.broken = Some("DoAction"));
         let invoked = fixture.act(json!({"query": "Seven"}), &["Press"]).expect("was sent");
         assert_eq!(invoked.error.as_deref(), Some("atspi_error: injected failure (1)"));
+
+        // An action that opens a modal dialog is answered when the dialog closes.
+        let mut fixture = Fixture::new(vec![kcalc(vec![button("Open", &["Press"])])]);
+        fixture.desktop().actions_hang = true;
+        let invoked = fixture.act(json!({"query": "Open"}), &["Press"]).expect("was sent");
+        assert_eq!(invoked.error, Some(format!("atspi_error: {NO_REPLY} (1)")));
+        assert_eq!(fixture.dispatched().len(), 1);
     }
 
     /// Buttons merge or drop a press while they still show the last one (#218).
@@ -3940,14 +4156,18 @@ mod tests {
         let mut fixture = Fixture::new(vec![nested(64)]);
         let invoked = fixture.act(json!({"query": "Seven"}), &["press"]).expect("acts");
         assert_eq!(invoked.element.depth, 64);
-        fixture.desktop().apps = vec![nested(65)];
+        let mut deep = nested(65);
+        deep.name = "deep".to_owned();
+        fixture.desktop().apps = vec![deep, kcalc(vec![button("Seven", &["Press"])])];
         assert_eq!(
             fixture.refusal(json!({"query": "Seven"}), &["Press"]),
-            "Incomplete discovery in application 'kcalc': accessibility subtree deeper than 64 \
-             levels.\nSet app='kcalc' to scope the search."
+            "Incomplete discovery in application 'deep': accessibility subtree deeper than 64 \
+             levels.\nSet app='deep' to scope the search."
         );
         assert_eq!(fixture.dispatched().len(), 1);
         assert_eq!(fixture.query(json!({"query": "Seven"}))[0].depth, 65);
+        let scoped = fixture.act(json!({"query": "Seven", "app": "kcalc"}), &["Press"]);
+        assert_eq!(scoped.expect("acts").element.app, "kcalc");
     }
 
     #[test]
@@ -3957,8 +4177,15 @@ mod tests {
             ("Name", "element name"),
             ("Description", "element description"),
             ("ChildCount", "child count"),
+            ("GetChildAtIndex", "child"),
+            // Of an element that matches.
+            ("GetInterfaces", "action interface"),
+            ("NActions", "action count"),
+            ("GetName", "action name"),
         ] {
-            let mut other = node("Other", "label", Vec::new());
+            let of_action = what.starts_with("action");
+            let mut other = button(if of_action { "Seven" } else { "Other" }, &["Press"]);
+            other.children.push(node("", "label", Vec::new()));
             other.broken = Some(broken);
             let mut fixture = Fixture::new(vec![kcalc(vec![button("Seven", &["Press"]), other])]);
             assert_eq!(
@@ -3970,7 +4197,30 @@ mod tests {
                 )
             );
             assert!(fixture.dispatched().is_empty());
+            // A query skips what it cannot read, and its ref leads past the refusal.
+            let seven = fixture.query(json!({"query": "Seven"})).remove(0).r#ref;
+            fixture.act(json!(seven), &["Press"]).expect("acts");
         }
+    }
+
+    #[test]
+    fn an_application_without_a_readable_name_is_known_by_its_process() {
+        let mut fixture = Fixture::new(vec![kcalc(vec![button("Seven", &["Press"])])]);
+        fixture.desktop().apps[0].broken = Some("Name");
+        let process = std::fs::read_to_string("/proc/self/comm").expect("comm");
+        assert_eq!(
+            fixture.refusal(json!({"query": "Seven"}), &["Press"]),
+            format!(
+                "Incomplete discovery in application {}: could not read element name: \
+                 atspi_error: injected failure (1).\n\
+                 Find the element with element_query, then act on its ref.",
+                repr_str(process.trim())
+            )
+        );
+        // `app` does not compare that name.
+        let refusal = fixture.refusal(json!({"query": "Seven", "app": "kcalc"}), &["Press"]);
+        assert!(refusal.starts_with("No element matching query='Seven', app='kcalc'"), "{refusal}");
+        assert!(fixture.dispatched().is_empty());
     }
 
     // ── Window mapping ───────────────────────────────────────────────────
