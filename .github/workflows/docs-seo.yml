@@ -15,6 +15,10 @@ on:
       - ".claude-plugin/**"
       - "scripts/sync_plugin_version.py"
 
+concurrency:
+  group: docs-seo-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
   docs-seo-check:
     name: Documentation consistency check

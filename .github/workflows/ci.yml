@@ -6,6 +6,12 @@ on:
     tags: ["v*"]
   pull_request:
 
+# A new commit on a pull request cancels the run of the older one. Every other
+# run, such as a release, has a group of its own, so it is never cancelled.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   lint:
     runs-on: ubuntu-26.04
