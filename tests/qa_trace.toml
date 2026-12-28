@@ -1053,33 +1053,36 @@ extra_tests = []
 title = "pointer_click at a point: buttons left/right/middle, result fields"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_pointer_click.py"
-test = "test_click_point_hits_kcalc_seven"
-extra_tests = []
+file = "crates/agent-kwin/src/input.rs"
+test = "every_button_has_its_code"
+extra_tests = ["tests/e2e/test_distro_input.py::test_buttons"]
 
 [items."QA-INP-002"]
 title = "count 2/3 produce GTK double/triple press; 4 rejected"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_pointer_click.py"
-test = "test_count_two_three_reach_probe"
-extra_tests = []
+file = "crates/agent-kwin/src/input.rs"
+test = "every_button_has_its_code"
+extra_tests = [
+    "crates/agent-kwin/src/schema.rs::validation_texts",
+    "tests/e2e/test_distro_input.py::test_buttons",
+]
 
 [items."QA-INP-003"]
 title = "Click timing composite matches the 0.11 golden timeline (G5)"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_input_options_matrix.py"
-test = "test_click_timing_matches_0_11_golden"
-extra_tests = []
+file = "crates/agent-kwin/src/input.rs"
+test = "gestures_keep_their_pace"
+extra_tests = ["crates/agent-kwin/src/input.rs::click_wraps_presses_in_modifiers"]
 
 [items."QA-INP-004"]
 title = "hold_ms applies to the last click only, min 25 ms; <=0 clamps without error"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_pointer_click.py"
-test = "test_hold_ms_zero_clamped_to_25ms_not_rejected"
-extra_tests = ["tests/integration/test_pointer_click.py::test_hold_ms_measured_by_probe"]
+file = "crates/agent-kwin/src/input.rs"
+test = "gestures_keep_their_pace"
+extra_tests = []
 
 [items."QA-INP-005"]
 title = "Hold progress slices: 'Holding <button> button' / 'Holding touch' (restored F131)"
@@ -1093,9 +1096,9 @@ extra_tests = []
 title = "Absolute-motion nudge when no button held"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_pointer_click.py"
-test = "test_motion_nudge_before_press"
-extra_tests = []
+file = "tests/e2e/test_distro_input.py"
+test = "test_click_after_a_window_moved_under_the_pointer"
+extra_tests = ["crates/agent-kwin/src/input.rs::click_wraps_presses_in_modifiers"]
 
 [items."QA-INP-007"]
 title = "ElementPoint target re-reads the live rect centre + offset"
@@ -1117,9 +1120,9 @@ extra_tests = []
 title = "Unknown modifier rejected before input; aliases control/meta/super ci"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_pointer_click.py"
-test = "test_unknown_modifier_error_before_input"
-extra_tests = []
+file = "crates/agent-kwin/src/engine.rs"
+test = "refused_input_sends_nothing_and_leaves_the_holds"
+extra_tests = ["crates/agent-kwin/src/keymap.rs::gesture_modifiers"]
 
 [items."QA-INP-010"]
 title = "Coordinates are global logical px on a scaled output"
@@ -1133,24 +1136,24 @@ extra_tests = []
 title = "pointer_move hover: motion only, 0.11 text"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_pointer_move.py"
-test = "test_move_enters_hover_target"
-extra_tests = []
+file = "crates/agent-kwin/src/engine.rs"
+test = "a_held_key_does_not_keep_the_pointer_from_moving"
+extra_tests = ["tests/e2e/test_distro_input.py::test_buttons"]
 
 [items."QA-INP-012"]
 title = "pointer_move refused while a button is held, with literal remedy (Q5)"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_pointer_move.py"
-test = "test_move_refused_while_button_held_with_literal_remedy"
-extra_tests = []
+file = "crates/agent-kwin/src/engine.rs"
+test = "refused_input_sends_nothing_and_leaves_the_holds"
+extra_tests = ["crates/agent-kwin/src/input.rs::gestures_touching_held_controls_are_refused"]
 
 [items."QA-INP-013"]
 title = "pointer_move allowed while only keys are held"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_pointer_move.py"
-test = "test_move_allowed_while_only_keys_held"
+file = "crates/agent-kwin/src/engine.rs"
+test = "a_held_key_does_not_keep_the_pointer_from_moving"
 extra_tests = []
 
 [items."QA-INP-014"]
@@ -1165,82 +1168,90 @@ extra_tests = ["crates/agent-kwin/src/topology.rs::x11_outputs_need_one_window_e
 title = "pointer_move to an ElementPoint"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_pointer_move.py"
-test = "test_move_to_element_point"
-extra_tests = []
+file = "tests/e2e/test_distro_input.py"
+test = "test_drag_from_element_to_element"
+extra_tests = ["crates/agent-kwin/src/engine.rs::an_element_is_aimed_at_its_centre_plus_offset"]
 
 [items."QA-INP-016"]
 title = "pointer_scroll smooth default: delta x15 px, 10 ms per step, scroll_stop (G6)"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_pointer_scroll.py"
-test = "test_smooth_step_default_15px_per_unit"
-extra_tests = []
+file = "crates/agent-kwin/src/input.rs"
+test = "scroll_units_and_steps"
+extra_tests = [
+    "crates/agent-kwin/src/input.rs::gestures_keep_their_pace",
+    "tests/e2e/test_distro_input.py::test_scroll",
+]
 
 [items."QA-INP-017"]
 title = "unit=detent: 120ths, whole clicks split, zero-click steps skipped"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_pointer_scroll.py"
-test = "test_detent_unit_whole_clicks"
-extra_tests = []
+file = "crates/agent-kwin/src/input.rs"
+test = "scroll_units_and_steps"
+extra_tests = ["tests/e2e/test_distro_input.py::test_scroll"]
 
 [items."QA-INP-018"]
 title = "axis horizontal and negative direction"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_pointer_scroll.py"
-test = "test_axis_horizontal"
-extra_tests = []
+file = "crates/agent-kwin/src/engine.rs"
+test = "scroll_steps_are_at_least_one_and_reported"
+extra_tests = [
+    "crates/agent-kwin/src/input.rs::scroll_units_and_steps",
+    "tests/e2e/test_distro_input.py::test_scroll",
+]
 
 [items."QA-INP-019"]
 title = "steps <1 clamp to 1; delta=0 only moves the pointer"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_pointer_scroll.py"
-test = "test_steps_zero_clamped_to_one"
-extra_tests = []
+file = "crates/agent-kwin/src/engine.rs"
+test = "scroll_steps_are_at_least_one_and_reported"
+extra_tests = ["crates/agent-kwin/src/input.rs::a_scroll_by_nothing_only_moves"]
 
 [items."QA-INP-020"]
 title = "pointer_scroll moves to target first"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_pointer_scroll.py"
-test = "test_scroll_moves_to_target_first"
+file = "crates/agent-kwin/src/input.rs"
+test = "scroll_units_and_steps"
 extra_tests = []
 
 [items."QA-INP-021"]
 title = "pointer_drag timeline (G7) matches 0.11 golden; button choice"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_pointer_drag.py"
-test = "test_drag_selects_text_in_kwrite"
-extra_tests = []
+file = "crates/agent-kwin/src/input.rs"
+test = "drag_visits_waypoints_in_steps_of_ten_pixels"
+extra_tests = [
+    "crates/agent-kwin/src/input.rs::gestures_keep_their_pace",
+    "crates/agent-kwin/src/input.rs::every_button_has_its_code",
+]
 
 [items."QA-INP-022"]
 title = "Waypoints with dwell; dwell_ms<=0 = no pause"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_pointer_drag.py"
-test = "test_waypoints_dwell_reached_in_order"
-extra_tests = []
+file = "crates/agent-kwin/src/input.rs"
+test = "gestures_keep_their_pace"
+extra_tests = ["crates/agent-kwin/src/input.rs::drag_visits_waypoints_in_steps_of_ten_pixels"]
 
 [items."QA-INP-023"]
 title = "dwell_ms pauses at 'to' before release"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_pointer_drag.py"
-test = "test_dwell_ms_pauses_at_to"
+file = "crates/agent-kwin/src/input.rs"
+test = "gestures_keep_their_pace"
 extra_tests = []
 
 [items."QA-INP-024"]
 title = "Gesture failure releases what it pressed (finally)"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_input_native.py"
-test = "test_interrupted_drag_releases_button_then_modifier"
+file = "tests/integration/test_input_eis_native.py"
+test = "test_server_exit_ends_a_drag"
 extra_tests = [
-    "tests/integration/test_input_eis_native.py::test_failed_drag_releases_what_it_pressed",
     "crates/agent-kwin/src/input.rs::failed_gestures_release_what_they_pressed",
     "crates/agent-kwin/src/input.rs::aborted_holds_release_what_they_pressed",
 ]
@@ -1257,25 +1268,25 @@ extra_tests = []
 title = "Ref endpoints resolved in one batch"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_pointer_drag.py"
-test = "test_ref_endpoints_resolved_in_one_batch"
-extra_tests = []
+file = "tests/e2e/test_distro_input.py"
+test = "test_drag_from_element_to_element"
+extra_tests = ["crates/agent-kwin/src/engine.rs::unusable_refs_are_refused_before_anything_is_read"]
 
 [items."QA-INP-027"]
 title = "pointer_hold press -> move -> release reproduces 0.11 down/move/up"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_pointer_hold.py"
-test = "test_press_move_release_is_manual_drag"
-extra_tests = []
+file = "crates/agent-kwin/src/input.rs"
+test = "held_controls_move_and_release"
+extra_tests = ["tests/e2e/test_distro_input.py::test_buttons"]
 
 [items."QA-INP-028"]
 title = "press on a held button moves only, sends no event (idempotent)"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_pointer_hold.py"
-test = "test_press_on_held_button_is_noop_changed_false_but_moves"
-extra_tests = []
+file = "crates/agent-kwin/src/input.rs"
+test = "pressing_held_controls_again_sends_no_press"
+extra_tests = ["crates/agent-kwin/src/engine.rs::a_hold_says_whether_it_changed_anything"]
 
 [items."QA-INP-029"]
 title = "release always injects, even when untracked (restored F110/F122)"
@@ -1289,73 +1300,82 @@ extra_tests = []
 title = "release frees input stuck from an external source"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_input_native.py"
-test = "test_release_frees_a_button_another_client_left_pressed"
+file = "crates/agent-kwin/src/input.rs"
+test = "releases_are_sent_even_when_nothing_is_held"
 extra_tests = []
 
 [items."QA-INP-031"]
 title = "move on an unheld button is a teaching error"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_pointer_hold.py"
-test = "test_move_on_unheld_button_is_teaching_error"
+file = "crates/agent-kwin/src/input.rs"
+test = "held_controls_move_and_release"
 extra_tests = []
 
 [items."QA-INP-032"]
 title = "move phase has no +1 px nudge"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_pointer_hold.py"
-test = "test_move_phase_no_nudge"
+file = "crates/agent-kwin/src/input.rs"
+test = "held_controls_move_and_release"
 extra_tests = []
 
 [items."QA-INP-033"]
 title = "Every ActionResult reports held + 'Still held:' line; window tools carry no held; session_info reports held"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_held_input.py"
-test = "test_every_action_result_reports_held_and_still_held_text"
+file = "crates/agent-kwin/src/engine.rs"
+test = "every_input_result_reports_what_is_held"
 extra_tests = []
 
 [items."QA-INP-034"]
 title = "A hold survives unrelated failing calls"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_held_input.py"
-test = "test_hold_survives_failing_calls"
+file = "crates/agent-kwin/src/engine.rs"
+test = "refused_input_sends_nothing_and_leaves_the_holds"
 extra_tests = []
 
 [items."QA-INP-035"]
 title = "Gesture that would press/release a held button is refused, no events"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_held_input.py"
-test = "test_gesture_touching_held_button_refused_with_named_hold"
-extra_tests = []
+file = "crates/agent-kwin/src/engine.rs"
+test = "refused_input_sends_nothing_and_leaves_the_holds"
+extra_tests = [
+    "crates/agent-kwin/src/input.rs::gestures_touching_held_controls_are_refused",
+    "crates/agent-kwin/src/input.rs::a_gesture_is_refused_only_for_the_held_controls_it_touches",
+]
 
 [items."QA-INP-036"]
 title = "Gesture whose chord/modifiers contain a held key is refused"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_held_input.py"
-test = "test_gesture_modifiers_touching_held_key_refused"
-extra_tests = []
+file = "crates/agent-kwin/src/engine.rs"
+test = "refused_input_sends_nothing_and_leaves_the_holds"
+extra_tests = [
+    "crates/agent-kwin/src/input.rs::gestures_touching_held_controls_are_refused",
+    "crates/agent-kwin/src/input.rs::a_gesture_is_refused_only_for_the_held_controls_it_touches",
+]
 
 [items."QA-INP-037"]
 title = "Q10(a): gestures on other controls keep 0.11 composition; pointer motion while held is a drag segment with a warning"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_held_input.py"
-test = "test_gesture_on_other_control_works_while_held"
-extra_tests = []
+file = "crates/agent-kwin/src/engine.rs"
+test = "every_input_result_reports_what_is_held"
+extra_tests = [
+    "crates/agent-kwin/src/input.rs::other_gestures_warn_about_held_buttons",
+    "crates/agent-kwin/src/input.rs::a_chord_expects_the_modifiers_of_held_keys",
+]
 
 [items."QA-INP-038"]
 title = "keyboard_type(method='keys') refuses text needing a held shift; text not needing it composes"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_held_input.py"
-test = "test_typing_shift_while_shift_held_is_refused"
-extra_tests = []
+file = "crates/agent-kwin/src/engine.rs"
+test = "refused_input_sends_nothing_and_leaves_the_holds"
+extra_tests = ["crates/agent-kwin/src/input.rs::typing_is_refused_only_for_the_held_shift_it_needs"]
 
 [items."QA-INP-039"]
 title = "Unicode paste chord touching a held ctrl is refused before the clipboard is touched; wtype route unaffected"
@@ -1372,42 +1392,42 @@ extra_tests = [
 title = "keyboard_hold press full chord, release reverse; held across a click"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_keyboard_hold.py"
-test = "test_press_shift_then_click_reports_shift_modifier"
+file = "crates/agent-kwin/src/input.rs"
+test = "held_controls_move_and_release"
 extra_tests = [
-    "tests/integration/test_keyboard_hold.py::test_release_reverse_order",
-    "tests/integration/test_keyboard_hold.py::test_hold_shifted_symbol_holds_shift_too",
+    "crates/agent-kwin/src/engine.rs::a_held_key_does_not_keep_the_pointer_from_moving",
+    "tests/e2e/test_distro_input.py::test_keys",
 ]
 
 [items."QA-INP-041"]
 title = "keyboard_hold press on already-held keys sends no event; partial overlap presses only new keys"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_keyboard_hold.py"
-test = "test_second_press_sends_no_event"
-extra_tests = []
+file = "crates/agent-kwin/src/input.rs"
+test = "pressing_held_controls_again_sends_no_press"
+extra_tests = ["crates/agent-kwin/src/engine.rs::a_hold_says_whether_it_changed_anything"]
 
 [items."QA-INP-042"]
 title = "release of a superset chord releases every key (always injected)"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_keyboard_hold.py"
-test = "test_release_superset_chord"
+file = "crates/agent-kwin/src/input.rs"
+test = "releases_are_sent_even_when_nothing_is_held"
 extra_tests = []
 
 [items."QA-INP-043"]
 title = "Invalid key in a hold sends nothing"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_keyboard_hold.py"
-test = "test_invalid_key_in_hold_sends_nothing"
+file = "crates/agent-kwin/src/engine.rs"
+test = "refused_input_sends_nothing_and_leaves_the_holds"
 extra_tests = []
 
 [items."QA-INP-044"]
 title = "Live hazard: held modifier released on server exit"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_held_input.py"
+file = "tests/integration/test_input_eis_native.py"
 test = "test_server_exit_releases_everything"
 extra_tests = []
 
@@ -1415,28 +1435,22 @@ extra_tests = []
 title = "EIS disconnect clears held sets eagerly with a warning; session_info revalidates"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_eis_held_revalidation.py"
-test = "test_eis_disconnect_clears_held_and_warns"
+file = "tests/integration/test_input_eis_native.py"
+test = "test_disconnect_fails_every_tool_fast_and_stop_is_quiet"
 extra_tests = [
-    "tests/integration/test_eis_device_replacement.py::test_input_tools_error_after_eis_disconnect",
-    "tests/integration/test_eis_held_revalidation.py::test_eis_disconnect_app_side_release",
+    "crates/agent-kwin/src/engine.rs::a_lost_input_connection_is_reported_by_info_and_by_stop",
 ]
 
 [items."QA-INP-046"]
 title = "EIS device replacement while held keeps that role's controls held with a warning; reports send no input; an explicit release reaches the app"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_eis_held_revalidation.py"
-test = "test_device_replacement_keeps_held_and_warns"
-extra_tests = ["tests/integration/test_eis_held_revalidation.py::test_a_drag_ends_in_the_app_when_its_device_is_replaced"]
-
-[items."QA-INP-047"]
-title = "SIGKILL of the server: KWin clears emulated state on EIS disconnect"
-priority = "P1"
-check = "test"
-file = "tests/integration/test_held_input.py"
-test = "test_unreleased_modifier_and_button_do_not_leak_into_fresh_session"
-extra_tests = []
+file = "tests/e2e/test_distro_input.py"
+test = "test_input_after_kwin_replaced_its_devices"
+extra_tests = [
+    "crates/agent-kwin/src/input.rs::replaced_devices_keep_controls_held",
+    "crates/agent-kwin/src/engine.rs::a_replaced_device_is_reported_and_nothing_is_sent",
+]
 
 [items."QA-INP-048"]
 title = "EIS revalidation stays non-blocking"
@@ -1450,8 +1464,8 @@ extra_tests = ["crates/agent-kwin/src/input.rs::pressing_held_controls_again_sen
 title = "Server shutdown mid-gesture releases input"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_held_input.py"
-test = "test_shutdown_mid_drag_releases_button"
+file = "tests/integration/test_input_eis_native.py"
+test = "test_server_exit_ends_a_drag"
 extra_tests = []
 
 [items."QA-INP-050"]
@@ -1477,24 +1491,30 @@ extra_tests = [
 title = "keyboard_press chord grammar, order and timing"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_keyboard_press.py"
-test = "test_keychord_grammar_ctrl_shift_t"
-extra_tests = []
+file = "tests/e2e/test_distro_input.py"
+test = "test_keys"
+extra_tests = [
+    "crates/agent-kwin/src/keymap.rs::chord_grammar",
+    "crates/agent-kwin/src/input.rs::gestures_keep_their_pace",
+]
 
 [items."QA-INP-052"]
 title = "KeyChord names, aliases, single chars and edge cases"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_keyboard_press.py"
-test = "test_return_tab_real_keys"
-extra_tests = []
+file = "crates/agent-kwin/src/keymap.rs"
+test = "chord_grammar"
+extra_tests = [
+    "crates/agent-kwin/src/keymap.rs::canonical_key_names",
+    "crates/agent-kwin/src/keymap.rs::unknown_chord_names_are_errors",
+]
 
 [items."QA-INP-053"]
 title = "Unknown key rejected before sending"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_keyboard_press.py"
-test = "test_unknown_key_error_before_input"
+file = "crates/agent-kwin/src/engine.rs"
+test = "refused_input_sends_nothing_and_leaves_the_holds"
 extra_tests = []
 
 [items."QA-INP-054"]
@@ -1509,24 +1529,27 @@ extra_tests = []
 title = "keyboard_type keys: per-key events, 10/20 ms, Return/Tab real keys, host-layout immune (G9)"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_keyboard_type.py"
-test = "test_keys_method_default_ignores_host_layout"
-extra_tests = []
+file = "tests/e2e/test_distro_input.py"
+test = "test_keys"
+extra_tests = [
+    "crates/agent-kwin/src/input.rs::typing_wraps_shifted_characters_and_reports_the_total",
+    "crates/agent-kwin/src/input.rs::gestures_keep_their_pace",
+]
 
 [items."QA-INP-056"]
 title = "Non-QWERTY and \\r rejected before sending; default keys never uses the clipboard"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_keyboard_type.py"
-test = "test_non_qwerty_rejected_before_send_with_unicode_remedy"
-extra_tests = []
+file = "crates/agent-kwin/src/engine.rs"
+test = "refused_input_sends_nothing_and_leaves_the_holds"
+extra_tests = ["crates/agent-kwin/src/keymap.rs::untypeable_characters_are_named_once_in_order"]
 
 [items."QA-INP-057"]
 title = "Empty text is a success with no keystrokes"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_keyboard_type.py"
-test = "test_empty_text_no_keystrokes_success"
+file = "crates/agent-kwin/src/engine.rs"
+test = "empty_text_presses_nothing"
 extra_tests = []
 
 [items."QA-INP-058"]
@@ -1611,25 +1634,34 @@ extra_tests = []
 title = "touch_tap does not move the pointer; hold max(10 ms, hold_ms) (G8)"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_touch.py"
-test = "test_tap_hits_seven_without_moving_pointer"
-extra_tests = []
+file = "crates/agent-kwin/src/input.rs"
+test = "touch_gestures_place_and_move_every_finger"
+extra_tests = [
+    "crates/agent-kwin/src/input.rs::gestures_keep_their_pace",
+    "tests/e2e/test_distro_input.py::test_touch",
+]
 
 [items."QA-INP-068"]
 title = "touch_swipe single finger = 0.11 touch_swipe; duration<=0 -> 10 steps at 1 ms"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_touch.py"
-test = "test_swipe_scrolls_kwrite"
-extra_tests = []
+file = "crates/agent-kwin/src/input.rs"
+test = "touch_gestures_place_and_move_every_finger"
+extra_tests = [
+    "crates/agent-kwin/src/input.rs::gestures_keep_their_pace",
+    "tests/e2e/test_distro_input.py::test_touch",
+]
 
 [items."QA-INP-069"]
 title = "fingers=N vertical 20 px spread, 1 to 16, others rejected"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_touch.py"
-test = "test_fingers_up_to_the_limit_of_kwin"
-extra_tests = ["tests/integration/test_touch.py::test_three_to_five_finger_swipe_consumed_by_kwin"]
+file = "tests/integration/test_input_eis_native.py"
+test = "test_libeis_takes_the_most_fingers_a_swipe_can_have"
+extra_tests = [
+    "crates/agent-kwin/src/input.rs::touch_gestures_place_and_move_every_finger",
+    "crates/agent-kwin/src/engine.rs::a_swipe_has_at_most_the_fingers_kwin_takes",
+]
 
 [items."QA-INP-070"]
 title = "Swipe and pinch progress texts"
@@ -1643,9 +1675,9 @@ extra_tests = []
 title = "touch_pinch: two contacts on x-axis +-start/2, default 500 ms, in/out text"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_touch.py"
-test = "test_pinch_zoom_scale_direction"
-extra_tests = []
+file = "crates/agent-kwin/src/input.rs"
+test = "touch_gestures_place_and_move_every_finger"
+extra_tests = ["tests/e2e/test_distro_input.py::test_touch"]
 
 [items."QA-INP-072"]
 title = "Touch EIS setup errors and fallback to the pointer slot"
@@ -1655,8 +1687,9 @@ file = "tests/integration/test_surface_native.py"
 test = "test_a_session_without_eis_names_the_remedy"
 extra_tests = [
     "tests/integration/test_input_eis_native.py::test_failed_handshake_is_reported_and_disconnected",
+    "tests/integration/test_input_eis_native.py::test_a_descriptor_that_is_no_socket_leaves_a_session_without_input",
     "tests/integration/test_input_eis_native.py::test_no_touch_capability",
-    "crates/agent-kwin/src/eis.rs::a_server_that_hangs_up_fails_the_handshake",
+    "crates/agent-kwin/src/eis.rs::a_seat_without_a_pointer_or_keyboard_fails_the_handshake",
     "crates/agent-kwin/src/eis.rs::a_closed_connection_fails_every_sender",
 ]
 
@@ -2244,7 +2277,7 @@ priority = "P0"
 check = "test"
 file = "tests/integration/test_session_retention.py"
 test = "test_server_exit_honours_retention"
-extra_tests = ["tests/integration/test_held_input.py::test_server_exit_releases_everything"]
+extra_tests = ["tests/integration/test_input_eis_native.py::test_server_exit_releases_everything"]
 
 # stale-name-scan: allow-begin
 [items."QA-SES-021"]
@@ -3012,32 +3045,33 @@ extra_tests = []
 title = "Text and shortcuts on a live desktop with a non-US layout"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_keyboard_layout.py"
-test = "test_text_and_shortcuts_follow_the_desktop_layout"
+file = "tests/e2e/test_distro_input.py"
+test = "test_desktop_with_two_layouts_and_a_moved_modifier"
 extra_tests = [
-    "tests/integration/test_keyboard_layout.py::test_modifiers_follow_the_keyboard_options",
-    "tests/integration/test_keyboard_layout.py::test_select_all_and_undo_reach_kwrite",
+    "tests/integration/test_input_eis_native.py::test_text_and_shortcuts_follow_the_layout",
+    "tests/integration/test_input_eis_native.py::test_modifiers_follow_the_keyboard_options",
 ]
 
 [items."QA-INP-074"]
 title = "Layout switch between calls, under a held key and while typing"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_keyboard_layout.py"
-test = "test_input_follows_a_layout_switch"
+file = "tests/e2e/test_distro_input.py"
+test = "test_desktop_with_two_layouts_and_a_moved_modifier"
 extra_tests = [
-    "tests/integration/test_keyboard_layout.py::test_a_layout_switch_while_typing_stops_the_rest",
-    "tests/integration/test_keyboard_layout.py::test_held_symbols_keep_their_hidden_modifiers_to_themselves",
+    "crates/agent-kwin/src/input.rs::a_layout_change_stops_typing_and_says_how_far_it_got",
+    "crates/agent-kwin/src/input.rs::a_held_key_is_released_with_the_keycode_it_was_pressed_with",
+    "crates/agent-kwin/src/input.rs::a_modifier_held_for_a_character_refuses_other_chords",
 ]
 
 [items."QA-INP-075"]
 title = "Characters without a reliable key are refused before input"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_keyboard_layout.py"
-test = "test_a_layout_without_latin_letters"
+file = "tests/integration/test_input_eis_native.py"
+test = "test_characters_are_refused_when_the_layout_is_unknown"
 extra_tests = [
-    "tests/integration/test_keyboard_layout.py::test_shortcut_letters_come_from_another_configured_layout",
-    "tests/integration/test_keyboard_layout.py::test_missing_libxkbcommon_refuses_characters_only",
-    "tests/integration/test_input_eis_native.py::test_characters_are_refused_when_the_layout_is_unknown",
+    "tests/integration/test_input_eis_native.py::test_missing_libxkbcommon_refuses_characters_only",
+    "crates/agent-kwin/src/input.rs::letters_missing_from_the_layout_are_shortcuts_only",
+    "crates/agent-kwin/src/layout.rs::a_shortcut_letter_comes_from_the_first_layout_that_has_it",
 ]

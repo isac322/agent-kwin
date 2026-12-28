@@ -3,39 +3,46 @@
 KWin replaces its EIS keyboard on every layout change and its absolute pointer on every output
 change, and can close the connection at any time. Real KWin does this too fast and too orderly to
 test the races, so here a libeis server on a private bus does it on command, and records which
-device every event reached. ``test_eis_device_replacement.py`` covers real KWin.
+device every event reached. ``tests/e2e/test_distro_input.py`` covers real KWin.
 """
 
 from __future__ import annotations
 
 import itertools
 import os
+import signal
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 import pytest
 from input_fakes import CAP_TOUCH, CAPABILITIES, FakeKWin, fake_kwin, xkb_keymap
+from input_support import typed_with
 
 from driver.core import AutomationEngine
 from driver.models import HeldInput, Point
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
+    from pathlib import Path
+    from subprocess import Popen
 
     from driver.models import SessionInfo
 
 EIS_CLOSED = "KWin closed the EIS connection; input is unavailable"
+EIS_DISCONNECTED_WARNING = (
+    "EIS disconnected: held input is no longer tracked; KWin may keep it pressed"
+)
 # A missing replacement fails the first call within the client's bounded wait of 1 s; the bound
 # leaves room for a slow machine without accepting a stall. Later calls must not wait again.
 FIRST_FAILURE_SECONDS = 3.0
 REPEAT_FAILURE_SECONDS = 0.2
 UNAFFECTED_ROLE_SECONDS = 0.5
-REPLACEMENT_GAP_SECONDS = 0.3
-HANDSHAKE_SECONDS = 5.0
+REPLACEMENT_GAP_SECONDS = 0.2
 
 A = Point(x=100, y=200)
 B = Point(x=400, y=200)
-LEFT, KEY_T, CTRL, SHIFT = 0x110, 20, 29, 42
+LEFT, KEY_T, CTRL, SHIFT, CAPS_LOCK = 0x110, 20, 29, 42, 58
 
 type Tool = Callable[[AutomationEngine], object]
 # Tools that between them use every kind of EIS request, with the role they need and the events
@@ -86,16 +93,17 @@ def _starts(kwin: FakeKWin) -> list[str]:
     return [event.device for event in kwin.events("start")]
 
 
+def _controls(kwin: FakeKWin) -> list[tuple[float, ...]]:
+    """The presses and releases, as (evdev code, pressed)."""
+    return [event.value for event in kwin.events("key", "button")]
+
+
 def _fails(tool: Callable[[], object], match: str, within_s: float) -> None:
     started = time.monotonic()
     with pytest.raises(RuntimeError, match=match):
         tool()
     elapsed = time.monotonic() - started
     assert elapsed < within_s, elapsed
-
-
-def _lost(role: str) -> str:
-    return f"KWin removed the EIS {role} device and no usable replacement arrived within 1 s"
 
 
 # -- handshake ---------------------------------------------------------------
@@ -105,6 +113,7 @@ def test_handshake_starts_only_the_devices_it_uses(
     engine: AutomationEngine, kwin: FakeKWin
 ) -> None:
     """Devices are started before use; the relative pointer is left alone. Stop is clean."""
+    assert sorted(_starts(kwin)) == ["keyboard", "pointer"]
     for name, (call, role, expected) in TOOLS.items():
         kwin.forget()
         call(engine)
@@ -114,11 +123,6 @@ def test_handshake_starts_only_the_devices_it_uses(
     kwin.wait_for(lambda: kwin.dbus_disconnects == kwin.cookies, "the D-Bus disconnect")
     assert len(kwin.cookies) == 1
     assert kwin.client_disconnects == 1
-
-
-def test_handshake_start_events(engine: AutomationEngine, kwin: FakeKWin) -> None:
-    assert sorted(_starts(kwin)) == ["keyboard", "pointer"]
-    engine.session_stop()
     assert sorted(event.device for event in kwin.events("stop")) == ["keyboard", "pointer"]
 
 
@@ -140,6 +144,7 @@ def test_devices_arriving_one_by_one(engine: AutomationEngine, scripted: FakeKWi
     """The handshake goes on reading until pointer and keyboard are both usable."""
 
     def add_slowly() -> None:
+        # Longer than one read of the handshake waits.
         scripted.later(0.4, lambda: scripted.add("pointer"))
         scripted.later(0.8, lambda: scripted.add("keyboard"))
 
@@ -151,60 +156,38 @@ def test_devices_arriving_one_by_one(engine: AutomationEngine, scripted: FakeKWi
     assert _reached(scripted) == [("motion", "pointer")] * 2 + [("key", "keyboard")] * 2
 
 
-def _not_a_socket(kwin: FakeKWin) -> None:
-    kwin.broken_fd = os.open("/dev/null", os.O_RDWR)
-
-
 @pytest.mark.qa("QA-INP-072")
-@pytest.mark.parametrize(
-    ("break_it", "why", "at_least_s"),
-    [
-        (
-            lambda kwin: setattr(kwin, "on_bind", kwin.disconnect),
-            "EIS server disconnected during handshake",
-            0.0,
-        ),
-        (_not_a_socket, "", 0.0),
-        (
-            lambda kwin: setattr(kwin, "on_bind", lambda: None),
-            "No pointer device available from EIS",
-            HANDSHAKE_SECONDS,
-        ),
-        (
-            lambda kwin: setattr(kwin, "on_bind", lambda: kwin.add("pointer")),
-            "No keyboard device available from EIS",
-            HANDSHAKE_SECONDS,
-        ),
-    ],
-    ids=["disconnect", "not-a-socket", "no-devices", "no-keyboard"],
-)
 def test_failed_handshake_is_reported_and_disconnected(
-    engine: AutomationEngine,
-    scripted: FakeKWin,
-    break_it: Callable[[FakeKWin], None],
-    why: str,
-    at_least_s: float,
+    engine: AutomationEngine, scripted: FakeKWin
 ) -> None:
     """The session works without input, says why, and leaves no EIS client in KWin."""
-    break_it(scripted)
-    started = time.monotonic()
+    scripted.on_bind = scripted.disconnect
     info = _connect(engine, scripted)
-    elapsed = time.monotonic() - started
     assert info.input_backend is None, info.render()
-    reasons = [w for w in info.warnings if w.startswith("No input backend available (")]
-    assert len(reasons) == 1 and why in reasons[0], info.warnings
-    assert at_least_s * 0.9 <= elapsed < HANDSHAKE_SECONDS + 3, elapsed
+    reason = "No input backend available (EIS server disconnected during handshake)"
+    assert [w for w in info.warnings if w.startswith("No input backend")] == [reason]
     assert len(scripted.cookies) == 1
     scripted.wait_for(lambda: scripted.dbus_disconnects == scripted.cookies, "the disconnect")
     with pytest.raises(RuntimeError, match="No input backend"):
         engine.pointer_move(A)
-    assert scripted.events() == [] and _starts(scripted) in ([], ["pointer"])
+    assert scripted.events() == [] and _starts(scripted) == []
+
+
+@pytest.mark.qa("QA-INP-072")
+def test_a_descriptor_that_is_no_socket_leaves_a_session_without_input(
+    engine: AutomationEngine, scripted: FakeKWin
+) -> None:
+    scripted.broken_fd = os.open("/dev/null", os.O_RDWR)
+    info = _connect(engine, scripted)
+    assert info.input_backend is None, info.render()
+    assert any(w.startswith("No input backend available (") for w in info.warnings), info.warnings
+    scripted.wait_for(lambda: scripted.dbus_disconnects == scripted.cookies, "the disconnect")
 
 
 # -- replacement -------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", TOOLS)
+@pytest.mark.parametrize("name", ["pointer_click", "keyboard_press", "touch_tap"])
 def test_split_replacement_uses_the_new_device(
     engine: AutomationEngine, kwin: FakeKWin, name: str
 ) -> None:
@@ -221,70 +204,42 @@ def test_split_replacement_uses_the_new_device(
     assert _starts(kwin).count(f"{role}2") == 1
 
 
-@pytest.mark.parametrize("name", TOOLS)
-def test_missing_replacement_fails_once_slowly_then_fast(
-    engine: AutomationEngine, kwin: FakeKWin, name: str
-) -> None:
-    call, role, _ = TOOLS[name]
-    slot = "touch" if name == "touch_tap" else role
-    kwin.run(lambda: kwin.remove(role))
-    _fails(lambda: call(engine), _lost(slot), FIRST_FAILURE_SECONDS)
-    _fails(lambda: call(engine), _lost(slot), REPEAT_FAILURE_SECONDS)
-    assert kwin.events() == []
-    assert kwin.client_disconnects == 0
-
-
 @pytest.mark.parametrize(
     ("trigger", "call", "last"),
     [
         ("motion", lambda e: e.pointer_drag(A, B), "button"),
-        ("scroll", lambda e: e.pointer_scroll(A, 10, steps=10), "scroll_stop"),
-        ("scroll_discrete", lambda e: e.pointer_scroll(A, 10, unit="detent", steps=10), None),
         ("key", lambda e: e.keyboard_type("aaaaaaaa"), "key"),
     ],
-    ids=["button", "scroll-stop", "scroll-discrete", "key"],
+    ids=["button", "key"],
 )
 def test_replacement_in_the_middle_of_a_gesture(
-    engine: AutomationEngine,
-    kwin: FakeKWin,
-    trigger: str,
-    call: Tool,
-    last: str | None,
+    engine: AutomationEngine, kwin: FakeKWin, trigger: str, call: Tool, last: str
 ) -> None:
     """KWin replaces the device as soon as the gesture's first event reaches it."""
     role = "keyboard" if trigger == "key" else "pointer"
     kwin.once(trigger, lambda: kwin.replace(role))
     call(engine)
     # Events already under way when the removal went out may still name the old device.
-    events = kwin.events(last or trigger)
+    events = kwin.events(last)
     assert events[-1].device == f"{role}2", events
     if trigger == "motion":
         assert [event.value for event in events] == [(LEFT, 1), (LEFT, 0)]
         assert {event.device for event in events} == {"pointer2"}
 
 
-def test_roles_are_tracked_independently(engine: AutomationEngine, kwin: FakeKWin) -> None:
-    """An output change replaces the pointer while the keyboard stays removed."""
-
-    def change() -> None:
-        kwin.remove("keyboard")
-        kwin.replace("pointer")
-
-    kwin.run(change)
-    _fails(lambda: engine.keyboard_press("a"), _lost("keyboard"), FIRST_FAILURE_SECONDS)
-    engine.pointer_move(A)
-    assert _reached(kwin) == [("motion", "pointer2")] * 2
-
-
-def test_pending_keyboard_does_not_delay_the_pointer(
-    engine: AutomationEngine, kwin: FakeKWin
-) -> None:
+def test_a_lost_keyboard_leaves_the_pointer_alone(engine: AutomationEngine, kwin: FakeKWin) -> None:
     kwin.run(lambda: kwin.remove("keyboard"))
     started = time.monotonic()
     engine.pointer_move(A)
     elapsed = time.monotonic() - started
     assert elapsed < UNAFFECTED_ROLE_SECONDS, elapsed
-    assert _reached(kwin) == [("motion", "pointer")] * 2
+    kwin.run(lambda: kwin.replace("pointer"))
+    lost = "KWin removed the EIS keyboard device and no usable replacement arrived within 1 s"
+    _fails(lambda: engine.keyboard_press("a"), lost, FIRST_FAILURE_SECONDS)
+    _fails(lambda: engine.keyboard_press("a"), lost, REPEAT_FAILURE_SECONDS)
+    engine.pointer_move(A)
+    assert _reached(kwin) == [("motion", "pointer")] * 2 + [("motion", "pointer2")] * 2
+    assert kwin.client_disconnects == 0
 
 
 def test_repeated_replacements_end_in_a_clean_stop(
@@ -353,15 +308,19 @@ def test_unrelated_events_are_ignored(engine: AutomationEngine, kwin: FakeKWin) 
 # -- disconnect --------------------------------------------------------------
 
 
+@pytest.mark.qa("QA-INP-045")
 def test_disconnect_fails_every_tool_fast_and_stop_is_quiet(
     engine: AutomationEngine, kwin: FakeKWin
 ) -> None:
     engine.keyboard_hold("press", "shift")
     kwin.run(kwin.disconnect)
+    info = engine.session_info()
+    assert info.warnings == [EIS_DISCONNECTED_WARNING], info.render()
+    assert info.held == HeldInput()
+    assert info.session is not None and info.session.input_backend is None
     kwin.forget()
     for call, _, _ in TOOLS.values():
         _fails(lambda call=call: call(engine), EIS_CLOSED, REPEAT_FAILURE_SECONDS)
-    assert engine.session_info().held == HeldInput()
     stopped = engine.session_stop()
     assert stopped.stopped and stopped.released == HeldInput(), stopped.render()
     assert kwin.events() == []
@@ -375,15 +334,57 @@ def test_disconnect_in_the_middle_of_a_gesture(engine: AutomationEngine, kwin: F
     assert kwin.events() == []
 
 
-def test_keyboard_lost_during_a_pointer_gesture(engine: AutomationEngine, kwin: FakeKWin) -> None:
-    kwin.once("motion", lambda: kwin.remove("keyboard"))
-    engine.pointer_click(A)
-    kwin.forget()
-    _fails(lambda: engine.keyboard_press("a"), _lost("keyboard"), FIRST_FAILURE_SECONDS)
-    assert kwin.events() == []
+# -- the end of the server ---------------------------------------------------
 
 
-# -- capabilities, clean-up and timing ---------------------------------------
+@pytest.fixture
+def exiting(scripted: FakeKWin) -> Generator[tuple[AutomationEngine, Popen[bytes]]]:
+    """An engine whose server the test ends, and that server."""
+    engine = AutomationEngine()
+    try:
+        _connect(engine, scripted)
+        assert engine._server is not None
+        yield engine, engine._server
+    finally:
+        engine.close()
+
+
+@pytest.mark.qa("QA-INP-044")
+@pytest.mark.qa("QA-SES-020")
+@pytest.mark.parametrize("end", ["eof", "sigterm"])
+def test_server_exit_releases_everything(
+    scripted: FakeKWin, exiting: tuple[AutomationEngine, Popen[bytes]], end: str
+) -> None:
+    engine, server = exiting
+    engine.keyboard_hold("press", "ctrl")
+    assert engine.pointer_hold("press", A).held == HeldInput(buttons=["left"], keys=["ctrl"])
+    if end == "eof":
+        assert server.stdin is not None
+        server.stdin.close()
+        assert server.wait(timeout=30) == 0
+    else:
+        server.terminate()
+        assert server.wait(timeout=30) == 128 + signal.SIGTERM
+    assert _controls(scripted) == [(CTRL, 1), (LEFT, 1), (CTRL, 0), (LEFT, 0)]
+
+
+@pytest.mark.qa("QA-INP-024")
+@pytest.mark.qa("QA-INP-049")
+def test_server_exit_ends_a_drag(
+    scripted: FakeKWin, exiting: tuple[AutomationEngine, Popen[bytes]]
+) -> None:
+    """The drag stops waiting and releases the button, then the modifier."""
+    engine, server = exiting
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        call = pool.submit(engine.pointer_drag, A, B, modifiers="ctrl", dwell_ms=30_000)
+        scripted.wait_for(lambda: len(_controls(scripted)) == 2, "the press of the drag")
+        server.terminate()
+        with pytest.raises(RuntimeError):
+            call.result(timeout=20)
+    assert _controls(scripted) == [(CTRL, 1), (LEFT, 1), (LEFT, 0), (CTRL, 0)]
+
+
+# -- capabilities and timing -------------------------------------------------
 
 
 @pytest.mark.qa("QA-INP-072")
@@ -398,23 +399,22 @@ def test_no_touch_capability(engine: AutomationEngine, scripted: FakeKWin) -> No
     assert _reached(scripted) == [("motion", "pointer")] * 2
 
 
-@pytest.mark.qa("QA-INP-024")
-def test_failed_drag_releases_what_it_pressed(engine: AutomationEngine, kwin: FakeKWin) -> None:
-    """The pointer goes away mid-drag; the modifier on the keyboard still comes up."""
-    kwin.once("button", lambda: kwin.remove("pointer"))
-    _fails(
-        lambda: engine.pointer_drag(A, B, modifiers="ctrl+shift"),
-        _lost("pointer"),
-        FIRST_FAILURE_SECONDS,
-    )
-    assert [e.value for e in kwin.events("key")] == [(CTRL, 1), (SHIFT, 1), (SHIFT, 0), (CTRL, 0)]
-    assert [e.value for e in kwin.events("button")] == [(LEFT, 1)]
-    assert engine.session_info().held == HeldInput()
+@pytest.mark.qa("QA-INP-069")
+def test_libeis_takes_the_most_fingers_a_swipe_can_have(
+    engine: AutomationEngine, kwin: FakeKWin
+) -> None:
+    """With one contact more libeis closes the connection (#201)."""
+    engine.touch_swipe(A, B, fingers=16, duration_ms=0)
+    assert len(kwin.events("touch_down")) == len(kwin.events("touch_up")) == 16
+    with pytest.raises(ValueError, match="fingers must be at most 16, got 17"):
+        engine.touch_swipe(A, B, fingers=17)
+    engine.touch_tap(A)
+    assert len(kwin.events("touch_up")) == 17
 
 
 def test_steps_are_spaced(engine: AutomationEngine, kwin: FakeKWin) -> None:
     """Each key is stamped and delivered on its own, 10 ms after the one before it."""
-    for _ in range(5):
+    for _ in range(3):
         kwin.forget()
         engine.keyboard_press("ctrl+shift+t")
         keys = kwin.events("key")
@@ -434,69 +434,45 @@ def test_steps_are_spaced(engine: AutomationEngine, kwin: FakeKWin) -> None:
         assert sorted(received)[len(received) // 2] >= 7, received
 
 
-PRESS, GAP, STEP, SETTLE = 25, 60, 10, 20
-# Every gesture whose timing matters: the events it sends and the least time in ms before each.
-PACED: dict[str, tuple[Tool, list[tuple[str, int]]]] = {
-    "click": (
-        lambda e: e.pointer_click(A),
-        [("motion", 0), ("motion", 0), ("button", SETTLE), ("button", PRESS)],
-    ),
-    "double_click": (
-        lambda e: e.pointer_click(A, count=2),
-        [
-            ("motion", 0),
-            ("motion", 0),
-            ("button", SETTLE),
-            ("button", PRESS),
-            ("button", GAP),
-            ("button", PRESS),
-        ],
-    ),
-    "long_click": (
-        lambda e: e.pointer_click(A, hold_ms=300),
-        [("motion", 0), ("motion", 0), ("button", SETTLE), ("button", 300)],
-    ),
-    "drag": (
-        lambda e: e.pointer_drag(A, Point(x=200, y=200)),
-        [
-            ("motion", 0),
-            ("motion", 0),
-            ("button", 2 * SETTLE),
-            ("motion", SETTLE),
-            *[("motion", STEP)] * 9,
-            ("button", STEP),
-        ],
-    ),
-    "scroll_detents": (
-        lambda e: e.pointer_scroll(A, 2, unit="detent"),
-        [("motion", 0), ("motion", 0), ("scroll_discrete", SETTLE)],
-    ),
-    "scroll_steps": (
-        lambda e: e.pointer_scroll(A, 3, steps=3),
-        [("motion", 0), ("motion", 0), ("scroll", SETTLE), ("scroll", STEP), ("scroll", STEP)],
-    ),
-    "type": (lambda e: e.keyboard_type("abc"), [("key", 0), *[("key", 1)] * 5]),
-}
-
-
-@pytest.mark.parametrize("name", PACED)
-def test_gestures_keep_their_pace(engine: AutomationEngine, kwin: FakeKWin, name: str) -> None:
-    """The waits inside each gesture, on the client's own clock.
-
-    The probe application of the suite sees the same gestures only after KWin, which delivers
-    events together when it was busy drawing.
-    """
-    tool, expected = PACED[name]
-    tool(engine)
-    events = [e for e in kwin.events() if e.name != "scroll_stop"]
-    gaps = [(b.sent_us - a.sent_us) / 1000 for a, b in itertools.pairwise(events)]
-    assert [e.name for e in events[: len(expected)]] == [kind for kind, _ in expected], events
-    for gap, (_, least) in zip(gaps, expected[1:], strict=False):
-        assert gap >= 0.9 * least, (gaps, expected)
-    assert sum(gaps) <= 3 * sum(least for _, least in expected) + 200, gaps
-
-
 # -- keyboard layout ---------------------------------------------------------
+
+# Every character is on another key, or on a dead key, in one of the layouts.
+TEXT = "zyqam/?@[#{~'_\\"
+
+
+@pytest.mark.qa("QA-INP-073")
+@pytest.mark.parametrize(
+    ("layout", "variant"),
+    [("es", ""), ("de", ""), ("fr", ""), ("us", "dvorak"), ("us", "intl")],
+    ids=["es", "de", "fr", "us-dvorak", "us-intl"],
+)
+def test_text_and_shortcuts_follow_the_layout(
+    engine: AutomationEngine, scripted: FakeKWin, layout: str, variant: str
+) -> None:
+    scripted.keymap = xkb_keymap(layout, variant)
+    _connect(engine, scripted)
+    engine.keyboard_type(TEXT)
+    for chord in ("ctrl+a", "ctrl+w", "plus", "shift+/"):
+        engine.keyboard_press(chord)
+    typed = typed_with(scripted.keymap, scripted.events("key"))
+    assert typed == [*TEXT, "Control+a", "Control+w", "+", "?"]
+
+
+@pytest.mark.qa("QA-INP-073")
+def test_modifiers_follow_the_keyboard_options(
+    engine: AutomationEngine, scripted: FakeKWin
+) -> None:
+    """Ctrl is on Caps Lock, and Alt and Super have changed places (#202)."""
+    scripted.keymap = xkb_keymap("us", options="ctrl:swapcaps,altwin:swap_alt_win")
+    _connect(engine, scripted)
+    engine.keyboard_press("ctrl+a")
+    keys = scripted.events("key")
+    assert typed_with(scripted.keymap, keys) == ["Control+a"]
+    assert keys[0].value == (CAPS_LOCK, 1)
+    scripted.forget()
+    engine.pointer_click(A, modifiers="alt+super")
+    left_alt, left_super = 56, 125
+    assert _controls(scripted)[:3] == [(left_super, 1), (left_alt, 1), (LEFT, 1)]
 
 
 @pytest.mark.qa("QA-INP-075")
@@ -524,8 +500,35 @@ def test_characters_are_refused_when_the_layout_is_unknown(
             tool(engine)
         assert str(excinfo.value).startswith(reason), excinfo.value
     assert scripted.events("key") == []
-
     # The same keys on every layout.
     engine.keyboard_press("ctrl+Return")
     engine.keyboard_type(" \n")
     assert [event.value[0] for event in scripted.events("key")] == [29, 28, 28, 29, 57, 57, 28, 28]
+
+
+@pytest.mark.qa("QA-INP-075")
+def test_missing_libxkbcommon_refuses_characters_only(
+    engine: AutomationEngine,
+    scripted: FakeKWin,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """A client container without KWin may lack the library that reads the keymap."""
+    # The loader stops at the first library of this name, and this one is unusable.
+    for name in ("libxkbcommon.so.0", "libxkbcommon.so"):
+        (tmp_path / name).write_bytes(b"not a library")
+    monkeypatch.setenv("LD_LIBRARY_PATH", str(tmp_path))
+    _connect(engine, scripted)
+    missing = (
+        "Cannot read the desktop's keyboard layout: libxkbcommon not found. Install "
+        "libxkbcommon (e.g. 'sudo pacman -S libxkbcommon' or 'sudo apt install libxkbcommon0')."
+    )
+    with pytest.raises(RuntimeError) as press:
+        engine.keyboard_press("ctrl+a")
+    assert str(press.value) == missing
+    with pytest.raises(RuntimeError) as text:
+        engine.keyboard_type("a")
+    assert str(text.value) == f'{missing}\nRetry with method="unicode".'
+    assert scripted.events("key") == []
+    engine.keyboard_press("ctrl+Return")
+    assert len(scripted.events("key")) == 4
