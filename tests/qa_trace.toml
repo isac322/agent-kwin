@@ -94,34 +94,39 @@ extra_tests = []
 title = "Full capture: Frame fields, path, uri, size_kb, text lines"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_screen_capture.py"
-test = "test_frame_fields_mapping_coverage_size_kb_uri"
-extra_tests = []
+file = "tests/integration/test_capture.py"
+test = "test_a_frame_describes_its_file"
+extra_tests = [
+    "crates/agent-kwin/src/screenshot.rs::a_frame_reports_scale_and_origin_only_when_proven",
+]
 
 [items."QA-CAP-002"]
 title = "include_cursor default false; true draws the pointer"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_screen_capture_visual.py"
-test = "test_include_cursor_draws_pointer"
-extra_tests = []
+file = "tests/e2e/test_distro_capture.py"
+test = "test_include_cursor_draws_the_pointer_where_it_is"
+extra_tests = ["crates/agent-kwin/src/engine.rs::capture_options_are_those_of_screen_capture"]
 
 [items."QA-CAP-003"]
 title = "Region crop: inside, partial intersection, fully outside; invalid regions rejected"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_screen_capture.py"
-test = "test_region_outside_workspace_dropped_partially_intersected"
-extra_tests = []
+file = "tests/integration/test_capture.py"
+test = "test_a_frame_describes_its_file"
+extra_tests = [
+    "crates/agent-kwin/src/screenshot.rs::a_region_is_clipped_to_a_workspace_at_a_negative_origin",
+    "crates/agent-kwin/src/engine.rs::a_region_outside_the_workspace_leaves_no_file",
+]
 
 # stale-name-scan: allow-begin
 [items."QA-CAP-004"]
 title = "max_edge: null = server --screenshot-max-edge, 0 = full, N downscales; same default for Capture"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_screen_capture.py"
-test = "test_max_edge_zero_full_null_server_default"
-extra_tests = []
+file = "tests/integration/test_capture.py"
+test = "test_frames_follow_the_end_of_the_action"
+extra_tests = ["crates/agent-kwin/src/engine.rs::capture_options_are_those_of_screen_capture"]
 # stale-name-scan: allow-end
 
 # stale-name-scan: allow-begin
@@ -129,22 +134,22 @@ extra_tests = []
 title = "Backend fallback chain ScreenShot2 -> Spectacle"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_capture_native.py"
-test = "test_a_layout_spectacle_cannot_compose_is_refused"
+file = "tests/integration/test_capture.py"
+test = "test_a_failed_capture_names_each_attempt_and_keeps_the_action"
 extra_tests = [
-    "tests/integration/test_capture_native.py::test_layouts_spectacle_composes_are_captured",
-    "tests/integration/test_capture_native.py::test_a_burst_reads_the_spectacle_version_once",
-    "tests/integration/test_capture_native.py::test_spectacle_replaces_a_failing_screenshot2",
+    "tests/integration/test_capture.py::test_a_stuck_spectacle_is_killed_at_the_deadline_of_the_layout",
+    "crates/agent-kwin/src/screenshot.rs::spectacle_captures_a_burst_and_is_asked_for_its_version_once",
+    "crates/agent-kwin/src/screenshot.rs::backends_run_in_order_and_the_error_names_every_attempt",
 ]
 # stale-name-scan: allow-end
 
 # stale-name-scan: allow-begin
 [items."QA-CAP-006"]
-title = "X11 scrot path with KWIN_MCP_X11_SCREENSHOT=1 (known limit: no Xwayland in e2e)"
+title = "X11 mode with AGENT_KWIN_X11_SCREENSHOT=1"
 priority = "P2"
 check = "test"
-file = "tests/integration/test_capture_native.py"
-test = "test_a_layout_change_during_a_burst_withdraws_the_mapping"
+file = "tests/e2e/test_distro_capture.py"
+test = "test_what_an_image_shows_is_a_click_target"
 extra_tests = [
     "crates/agent-kwin/src/screenshot.rs::backends_run_in_order_and_the_error_names_every_attempt",
 ]
@@ -155,11 +160,11 @@ extra_tests = [
 title = "Spectacle refusal on mixed-scale layouts"
 priority = "P2"
 check = "test"
-file = "tests/integration/test_capture_native.py"
-test = "test_a_layout_spectacle_cannot_compose_is_refused"
+file = "tests/e2e/test_distro_capture.py"
+test = "test_spectacle_captures_what_kwin_refuses_us"
 extra_tests = [
     "crates/agent-kwin/src/topology.rs::opencv_spectacle_is_refused_on_a_negative_mixed_layout",
-    "tests/integration/test_screen_capture.py::test_mixed_scale_refusal_live_kwin",
+    "crates/agent-kwin/src/screenshot.rs::spectacle_captures_a_burst_and_is_asked_for_its_version_once",
 ]
 # stale-name-scan: allow-end
 
@@ -168,8 +173,8 @@ extra_tests = [
 title = "Region with unproven mapping is an error, never a scale-1 frame (F141)"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_screen_capture.py"
-test = "test_region_unproven_mapping_live"
+file = "crates/agent-kwin/src/engine.rs"
+test = "a_region_of_an_unproven_mapping_is_never_a_frame"
 extra_tests = [
     "crates/agent-kwin/src/screenshot.rs::a_spectacle_image_of_an_unexpected_size_proves_no_mapping",
     "crates/agent-kwin/src/screenshot.rs::a_failed_burst_publishes_nothing",
@@ -181,8 +186,8 @@ extra_tests = [
 title = "Uncaptured areas masked transparent on non-rectangular workspace"
 priority = "P2"
 check = "test"
-file = "tests/integration/test_screen_capture.py"
-test = "test_uncaptured_areas_transparent"
+file = "crates/agent-kwin/src/screenshot.rs"
+test = "the_gap_beside_a_shorter_output_is_transparent"
 extra_tests = []
 
 [items."QA-CAP-010"]
@@ -190,41 +195,43 @@ title = "Capture delays sorted, duplicates kept, measured from end of action, un
 priority = "P0"
 check = "test"
 file = "tests/integration/test_capture.py"
-test = "test_capture_returns_frames_sorted_with_duplicates"
-extra_tests = ["tests/integration/test_capture_native.py::test_burst_delays_run_from_the_burst_start"]
+test = "test_frames_follow_the_end_of_the_action"
+extra_tests = [
+    "crates/agent-kwin/src/screenshot.rs::a_burst_runs_from_one_start_in_order_with_duplicates",
+]
 
 [items."QA-CAP-011"]
 title = "Large burst: no cap on count or value"
 priority = "P2"
 check = "test"
-file = "tests/integration/test_capture.py"
-test = "test_large_burst_no_cap"
+file = "crates/agent-kwin/src/screenshot.rs"
+test = "a_burst_has_no_cap"
 extra_tests = []
 
 [items."QA-CAP-012"]
 title = "Capture options equal screen_capture options"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_capture.py"
-test = "test_capture_options_match_screen_capture"
+file = "crates/agent-kwin/src/engine.rs"
+test = "capture_options_are_those_of_screen_capture"
 extra_tests = []
 
 [items."QA-CAP-013"]
 title = "Empty delays or null capture = no frames"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_capture.py"
-test = "test_empty_delays_means_no_frames"
+file = "crates/agent-kwin/src/engine.rs"
+test = "no_delays_take_no_frame"
 extra_tests = []
 
 [items."QA-CAP-014"]
 title = "Frame failure after a committed action is a warning, not an error; no duplicate retry"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_capture_native.py"
-test = "test_a_capture_failure_after_the_action_is_a_warning"
+file = "tests/integration/test_capture.py"
+test = "test_a_failed_capture_names_each_attempt_and_keeps_the_action"
 extra_tests = [
-    "tests/integration/test_capture_native.py::test_an_x11_capture_failure_after_the_action_is_a_warning",
+    "crates/agent-kwin/src/engine.rs::a_failed_capture_is_a_warning_and_publishes_nothing",
 ]
 
 [items."QA-CAP-015"]
@@ -232,32 +239,35 @@ title = "capture available on all 15 mutators; not on clipboard_write/app_launch
 priority = "P1"
 check = "test"
 file = "tests/integration/test_capture.py"
-test = "test_capture_on_all_15_carriers"
+test = "test_every_action_returns_its_frames_as_images"
 extra_tests = []
 
 [items."QA-CAP-016"]
 title = "Topology shift mid-burst: later frame mapping unavailable"
 priority = "P2"
 check = "test"
-file = "tests/integration/test_capture_native.py"
-test = "test_a_layout_change_during_a_burst_withdraws_the_mapping"
+file = "crates/agent-kwin/src/screenshot.rs"
+test = "a_layout_change_withdraws_the_mapping_of_that_frame_only"
 extra_tests = []
 
 [items."QA-CAP-017"]
 title = "Negative delays clamp to 0; huge delays accepted and hold the tool thread"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_capture.py"
-test = "test_negative_and_huge_delays"
-extra_tests = []
+file = "crates/agent-kwin/src/screenshot.rs"
+test = "a_burst_runs_from_one_start_in_order_with_duplicates"
+extra_tests = [
+    "crates/agent-kwin/src/screenshot.rs::a_burst_has_no_cap",
+    "crates/agent-kwin/src/mcp.rs::queued_work_runs_in_order_on_the_engine_thread",
+]
 
 # stale-name-scan: allow-begin
 [items."QA-CAP-018"]
 title = "--screenshot-images attaches the frames on every one of the 15 carriers (bytes equal Frame.path)"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_mcp_images_flag.py"
-test = "test_images_on_every_carrier"
+file = "tests/integration/test_capture.py"
+test = "test_every_action_returns_its_frames_as_images"
 extra_tests = []
 # stale-name-scan: allow-end
 
@@ -340,37 +350,33 @@ title = "clipboard_read returns structured {text} with wl-paste --no-newline sem
 priority = "P1"
 check = "test"
 file = "tests/integration/test_clipboard.py"
-test = "test_read_returns_structured_text"
+test = "test_read_keeps_the_text_as_it_is"
 extra_tests = []
 
 [items."QA-CLIP-002"]
 title = "Empty clipboard and missing wl-paste are errors"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_input_native.py"
-test = "test_clipboard_needs_no_helper_programs"
-extra_tests = [
-    "tests/integration/test_input_native.py::test_unconfirmed_write_times_out_and_kills_its_owner",
-    "tests/integration/test_input_native.py::test_write_waits_for_a_slow_owner",
-]
+file = "tests/integration/test_clipboard.py"
+test = "test_an_empty_clipboard_is_the_error_of_wl_paste"
+extra_tests = []
 
 [items."QA-CLIP-003"]
 title = "clipboard_write: NUL, CRLF, emoji, large text round-trip; length"
 priority = "P1"
 check = "test"
 file = "tests/integration/test_clipboard.py"
-test = "test_write_echo_and_length"
-extra_tests = ["tests/integration/test_mcp_clipboard.py::test_nul_and_large_over_stdio"]
+test = "test_write_takes_any_text"
+extra_tests = []
 
 [items."QA-CLIP-004"]
 title = "Ownership confirmation timeout kills the helper group"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_input_native.py"
-test = "test_clipboard_needs_no_helper_programs"
+file = "tests/integration/test_clipboard.py"
+test = "test_an_unconfirmed_write_times_out_and_kills_its_owner"
 extra_tests = [
-    "tests/integration/test_input_native.py::test_unconfirmed_write_times_out_and_kills_its_owner",
-    "tests/integration/test_input_native.py::test_write_waits_for_a_slow_owner",
+    "tests/integration/test_unicode_paste.py::test_a_write_reports_what_becomes_of_a_slow_owner",
 ]
 
 [items."QA-CLIP-005"]
@@ -378,7 +384,7 @@ title = "Clipboard persists until replaced or session end"
 priority = "P1"
 check = "test"
 file = "tests/integration/test_clipboard.py"
-test = "test_clipboard_persists_until_session_end"
+test = "test_a_virtual_session_has_a_clipboard_on_request_until_it_ends"
 extra_tests = []
 
 [items."QA-CLIP-006"]
@@ -386,7 +392,7 @@ title = "Live clipboard always enabled"
 priority = "P1"
 check = "test"
 file = "tests/integration/test_clipboard.py"
-test = "test_live_always_enabled"
+test = "test_read_keeps_the_text_as_it_is"
 extra_tests = []
 
 [items."QA-CLT-001"]
@@ -986,7 +992,7 @@ title = "Clipboard-disabled gate names enable_clipboard; live always enabled"
 priority = "P0"
 check = "test"
 file = "tests/integration/test_clipboard.py"
-test = "test_disabled_virtual_gate_has_remedy"
+test = "test_a_virtual_session_has_a_clipboard_on_request_until_it_ends"
 extra_tests = []
 
 [items."QA-GATE-006"]
@@ -1134,8 +1140,8 @@ extra_tests = ["crates/agent-kwin/src/keymap.rs::gesture_modifiers"]
 title = "Coordinates are global logical px on a scaled output"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_screen_capture_visual.py"
-test = "test_global_logical_px_on_scaled_output"
+file = "tests/e2e/test_distro_capture.py"
+test = "test_what_an_image_shows_is_a_click_target"
 extra_tests = []
 
 [items."QA-INP-011"]
@@ -1166,8 +1172,8 @@ extra_tests = []
 title = "X11 xdotool mirror when env set (unit-only known limit)"
 priority = "P2"
 check = "test"
-file = "tests/integration/test_screen_capture_visual.py"
-test = "test_x11_screen_captures_cover_cursor_and_action_frame_paths"
+file = "tests/e2e/test_distro_capture.py"
+test = "test_include_cursor_draws_the_pointer_where_it_is"
 extra_tests = ["crates/agent-kwin/src/topology.rs::x11_outputs_need_one_window_each"]
 
 [items."QA-INP-015"]
@@ -1387,11 +1393,10 @@ extra_tests = ["crates/agent-kwin/src/input.rs::typing_is_refused_only_for_the_h
 title = "Unicode paste chord touching a held ctrl is refused before the clipboard is touched; wtype route unaffected"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_input_native.py"
+file = "tests/integration/test_unicode_paste.py"
 test = "test_unicode_through_a_virtual_keyboard"
 extra_tests = [
-    "tests/integration/test_input_native.py::test_unicode_paste_route_and_its_chord",
-    "tests/integration/test_input_native.py::test_paste_chord_touching_a_held_ctrl_is_refused",
+    "crates/agent-kwin/src/input.rs::a_refused_paste_chord_ends_the_call_before_any_input",
 ]
 
 [items."QA-INP-040"]
@@ -1570,27 +1575,28 @@ extra_tests = []
 title = "Unicode: Korean into a GTK field; route reports what happened"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_input_native.py"
-test = "test_unicode_through_a_virtual_keyboard"
+file = "tests/e2e/test_distro_clipboard.py"
+test = "test_unicode_typing_puts_every_format_back"
 extra_tests = [
-    "tests/integration/test_input_native.py::test_unicode_paste_route_and_its_chord",
-    "tests/integration/test_input_native.py::test_paste_chord_touching_a_held_ctrl_is_refused",
+    "tests/integration/test_unicode_paste.py::test_repeated_pastes_leave_one_owner_and_no_trace_of_the_text",
+    "tests/integration/test_unicode_paste.py::test_unicode_through_a_virtual_keyboard",
+    "crates/agent-kwin/src/input.rs::a_refused_paste_chord_ends_the_call_before_any_input",
 ]
 
 [items."QA-INP-060"]
 title = "Unicode restores the previous clipboard selection, all formats"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_keyboard_type.py"
-test = "test_unicode_restores_clipboard_all_formats"
+file = "tests/e2e/test_distro_clipboard.py"
+test = "test_unicode_typing_puts_every_format_back"
 extra_tests = []
 
 [items."QA-INP-061"]
 title = "Terminal chord Ctrl+Shift+V; unknown terminal classes refuse the paste"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_terminal_unicode_paste.py"
-test = "test_konsole_paste_uses_ctrl_shift_v"
+file = "tests/e2e/test_distro_clipboard.py"
+test = "test_a_terminal_gets_its_own_paste_chord"
 extra_tests = [
     "crates/agent-kwin/src/input.rs::paste_chord_depends_on_the_focused_class",
     "crates/agent-kwin/src/input.rs::a_target_without_a_paste_chord_gets_no_input",
@@ -1600,40 +1606,44 @@ extra_tests = [
 title = "Unicode NUL rejected; 1 MiB cap with selection untouched"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_keyboard_type.py"
-test = "test_nul_and_1mib"
-extra_tests = []
+file = "tests/integration/test_unicode_paste.py"
+test = "test_the_limit_counts_bytes"
+extra_tests = [
+    "crates/agent-kwin/src/engine.rs::unicode_text_with_nul_is_refused_before_the_session",
+]
 
 [items."QA-INP-063"]
 title = "Unicode 'nothing requested the text' failure restores the clipboard"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_keyboard_type.py"
-test = "test_unicode_nothing_requested_text"
+file = "tests/integration/test_unicode_paste.py"
+test = "test_a_paste_that_nobody_reads_fails_and_never_arrives_late"
 extra_tests = []
 
 [items."QA-INP-064"]
 title = "Unicode paste offers the KDE password-hint MIME"
 priority = "P2"
 check = "test"
-file = "tests/integration/test_input_native.py"
-test = "test_pasted_text_is_marked_as_a_secret"
+file = "tests/integration/test_unicode_paste.py"
+test = "test_the_text_is_offered_as_a_secret_until_the_paste"
 extra_tests = []
 
 [items."QA-INP-065"]
 title = "Unicode helper phase timeouts (READY 10 s, ARMED 2 s, TRANSFERRED 4 s, RESTORE 5 s)"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_input_native.py"
-test = "test_paste_helper_phase_timeouts"
-extra_tests = []
+file = "tests/integration/test_unicode_paste.py"
+test = "test_a_stalled_phase_fails_the_paste_after_its_bound"
+extra_tests = [
+    "tests/integration/test_unicode_paste.py::test_a_paste_that_nobody_reads_fails_and_never_arrives_late",
+]
 
 [items."QA-INP-066"]
 title = "Clipboard composition parity: clipboard_write + ctrl+v"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_keyboard_type.py"
-test = "test_clipboard_write_then_ctrl_v"
+file = "tests/e2e/test_distro_clipboard.py"
+test = "test_ctrl_v_pastes_what_was_written"
 extra_tests = []
 
 [items."QA-INP-067"]
@@ -1753,8 +1763,8 @@ extra_tests = [
 title = "--screenshot-images: one ImageContent per frame on all 15 capture tools and screen_capture; never changes structured data"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_mcp_images_flag.py"
-test = "test_images_flag_attaches_frames_on_every_capture_tool"
+file = "tests/integration/test_capture.py"
+test = "test_every_action_returns_its_frames_as_images"
 extra_tests = []
 # stale-name-scan: allow-end
 
