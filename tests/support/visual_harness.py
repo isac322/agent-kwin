@@ -29,7 +29,6 @@ if TYPE_CHECKING:
 
 _SCREENSHOT2 = "org.kde.KWin.ScreenShot2"
 _PROVIDER_READY_TIMEOUT_S = 10.0
-_READY_BUS_NAMES = {"org.a11y.Bus", "org.kde.KWin"}
 
 
 @functools.cache
@@ -233,7 +232,6 @@ def nested_visual_kwin(
         ) as live,
     ):
         bus = connect(live.dbus_address)
-        wait_until(lambda: set(bus.list_names()) >= _READY_BUS_NAMES, "KWin is not on the bus")
         if scale != 1.0:
             set_output_scale(live.dbus_address, live.wayland_display, scale)
         if native:

@@ -2,16 +2,59 @@
 
 from __future__ import annotations
 
+import os
+import shutil
+import sys
 import types
+from typing import TYPE_CHECKING
 
 import atspi_oracle
 import pytest
 from atspi_oracle import AtspiNode, AtspiOracle
+from host_desktop import connect, owner_pid
 from session_harness import live_kwin
 from window_zoo import APP_ID, DEEP_BUTTON, DEEP_LABELS
 from windows_support import main_window, open_window, running_zoo
 
+if TYPE_CHECKING:
+    from pathlib import Path
+
 PROBE_APP_ID = "interaction_probe.py"
+
+# A KWin that makes its socket and does something else before it takes its name on the bus.
+_EARLY_SOCKET_KWIN = """\
+#!{python}
+import os, socket, sys, time
+name = sys.argv[sys.argv.index("--socket") + 1]
+path = os.path.join(os.environ["XDG_RUNTIME_DIR"], name)
+socket.socket(socket.AF_UNIX).bind(path)
+{then}
+"""
+
+
+def _put_kwin_on_path(directory: Path, monkeypatch: pytest.MonkeyPatch, then: str) -> None:
+    stub = directory / "kwin_wayland"
+    stub.write_text(_EARLY_SOCKET_KWIN.format(python=sys.executable, then=then))
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ['PATH']}")
+
+
+def test_a_test_kwin_is_ready_once_it_has_its_bus_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kwin = shutil.which("kwin_wayland")
+    then = f"time.sleep(1); os.unlink(path); os.execv({kwin!r}, [{kwin!r}, *sys.argv[1:]])"
+    _put_kwin_on_path(tmp_path, monkeypatch, then)
+    with live_kwin() as live:
+        assert owner_pid(connect(live.dbus_address), "org.kde.KWin") is not None
+
+
+def test_a_test_kwin_that_dies_after_its_socket_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _put_kwin_on_path(tmp_path, monkeypatch, "sys.exit('died after the socket')")
+    with pytest.raises(RuntimeError, match="died after the socket"), live_kwin():
+        pass
 
 
 @pytest.mark.parametrize(

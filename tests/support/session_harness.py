@@ -88,13 +88,17 @@ dbus-update-activation-environment \\
 env -u QT_QPA_PLATFORM -u KDE_FULL_SESSION -u KDE_SESSION_VERSION \\
     kwin_wayland --no-lockscreen --socket "$socket" "$@" &
 KWIN_PID=$!
-for _ in $(seq 1 300); do
-    [ -S "$XDG_RUNTIME_DIR/$socket" ] && break
-    kill -0 "$KWIN_PID" 2>/dev/null || break
+# KWin takes its name on the bus after it has made the socket (#242). Calls to its other objects,
+# such as EIS, then wait until it has all of them.
+is_ready() {
+    [ -S "$XDG_RUNTIME_DIR/$socket" ] &&
+        dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus \\
+            org.freedesktop.DBus.NameHasOwner string:org.kde.KWin | grep -q 'boolean true'
+}
+until is_ready; do
+    kill -0 "$KWIN_PID" 2>/dev/null || exit 1
     sleep 0.1
 done
-[ -S "$XDG_RUNTIME_DIR/$socket" ] || exit 1
-sleep 0.3
 echo READY
 wait "$KWIN_PID"
 """
