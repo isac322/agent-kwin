@@ -364,20 +364,20 @@ title = "max_depth=1: childless apps included, placeholders text-only"
 priority = "P1"
 tests = [
     "tests/integration/test_element_query.py::test_empty_locator_is_the_whole_tree",
-    "crates/agent-kwin/src/models.rs::elements_render_and_serialize_like_pydantic",
+    "crates/agent-kwin/src/models.rs::elements_render_and_serialize",
 ]
 
 [QA-ELEM-011]
 title = "Empty results: [] with a text that says so"
 priority = "P1"
-tests = ["crates/agent-kwin/src/models.rs::elements_render_and_serialize_like_pydantic"]
+tests = ["crates/agent-kwin/src/models.rs::elements_render_and_serialize"]
 
 [QA-ELEM-012]
 title = "ElementList header follows the call's own inputs; body always tree format"
 priority = "P1"
 tests = [
     "crates/agent-kwin/src/models.rs::element_headers_name_the_set_locator_fields",
-    "crates/agent-kwin/src/models.rs::elements_render_and_serialize_like_pydantic",
+    "crates/agent-kwin/src/models.rs::elements_render_and_serialize",
 ]
 
 [QA-ELEM-013]
@@ -393,7 +393,7 @@ title = "wait timeout is data: NOT SATISFIED prefix; elements = full-Locator mat
 priority = "P0"
 tests = [
     "crates/agent-kwin/src/a11y.rs::waits_report_presence_absence_and_timeouts_as_data",
-    "crates/agent-kwin/src/models.rs::elements_render_and_serialize_like_pydantic",
+    "crates/agent-kwin/src/models.rs::elements_render_and_serialize",
 ]
 
 [QA-ELEM-015]
@@ -1273,22 +1273,22 @@ priority = "P0"
 tests = [
     "tests/integration/test_structured_output.py::test_every_tool_of_a_virtual_session_without_helper_programs",
     "tests/integration/test_structured_output.py::test_a_live_session_with_captures_resources_and_consent",
-    "crates/agent-kwin/src/models.rs::sessions_render_and_serialize_like_pydantic",
-    "crates/agent-kwin/src/models.rs::elements_render_and_serialize_like_pydantic",
-    "crates/agent-kwin/src/models.rs::actions_render_and_serialize_like_pydantic",
-    "crates/agent-kwin/src/models.rs::windows_render_and_serialize_like_pydantic",
-    "crates/agent-kwin/src/models.rs::frames_and_escape_hatches_render_and_serialize_like_pydantic",
+    "crates/agent-kwin/src/models.rs::sessions_render_and_serialize",
+    "crates/agent-kwin/src/models.rs::elements_render_and_serialize",
+    "crates/agent-kwin/src/models.rs::actions_render_and_serialize",
+    "crates/agent-kwin/src/models.rs::windows_render_and_serialize",
+    "crates/agent-kwin/src/models.rs::frames_and_escape_hatches_render_and_serialize",
 ]
 
 [QA-MCP-003]
 title = "Goldens of the text per output model"
 priority = "P0"
 tests = [
-    "crates/agent-kwin/src/models.rs::sessions_render_and_serialize_like_pydantic",
-    "crates/agent-kwin/src/models.rs::elements_render_and_serialize_like_pydantic",
-    "crates/agent-kwin/src/models.rs::actions_render_and_serialize_like_pydantic",
-    "crates/agent-kwin/src/models.rs::windows_render_and_serialize_like_pydantic",
-    "crates/agent-kwin/src/models.rs::frames_and_escape_hatches_render_and_serialize_like_pydantic",
+    "crates/agent-kwin/src/models.rs::sessions_render_and_serialize",
+    "crates/agent-kwin/src/models.rs::elements_render_and_serialize",
+    "crates/agent-kwin/src/models.rs::actions_render_and_serialize",
+    "crates/agent-kwin/src/models.rs::windows_render_and_serialize",
+    "crates/agent-kwin/src/models.rs::frames_and_escape_hatches_render_and_serialize",
 ]
 
 [QA-MCP-004]
@@ -1296,8 +1296,8 @@ title = "Echo and size fragments in text: repr<=200 else <N characters>; (<size_
 priority = "P1"
 tests = [
     "crates/agent-kwin/src/pyfmt.rs::text_echo_is_bounded_by_characters_not_bytes",
-    "crates/agent-kwin/src/models.rs::actions_render_and_serialize_like_pydantic",
-    "crates/agent-kwin/src/models.rs::frames_and_escape_hatches_render_and_serialize_like_pydantic",
+    "crates/agent-kwin/src/models.rs::actions_render_and_serialize",
+    "crates/agent-kwin/src/models.rs::frames_and_escape_hatches_render_and_serialize",
 ]
 
 [QA-MCP-005]
@@ -1836,7 +1836,7 @@ title = "active filter reports the active dialog/popup/normal window; none activ
 priority = "P1"
 tests = [
     "crates/agent-kwin/src/kwin.rs::selector_matching_rules",
-    "crates/agent-kwin/src/models.rs::windows_render_and_serialize_like_pydantic",
+    "crates/agent-kwin/src/models.rs::windows_render_and_serialize",
 ]
 
 [QA-WIN-006]
@@ -1847,7 +1847,7 @@ tests = ["crates/agent-kwin/src/kwin.rs::selector_matching_rules"]
 [QA-WIN-007]
 title = "Empty filter result is non-error with a text that says so"
 priority = "P1"
-tests = ["crates/agent-kwin/src/models.rs::windows_render_and_serialize_like_pydantic"]
+tests = ["crates/agent-kwin/src/models.rs::windows_render_and_serialize"]
 
 [QA-WIN-008]
 title = "WindowSelector validation: {} as mutator target, kind outside enum, kind:[] are teaching errors; null filter = all"
@@ -2011,7 +2011,7 @@ title = "Virtual window_close closes exactly the targeted id; consent not_requir
 priority = "P0"
 tests = [
     "tests/e2e/test_distro_windows.py::test_one_of_two_twins_is_focused_and_closed",
-    "crates/agent-kwin/src/models.rs::windows_render_and_serialize_like_pydantic",
+    "crates/agent-kwin/src/models.rs::windows_render_and_serialize",
 ]
 
 [QA-WIN-032]
@@ -2046,7 +2046,7 @@ title = "Live: accepted but unchecked -> not_confirmed"
 priority = "P0"
 tests = [
     "crates/agent-kwin/src/mcp.rs::a_live_window_closes_only_when_the_user_confirms",
-    "crates/agent-kwin/src/models.rs::windows_render_and_serialize_like_pydantic",
+    "crates/agent-kwin/src/models.rs::windows_render_and_serialize",
 ]
 
 [QA-WIN-037]
@@ -2054,7 +2054,7 @@ title = "Live: decline and cancel per-outcome texts verbatim"
 priority = "P0"
 tests = [
     "crates/agent-kwin/src/mcp.rs::a_live_window_closes_only_when_the_user_confirms",
-    "crates/agent-kwin/src/models.rs::windows_render_and_serialize_like_pydantic",
+    "crates/agent-kwin/src/models.rs::windows_render_and_serialize",
     "tests/integration/test_window_close_consent.py::test_the_answer_of_the_user_decides",
 ]
 
@@ -2130,7 +2130,7 @@ tests = [
 title = "Consent flow: every outcome text verbatim, refuse flag, shutdown gate first"
 priority = "P0"
 tests = [
-    "crates/agent-kwin/src/models.rs::windows_render_and_serialize_like_pydantic",
+    "crates/agent-kwin/src/models.rs::windows_render_and_serialize",
     "crates/agent-kwin/src/mcp.rs::only_a_client_that_can_show_a_form_is_asked",
     "crates/agent-kwin/src/mcp.rs::once_shutdown_began_window_close_asks_nobody",
 ]

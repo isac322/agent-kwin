@@ -353,7 +353,7 @@ impl<'de> Deserialize<'de> for DbusArg {
 
 // ── Shared result parts ──────────────────────────────────────────────────
 
-/// The value unless it is unset or empty, which Python's truth tests treat alike.
+/// The value unless it is unset or empty.
 pub(crate) fn non_empty(value: &Option<String>) -> Option<&str> {
     value.as_deref().filter(|value| !value.is_empty())
 }
@@ -1082,7 +1082,7 @@ impl TypeRoute {
     }
 }
 
-/// The fields every input action's result starts with (Python's `ActionResult`).
+/// The fields every input action's result starts with.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ActionBase {
     pub tool: String,
@@ -2108,7 +2108,7 @@ mod tests {
     }
 
     #[test]
-    fn sessions_render_and_serialize_like_pydantic() {
+    fn sessions_render_and_serialize() {
         golden(
             ToolResult::SessionInfo,
             r#"{"kind": "virtual", "wayland_socket": "wayland-agent-kwin-1", "dbus_address": "unix:path=/tmp/dbus-1",
@@ -2284,7 +2284,7 @@ c",
     }
 
     #[test]
-    fn elements_render_and_serialize_like_pydantic() {
+    fn elements_render_and_serialize() {
         golden(
             ToolResult::ElementList,
             r#"{"locator": {"app": null, "query": null, "match": "substring", "role": null, "states": null},
@@ -2440,7 +2440,7 @@ Wait satisfied (until=present) after 120 ms"#,
     }
 
     #[test]
-    fn actions_render_and_serialize_like_pydantic() {
+    fn actions_render_and_serialize() {
         golden(
             ToolResult::PointerClickResult,
             r#"{"tool": "pointer_click", "at": {"x": 10, "y": 20}, "element": null, "frames": [],
@@ -2659,7 +2659,7 @@ Still held: left, shift",
     }
 
     #[test]
-    fn windows_render_and_serialize_like_pydantic() {
+    fn windows_render_and_serialize() {
         golden(
             ToolResult::WindowList,
             r#"{"filter": null, "windows": [{"id": "{3f2c-a1}", "app_id": "org.kde.kcalc",
@@ -2930,7 +2930,7 @@ Warning: frame capture failed after the action: no ScreenShot2"#,
     }
 
     #[test]
-    fn frames_and_escape_hatches_render_and_serialize_like_pydantic() {
+    fn frames_and_escape_hatches_render_and_serialize() {
         golden(
             ToolResult::ScreenCaptureResult,
             r#"{"delay_ms": null, "path": "/tmp/agent-kwin-screenshots-1/screenshot_20261012_120000.png",

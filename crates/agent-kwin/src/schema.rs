@@ -242,12 +242,6 @@ macro_rules! calls {
         }
 
         impl Call {
-            pub fn name(&self) -> &'static str {
-                match self {
-                    $(Self::$variant(_) => $name,)*
-                }
-            }
-
             pub fn requires(&self) -> Gate {
                 match self {
                     $(Self::$variant(_) => Gate::$gate,)*
@@ -947,7 +941,6 @@ mod tests {
         assert_eq!(tools().len(), 29);
         for tool in tools() {
             let call = parsed(&tool.name, minimal(&tool.name));
-            assert_eq!(call.name(), tool.name);
             let fields = serde_json::to_value(&call).expect("params serialize");
             let fields: Vec<_> = fields.as_object().expect("params are an object").keys().collect();
             let properties: Vec<_> = tool.properties().expect("properties").keys().collect();
