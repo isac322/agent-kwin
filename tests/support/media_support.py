@@ -26,7 +26,7 @@ from atspi_oracle import AtspiOracle
 from PIL import Image, ImageChops, ImageFilter
 from probe_session import PROBE_APP, PROBE_ENV
 
-from driver.models import Locator, Rect, Wait, WindowSelector
+from driver.models import Locator, Rect, Wait
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -225,9 +225,6 @@ class GuiProbe:
         )
         assert found.wait is not None and found.wait.satisfied, found.render()
         return probe
-
-    def window(self) -> WindowSelector:
-        return WindowSelector(app_id=self.app)
 
     def button(self) -> Rect:
         found = self.engine.element_query(Locator(app=self.app, query="Animation Target"))

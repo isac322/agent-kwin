@@ -163,10 +163,9 @@ extra_tests = [
 title = "Spectacle refusal on mixed-scale layouts"
 priority = "P2"
 check = "test"
-file = "tests/e2e/test_distro_capture.py"
-test = "test_spectacle_captures_what_kwin_refuses_us"
+file = "crates/agent-kwin/src/topology.rs"
+test = "opencv_spectacle_is_refused_on_a_negative_mixed_layout"
 extra_tests = [
-    "crates/agent-kwin/src/topology.rs::opencv_spectacle_is_refused_on_a_negative_mixed_layout",
     "crates/agent-kwin/src/screenshot.rs::spectacle_captures_a_burst_and_is_asked_for_its_version_once",
 ]
 # stale-name-scan: allow-end
