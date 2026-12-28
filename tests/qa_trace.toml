@@ -1411,7 +1411,7 @@ tests = [
 title = "Server usage errors exit 2"
 priority = "P1"
 tests = [
-    "tests/unit/test_server_flags.py::test_live_consent_argv_parsing",
+    "tests/unit/test_server_flags.py::test_a_usage_error_ends_the_server",
     "crates/agent-kwin/src/mcp.rs::malformed_flags_are_usage_errors",
 ]
 

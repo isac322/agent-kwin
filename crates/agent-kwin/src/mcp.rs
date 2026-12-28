@@ -1375,6 +1375,15 @@ mod tests {
         let cases: &[(&[&str], &str)] = &[
             (&["--default"], "unrecognized arguments: --default"),
             (&["foo"], "unrecognized arguments: foo"),
+            (&["--screenshot-max-edge"], "argument --screenshot-max-edge: expected one argument"),
+            (
+                &["--screenshot-max-edge", "1", "--screenshot-max-edge=wide"],
+                "argument --screenshot-max-edge: needs a pixel count (0 = no limit), got 'wide'",
+            ),
+            (
+                &["--screenshot-max-edge", "²"],
+                "argument --screenshot-max-edge: needs a pixel count (0 = no limit), got '²'",
+            ),
             (
                 &["--screenshot-max-edge", "٣"],
                 "argument --screenshot-max-edge: needs a pixel count (0 = no limit), got '٣'",

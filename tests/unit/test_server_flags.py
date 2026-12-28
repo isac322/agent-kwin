@@ -11,26 +11,11 @@ from driver._binary import BINARY
 
 from ._server import NO_DESKTOP_ENV, output
 
-_USAGE_ERROR_ARGV = [
-    ["--default"],
-    ["foo"],
-    ["--screenshot-max-edge", "٣"],
-    ["--screenshot-max-edge", "1", "--screenshot-max-edge", "2"],
-    ["--screenshot-max-edge=-1"],
-    ["--screenshot-max-edge", "0x10"],
-    ["--live-consent=bogus"],
-    ["--live-consent"],
-    ["--live-consent=elicit", "--live-consent=refuse"],
-    ["--live-consent", "refuse", "--live-consent", "refuse"],
-]
-
 
 @pytest.mark.qa("QA-MCP-022")
-@pytest.mark.parametrize("argv", _USAGE_ERROR_ARGV, ids=" ".join)
-def test_live_consent_argv_parsing(argv: list[str]) -> None:
-    """Every malformed argv is a usage error: exit 2 with usage and the error on stderr."""
+def test_a_usage_error_ends_the_server() -> None:
     result = subprocess.run(
-        [BINARY, "mcp", *argv],
+        [BINARY, "mcp", "--live-consent=bogus"],
         stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
