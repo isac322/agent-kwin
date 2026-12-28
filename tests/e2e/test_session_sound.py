@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
+import resource
 import shlex
 import shutil
 import signal
 import subprocess
 import sys
+import time
 import wave
 from array import array
 from pathlib import Path
@@ -486,6 +489,25 @@ def test_everything_works_below_a_runtime_directory_of_78_characters(
     engine.session_stop()
     # These belong to the host, as below /run/user.
     assert {entry.name for entry in runtime.iterdir()} <= {"dbus-1", "dconf", ".flatpak", "app"}
+
+
+@pytest.mark.parametrize("home", ["host", "isolated"])
+def test_the_kernel_may_not_kill_kwin_for_realtime_use(
+    start_session: Callable[..., SessionInfo], engine: AutomationEngine, home: str
+) -> None:
+    """Without rtkit, PipeWire 1.4 in KWin sets a limit of 0, with which a busy host kills it."""
+    start_session(home=home)
+    server = engine._server
+    assert server is not None
+    pgid = _session_pgid(server.pid)
+    assert pgid is not None
+    # PipeWire asks the portal first, so the limit comes a moment after the start.
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        for pid in _group_pids(pgid):
+            with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+                assert resource.prlimit(pid, resource.RLIMIT_RTTIME)[1] != 0, pid
+        time.sleep(0.2)
 
 
 def test_a_longer_runtime_directory_gives_a_warning_not_the_hosts_sound(

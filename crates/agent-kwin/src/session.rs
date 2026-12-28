@@ -786,6 +786,11 @@ fn link_to_host(runtime_dir: &Path, service_dir: &Path, name: &str) -> Result<()
 /// A wallet-enabled `kwalletrc` makes kwalletd open its popup when a client asks for the
 /// wallet, and that window takes the focus from the app under automation.
 ///
+/// PipeWire in KWin asks for realtime scheduling. Without rtkit, PipeWire 1.4 then allows the whole
+/// process no realtime at all (`RLIMIT_RTTIME` 0), and the kernel kills it as soon as it lends it
+/// realtime priority, which happens on a busy host. `DISABLE_RTKIT` does the same as this file for
+/// PipeWire before 1.4.
+///
 /// The Background portal takes every Flatpak app without a window in its compositor for a
 /// background app and can kill it. The session's portal also sees the host's Flatpak apps, so it
 /// must not run there. The portal reads this directory before all others, and before 1.22 only the
@@ -797,6 +802,12 @@ fn write_deterministic_session_config(config_dir: &Path, hidden: &str) -> Result
     fs::write(
         portal_dir.join("portals.conf"),
         format!("[preferred]\n{}{BACKGROUND_PORTAL}=none\n", portal_preferences(hidden)),
+    )?;
+    let pipewire_dir = config_dir.join("pipewire/client.conf.d");
+    fs::create_dir_all(&pipewire_dir)?;
+    fs::write(
+        pipewire_dir.join("agent-kwin.conf"),
+        "context.properties = { module.rt = false }\n",
     )?;
     fs::write(
         config_dir.join("kwalletrc"),
@@ -927,6 +938,8 @@ fn compositor_vars(
         // plasma_window_management. Safe here: there is no user desktop to protect.
         ("KWIN_SCREENSHOT_NO_PERMISSION_CHECKS", "1"),
         ("KWIN_WAYLAND_NO_PERMISSION_CHECKS", "1"),
+        // See `write_deterministic_session_config`.
+        ("DISABLE_RTKIT", "1"),
         // Pin the keymap to plain US: the EIS keyboard sends keycodes computed from a US table,
         // so a host layout such as ru,us would type "руддщ" for "hello". The first variable
         // makes KWin skip kxkbrc and locale1 and use XKB_DEFAULT_* alone.

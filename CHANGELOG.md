@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The kernel can no longer kill the KWin of a virtual session on a busy host without rtkit. PipeWire 1.4 inside KWin set the realtime limit of the whole process to 0 there. PipeWire in the KWin of virtual sessions no longer asks for realtime scheduling. ([#233](https://github.com/isac322/agent-kwin/issues/233))
+
 ## [1.0.3] - 2026-12-28
 
 ### Fixed
