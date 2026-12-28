@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from _asserts import wait_until
+from host_desktop import mount_type
 from kwin_oracle import KWinOracle
 from probe_session import PROBE_COMMAND, of_kind, probe_env, read_events
 from session_harness import live_kwin
@@ -285,6 +286,8 @@ def test_a_killed_server_leaves_its_session_to_the_user(before: set[str]) -> Non
         wait_until(lambda: not any(map(group, groups)), "a killed process is left")
         for path in map(Path, traces() - before):
             if path.is_dir():
+                if mount_type(path / "doc"):
+                    subprocess.run(["fusermount3", "-u", "-z", path / "doc"], check=False)
                 shutil.rmtree(path)
             else:
                 path.unlink(missing_ok=True)

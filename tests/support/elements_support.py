@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
 import pytest
+from _asserts import wait_until
 from atspi_oracle import AtspiOracle
 from kwin_oracle import KWinOracle
 from session_harness import session_of, virtual_session
@@ -58,6 +59,12 @@ def wait_for(
 def only(found: ElementList) -> UIElement:
     assert len(found.elements) == 1, found.render()[:2000]
     return found.elements[0]
+
+
+def placed(engine: AutomationEngine, locator: Locator) -> UIElement:
+    """The only match, once KWin has its window. The app lists its elements before that."""
+    wait_until(lambda: only(wait_for(engine, locator)).rect, f"no position: {locator}")
+    return only(engine.element_query(locator))
 
 
 def refusal(

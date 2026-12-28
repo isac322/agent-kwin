@@ -53,13 +53,18 @@ class Process(NamedTuple):
 
 
 def processes() -> list[Process]:
-    """Every live process. Zombies do not count: in a container nobody may reap them."""
+    """Every live process. Zombies do not count: in a container nobody may reap them.
+
+    A process whose main thread is a zombie still lives, also for its parent, until its last thread
+    has ended.
+    """
     found = []
     for entry in Path("/proc").glob("[0-9]*"):
         with contextlib.suppress(OSError):
             fields = (entry / "stat").read_text().rpartition(")")[2].split()
             argv = (entry / "cmdline").read_bytes().decode(errors="replace").split("\0")[:-1]
-            if fields[0] not in ("Z", "X"):
+            threads = int(fields[17])
+            if fields[0] not in ("Z", "X") or threads > 1:
                 found.append(Process(int(entry.name), int(fields[1]), int(fields[2]), argv))
     return found
 

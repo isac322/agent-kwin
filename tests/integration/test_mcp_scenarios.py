@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from atspi_oracle import AtspiOracle
-from elements_support import only, wait_for
+from elements_support import only, placed, wait_for
 from kwin_oracle import KWinOracle
 from probe_session import (
     BUTTON_KINDS,
@@ -170,7 +170,7 @@ class TestAgentTasks:
         opening = threading.Timer(0.3, zoo.send, ["dialog"])
         opening.start()
         try:
-            dialog = only(wait_for(engine, Locator(app=ZOO, role="dialog")))
+            dialog = placed(engine, Locator(app=ZOO, role="dialog"))
         finally:
             opening.join()
         assert dialog.window_id not in (None, zoo_window.id), dialog

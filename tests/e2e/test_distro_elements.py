@@ -17,6 +17,7 @@ from elements_support import (
     observed_session,
     only,
     oracle_shape,
+    placed,
     refusal,
     shape,
     wait_for,
@@ -73,7 +74,7 @@ class TestElements:
         engine, atspi, kwin = session.engine, session.atspi, session.kwin
         pid = engine.app_launch("kcalc").pid
         kcalc = Locator(app="kcalc", query="Seven", role="button")
-        seven = only(wait_for(engine, kcalc))
+        seven = placed(engine, kcalc)
         (node,) = atspi.find(app="kcalc", name="Seven", role="button")
         assert_same(seven, node, session.client_origin(seven))
         assert {"enabled", "showing", "visible"} <= set(seven.states), seven
@@ -86,7 +87,7 @@ class TestElements:
         (show_menu,) = [a for a in help_menu.actions if a.lower().replace(" ", "") == "showmenu"]
         engine.element_act(RefAddr(ref=help_menu.ref), show_menu)
         about = Locator(app="kcalc", query="About KCalc", role="menu item", match="exact")
-        opened = only(wait_for(engine, about.model_copy(update={"states": ["showing"]})))
+        opened = placed(engine, about.model_copy(update={"states": ["showing"]}))
         assert opened.rect is not None, opened
         engine.keyboard_press("escape")
         wait_for(engine, about.model_copy(update={"states": ["showing"]}), until="absent")
@@ -101,7 +102,7 @@ class TestElements:
     @pytest.mark.qa("QA-ELEM-007")
     def test_gtk_application(self, session: Session, zoo: ZooProcess) -> None:
         engine, kwin = session.engine, session.kwin
-        ok = only(engine.element_query(Locator(app=APP_ID, query="OK", role="button")))
+        ok = placed(engine, Locator(app=APP_ID, query="OK", role="button"))
         window = kwin.window(ok.window_id or "")
         assert window is not None and window.frame is not None, ok
         _, _, width, height = window.frame.as_ints()
