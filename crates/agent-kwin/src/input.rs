@@ -1166,8 +1166,7 @@ fn request_step(
 }
 
 #[cfg(test)]
-mod tests {
-
+pub mod tests {
     use std::collections::{BTreeMap, VecDeque};
     use std::process::Command;
     use std::sync::{Arc, Mutex, MutexGuard};
@@ -1184,7 +1183,7 @@ mod tests {
     const KEY_A: u32 = 30;
 
     #[derive(Debug, Clone, Copy, PartialEq)]
-    enum Event {
+    pub enum Event {
         Motion(f64, f64),
         Button(u32, bool),
         Scroll(f64, f64),
@@ -1200,10 +1199,13 @@ mod tests {
     type Fault = Box<dyn FnMut(&Event) -> bool + Send>;
 
     #[derive(Default)]
-    struct FakeState {
+    pub struct FakeState {
         events: Vec<Event>,
-        disconnected: bool,
-        lost_roles: Vec<Role>,
+        /// When each event was sent, and when the connection was closed.
+        sent: Vec<Instant>,
+        pub closed: Option<Instant>,
+        pub disconnected: bool,
+        pub lost_roles: Vec<Role>,
         /// Fails the events it returns true for, before they are recorded.
         fault: Option<Fault>,
         next_touch: u32,
@@ -1221,14 +1223,14 @@ mod tests {
     }
 
     #[derive(Clone, Default)]
-    struct FakeClient(Arc<Mutex<FakeState>>);
+    pub struct FakeClient(Arc<Mutex<FakeState>>);
 
     impl FakeClient {
-        fn state(&self) -> MutexGuard<'_, FakeState> {
+        pub fn state(&self) -> MutexGuard<'_, FakeState> {
             self.0.lock().unwrap()
         }
 
-        fn take(&self) -> Vec<Event> {
+        pub fn take(&self) -> Vec<Event> {
             std::mem::take(&mut self.state().events)
         }
 
@@ -1247,6 +1249,7 @@ mod tests {
             let modifiers = state.modifiers;
             state.modifiers_seen.push(modifiers);
             state.events.push(event);
+            state.sent.push(Instant::now());
             Ok(())
         }
     }
@@ -1310,14 +1313,16 @@ mod tests {
         fn touch_up(&mut self, touch_id: u32) -> Result<()> {
             self.record(TouchUp(touch_id))
         }
-        fn close(&mut self) {}
+        fn close(&mut self) {
+            self.state().closed.get_or_insert_with(Instant::now);
+        }
     }
 
     fn boom() -> Error {
         Error::runtime("boom")
     }
 
-    fn setup() -> (InputBackend, FakeClient) {
+    pub fn setup() -> (InputBackend, FakeClient) {
         let fake = FakeClient::default();
         (InputBackend::over("unix:path=/nonexistent", Box::new(fake.clone())), fake)
     }
@@ -1358,6 +1363,13 @@ mod tests {
         assert_eq!(fake.take(), [Motion(1.0, 6.0), Motion(0.0, 6.0), Button(BTN_LEFT, false)]);
         assert_eq!(backend.keyboard_key_up("shift"), Ok(false));
         assert_eq!(fake.take(), [Key(SHIFT, false)]);
+        assert!(backend.held().is_empty());
+
+        // A chord goes up whole, also the keys of it that are not held.
+        backend.keyboard_key_down("ctrl").unwrap();
+        fake.take();
+        assert_eq!(backend.keyboard_key_up("ctrl+shift"), Ok(true));
+        assert_eq!(fake.take(), [Key(SHIFT, false), Key(CTRL, false)]);
         assert!(backend.held().is_empty());
     }
 
@@ -1954,6 +1966,63 @@ mod tests {
     }
 
     #[test]
+    fn every_button_has_its_code() {
+        for (button, code) in [(Left, BTN_LEFT), (Right, BTN_RIGHT), (Middle, 0x112)] {
+            let (mut backend, fake) = setup();
+            backend.mouse_click(5, 6, button, 3, &[], 0).unwrap();
+            let click = [Button(code, true), Button(code, false)];
+            assert_eq!(fake.take()[2..], [click, click, click].concat());
+            backend.mouse_drag(5, 6, 5, 6, button, &[], &[], 0).unwrap();
+            let events = fake.take();
+            assert_eq!((events[2], events.last()), (Button(code, true), Some(&click[1])));
+        }
+    }
+
+    /// The least time in ms before each event of a gesture but the first. The approach is two
+    /// motions at once.
+    #[test]
+    fn gestures_keep_their_pace() {
+        type Gesture = fn(&mut InputBackend) -> Result<()>;
+        let drag = [&[0, 50, 20][..], &[10; 9], &[10 + 100], &[10; 19], &[10 + 150 + 20]].concat();
+        let gestures: [(&str, Gesture, Vec<u64>); 13] = [
+            ("click", |b| b.mouse_click(9, 9, Left, 1, &[], 0), vec![0, 20, 25]),
+            ("negative hold", |b| b.mouse_click(9, 9, Left, 1, &[], -5), vec![0, 20, 25]),
+            // Only the last press is prolonged.
+            ("double", |b| b.mouse_click(9, 9, Left, 2, &[], 200), vec![0, 20, 25, 60, 200]),
+            ("modifier", |b| b.mouse_click(9, 9, Left, 1, &[CTRL], 0), vec![0, 20, 10, 25, 10]),
+            // Three segments of ten steps. Only a positive dwell pauses.
+            (
+                "drag",
+                |b| b.mouse_drag(0, 9, 90, 9, Left, &[], &[(30, 9, 100), (60, 9, -10)], 150),
+                drag,
+            ),
+            ("smooth", |b| b.mouse_scroll(9, 9, 3, false, false, 3), vec![0, 20, 10, 10, 10]),
+            ("detents", |b| b.mouse_scroll(9, 9, 2, false, true, 2), vec![0, 20, 10, 10]),
+            ("chord", |b| b.keyboard_key("keyboard_press", "ctrl+a"), vec![10, 10, 10]),
+            ("text", |b| b.keyboard_type("ab"), vec![10, 20, 10]),
+            ("tap", |b| b.touch_tap(9, 9, 0), vec![10]),
+            ("long tap", |b| b.touch_tap(9, 9, 200), vec![200]),
+            // Ten steps at least, of 1 ms at least.
+            ("swipe", |b| b.touch_swipe(9, 9, 99, 9, -50), [&[0][..], &[1; 10]].concat()),
+            ("slow swipe", |b| b.touch_swipe(9, 9, 99, 9, 200), [&[0][..], &[10; 20]].concat()),
+        ];
+        for (name, gesture, least) in gestures {
+            let (mut backend, fake) = setup();
+            gesture(&mut backend).unwrap();
+            let sent = std::mem::take(&mut fake.state().sent);
+            let gaps: Vec<Duration> = sent.windows(2).map(|pair| pair[1] - pair[0]).collect();
+            assert_eq!(gaps.len(), least.len(), "{name}: {:?}", fake.take());
+            for (index, (gap, least)) in gaps.iter().zip(&least).enumerate() {
+                assert!(*gap >= Duration::from_millis(*least), "{name}, gap {index}: {gaps:?}");
+            }
+            // Generous, since a busy computer oversleeps.
+            let total: Duration = gaps.iter().sum();
+            let most = Duration::from_millis(3 * least.iter().sum::<u64>() + 500);
+            assert!(total <= most, "{name}: {total:?}");
+        }
+    }
+
+    #[test]
     fn scroll_units_and_steps() {
         use Event::{Scroll, ScrollDiscrete, ScrollStop};
         let cases: [(i64, bool, bool, i64, &[Event]); 5] = [
@@ -2128,6 +2197,12 @@ mod tests {
             events[20..],
             [TouchMove(3, 300.0, 190.0), TouchMove(4, 300.0, 210.0), TouchUp(3), TouchUp(4)]
         );
+
+        // An odd number of fingers has one on the path itself.
+        backend.touch_multi_swipe(300, 100, 300, 200, 3, 0).unwrap();
+        let down =
+            [TouchDown(5, 300.0, 80.0), TouchDown(6, 300.0, 100.0), TouchDown(7, 300.0, 120.0)];
+        assert_eq!(fake.take()[..3], down);
     }
 
     // -- Release on failure -----------------------------------------------
