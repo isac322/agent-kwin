@@ -71,6 +71,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           workspaces: crates/agent-kwin
+          key: ${{ matrix.check }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: ${{ matrix.command }}
 
