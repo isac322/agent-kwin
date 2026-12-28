@@ -2018,14 +2018,7 @@ mod tests {
 
     /// An engine in a live session on the bus of `kwin`.
     fn connected(kwin: &FakeKWin) -> Engine {
-        let mut engine = Engine::new(0).unwrap();
-        engine.session = Some(Session::connect_live(
-            kwin.address().to_owned(),
-            "wayland-unused".to_owned(),
-            PathBuf::from("/nonexistent"),
-            Retention::default(),
-        ));
-        engine
+        Engine::in_live_session(kwin.address())
     }
 
     fn place(kwin: &FakeKWin, arguments: serde_json::Value) -> Result<WindowPlaceResult> {
@@ -2059,6 +2052,7 @@ mod tests {
                 "windowFound": true, "desktopFound": true, "current": D1, "before": [D1],
                 "beforeOnAllDesktops": false
             })),
+            "desktops" if matches!(readback(), Answer::Fail(_)) => Answer::Fail("gone"),
             "desktops" => Answer::Report(json!({
                 "desktops": [{"id": D1, "name": "Desktop 1", "current": true},
                              {"id": D2, "name": "Desktop 2", "current": false}],
@@ -2108,6 +2102,7 @@ mod tests {
         assert_eq!(result.applied, PlaceApplied { frame: Some(false), desktop: Some(false) });
         assert_eq!(result.pending, ["y"]);
         assert_eq!(result.requested_desktop.as_deref(), Some(D2));
+        assert_eq!(result.current_desktop_after, None);
         assert_eq!(result.before.desktops, [D1]);
 
         // The window vanished: that is an observation, not a failure to observe.
@@ -2531,5 +2526,198 @@ mod tests {
         // GTK 3 crashes when the accessibility client leaves while it handles a key.
         let closed = session.client.state().closed.expect("the connection is closed");
         assert!(closed.elapsed() >= INPUT_SETTLE, "{:?}", closed.elapsed());
+    }
+
+    // -- window_focus and window_close --
+
+    impl Engine {
+        /// An engine in a live session on this bus, without input and without a compositor.
+        pub(crate) fn in_live_session(dbus_address: &str) -> Self {
+            let mut engine = Self::new(0).unwrap();
+            engine.session = Some(Session::connect_live(
+                dbus_address.to_owned(),
+                "/nonexistent/wayland-unused".to_owned(),
+                PathBuf::from("/nonexistent"),
+                Retention::default(),
+            ));
+            engine
+        }
+    }
+
+    #[test]
+    fn every_window_mutator_refuses_an_empty_selector_before_the_session() {
+        for (tool, rest) in [
+            ("window_focus", json!({})),
+            ("window_close", json!({})),
+            ("window_place", json!({"desktop": D2})),
+        ] {
+            for selector in [json!({}), json!({"id": null, "app_id": null}), json!({"caption": ""})]
+            {
+                let mut arguments = rest.clone();
+                arguments["window"] = selector;
+                let error = invalid(execute(tool, arguments));
+                assert!(error.starts_with("window needs at least one non-empty field"), "{error}");
+            }
+        }
+    }
+
+    fn focus(kwin: &FakeKWin, selector: serde_json::Value) -> Result<WindowFocusResult> {
+        let arguments = json!({"window": selector});
+        let call = parse_call("window_focus", arguments.as_object().unwrap()).unwrap();
+        match connected(kwin).execute(call, CloseConsent::NotRequired)? {
+            ToolResult::WindowFocusResult(result) => Ok(result),
+            _ => panic!("not a focus result"),
+        }
+    }
+
+    /// Knows KCalc until it is activated, then gives `readback`.
+    fn focusing(readback: impl Fn() -> Answer + Send + 'static) -> FakeKWin {
+        let mut activated = false;
+        FakeKWin::start(move |script| match script {
+            "windows" if activated => readback(),
+            "windows" => Answer::Report(json!([kcalc([100, 100, 400, 300], D1)])),
+            "activate" => {
+                activated = true;
+                Answer::Report(json!({"found": true}))
+            }
+            other => panic!("unexpected script {other}"),
+        })
+    }
+
+    #[test]
+    fn a_focus_reports_what_is_read_back() {
+        let selector = json!({"app_id": "kcalc"});
+        let kwin = focusing(|| {
+            let active = json!({"resourceClass": "org.kde.kcalc", "active": true});
+            Answer::Report(json!([record("{other}", json!({})), record(WINDOW_ID, active)]))
+        });
+        let result = focus(&kwin, selector.clone()).unwrap();
+        assert_eq!((result.window_id.as_str(), result.observation_error), (WINDOW_ID, None));
+        let window = result.window.unwrap();
+        assert_eq!((window.id.as_str(), window.active), (WINDOW_ID, true));
+        assert_eq!(kwin.scripts(), ["windows", "activate", "windows"]);
+        assert!(kwin.sources("activate")[0].contains(&format!("var target = \"{WINDOW_ID}\";")));
+
+        // The window closed itself when it got the focus.
+        let result = focus(&focusing(|| Answer::Report(json!([]))), selector.clone()).unwrap();
+        assert_eq!((result.window, result.observation_error), (None, None));
+
+        let result = focus(&focusing(|| Answer::Fail("gone")), selector).unwrap();
+        assert_eq!(result.window, None);
+        assert!(result.observation_error.unwrap().contains("gone"));
+    }
+
+    #[test]
+    fn a_focus_without_exactly_one_window_activates_nothing() {
+        let kwin = FakeKWin::start(|_| {
+            let twin = record("{k2}", json!({"resourceClass": "org.kde.kcalc", "popup": true}));
+            Answer::Report(json!([kcalc([100, 100, 400, 300], D1), twin]))
+        });
+        let error = invalid(focus(&kwin, json!({"app_id": "kcalc"})));
+        assert!(error.starts_with("2 windows match {app_id='kcalc'}: "), "{error}");
+        let error = invalid(focus(&kwin, json!({"app_id": "nope"})));
+        assert_eq!(error, "No window matches {app_id='nope'}.\nList windows with window_list.");
+        assert_eq!(kwin.scripts(), ["windows", "windows"]);
+    }
+
+    #[test]
+    fn a_failed_window_query_names_the_cause() {
+        let kwin = FakeKWin::start(|_| Answer::Fail("no scripting"));
+        for tool in ["window_list", "window_focus", "window_close"] {
+            let arguments = match tool {
+                "window_list" => json!({}),
+                _ => json!({"window": {"id": WINDOW_ID}}),
+            };
+            let call = parse_call(tool, arguments.as_object().unwrap()).unwrap();
+            let error = runtime(connected(&kwin).execute(call, CloseConsent::Accepted));
+            assert!(error.starts_with("Window list unavailable: "), "{tool}: {error}");
+            assert!(error.contains("no scripting"), "{tool}: {error}");
+        }
+    }
+
+    fn close(
+        kwin: &FakeKWin,
+        selector: serde_json::Value,
+        consent: CloseConsent,
+    ) -> Result<WindowCloseResult> {
+        let arguments = json!({"window": selector});
+        let call = parse_call("window_close", arguments.as_object().unwrap()).unwrap();
+        match connected(kwin).execute(call, consent)? {
+            ToolResult::WindowCloseResult(result) => Ok(result),
+            _ => panic!("not a close result"),
+        }
+    }
+
+    /// Lists KCalc and a panel that cannot be closed; answers a close request with `reply`.
+    fn closing(reply: serde_json::Value) -> FakeKWin {
+        FakeKWin::start(move |script| match script {
+            "windows" => Answer::Report(json!([
+                kcalc([100, 100, 400, 300], D1),
+                record("{panel}", json!({"dock": true, "closeable": false})),
+            ])),
+            "close" => Answer::Report(reply.clone()),
+            other => panic!("unexpected script {other}"),
+        })
+    }
+
+    #[test]
+    fn a_live_close_is_requested_only_with_consent() {
+        let selector = json!({"id": WINDOW_ID});
+        let reply = json!({"found": true, "closeable": true, "app": "kcalc", "caption": "new"});
+        let kwin = closing(reply);
+        let result = close(&kwin, selector.clone(), CloseConsent::Accepted).unwrap();
+        assert_eq!((result.requested, result.refusal), (true, None));
+        assert_eq!(result.consent, Some(CloseConsent::Accepted));
+        // As KWin named the window when it was asked to close.
+        assert_eq!(result.caption.as_deref(), Some("new"));
+        assert_eq!(kwin.scripts(), ["windows", "close"]);
+        assert!(kwin.sources("close")[0].contains(&format!("var target = \"{WINDOW_ID}\";")));
+
+        for (given, reported) in [
+            (CloseConsent::NotRequired, CloseConsent::Unsupported),
+            (CloseConsent::Unsupported, CloseConsent::Unsupported),
+            (CloseConsent::Declined, CloseConsent::Declined),
+            (CloseConsent::Cancelled, CloseConsent::Cancelled),
+            (CloseConsent::NotConfirmed, CloseConsent::NotConfirmed),
+        ] {
+            let kwin = closing(json!(null));
+            let result = close(&kwin, selector.clone(), given).unwrap();
+            assert_eq!((result.requested, result.consent), (false, Some(reported)));
+            assert_eq!(result.refusal, Some(CloseRefusal::NoConsent));
+            assert_eq!(kwin.scripts(), ["windows"]);
+        }
+    }
+
+    #[test]
+    fn a_window_that_cannot_be_closed_is_a_refusal() {
+        let outcome = |kwin: &FakeKWin, id: &str| {
+            let result = close(kwin, json!({"id": id}), CloseConsent::Accepted).unwrap();
+            assert!(!result.requested, "{result:?}");
+            result.refusal.unwrap()
+        };
+        let kwin = closing(json!(null));
+        assert_eq!(outcome(&kwin, "{panel}"), CloseRefusal::NotCloseable);
+        assert_eq!(outcome(&kwin, "{nope}"), CloseRefusal::NoWindow);
+        assert_eq!(kwin.scripts(), ["windows", "windows"]);
+
+        // It vanished, or changed, after it was listed.
+        let kwin = closing(json!({"found": false}));
+        assert_eq!(outcome(&kwin, WINDOW_ID), CloseRefusal::NoWindow);
+        let kwin = closing(json!({"found": true, "closeable": false}));
+        assert_eq!(outcome(&kwin, WINDOW_ID), CloseRefusal::NotCloseable);
+
+        // Only an id may name no window; any other selector has to match.
+        let error = invalid(close(&kwin, json!({"app_id": "nope"}), CloseConsent::Accepted));
+        assert_eq!(error, "No window matches {app_id='nope'}.\nList windows with window_list.");
+    }
+
+    #[test]
+    fn an_unreachable_compositor_is_reported() {
+        let call = parse_call("wayland_list", json!({}).as_object().unwrap()).unwrap();
+        let mut engine = Engine::in_live_session("unix:path=/nonexistent");
+        assert_eq!(
+            runtime(engine.execute(call, CloseConsent::NotRequired)),
+            "wayland-info failed: failed to create display: No such file or directory\n"
+        );
     }
 }

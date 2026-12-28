@@ -942,9 +942,11 @@ extra_tests = []
 title = "wayland_list missing binary hint, nonzero exit, 10 s timeout"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_elements_windows_native.py"
-test = "test_unreachable_compositor_is_reported"
-extra_tests = ["tests/integration/test_elements_windows_native.py::test_stopped_kwin_times_out_every_query"]
+file = "crates/agent-kwin/src/engine.rs"
+test = "an_unreachable_compositor_is_reported"
+extra_tests = [
+    "tests/integration/test_stopped_compositor.py::test_stopped_kwin_times_out_every_query",
+]
 # stale-name-scan: allow-end
 
 [items."QA-GATE-001"]
@@ -1033,8 +1035,8 @@ extra_tests = ["tests/unit/test_schema_rules.py::test_additional_properties_fals
 title = "Injected DI name (consent) is an unknown key; prompt cannot be bypassed"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_window_close_consent.py"
-test = "test_injected_consent_argument_rejected"
+file = "crates/agent-kwin/src/mcp.rs"
+test = "nobody_is_asked_about_a_close_that_cannot_happen"
 extra_tests = []
 
 [items."QA-GATE-012"]
@@ -2580,17 +2582,19 @@ extra_tests = []
 title = "window_list lists every KWin window with all fields"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_window_kinds.py"
-test = "test_dialog_popup_tooltip_listed_with_kind"
-extra_tests = ["tests/integration/test_window_list.py::test_moveable_resizeable_closeable_match_kwin"]
+file = "tests/e2e/test_distro_windows.py"
+test = "test_window_list_equals_kwin"
+extra_tests = [
+    "tests/integration/test_window_rules.py::test_restrictions_are_reported_and_respected",
+]
 
 # stale-name-scan: allow-begin
 [items."QA-WIN-002"]
 title = "filter kind ['normal'] reproduces the 0.11 window_geometry set"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_window_list.py"
-test = "test_filter_kind_normal_equals_0_11_window_geometry_set"
+file = "crates/agent-kwin/src/kwin.rs"
+test = "selector_matching_rules"
 extra_tests = []
 # stale-name-scan: allow-end
 
@@ -2598,16 +2602,16 @@ extra_tests = []
 title = "app_id ci substring of resourceClass; id exact; fields AND-ed"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_window_list.py"
-test = "test_app_id_substring_id_exact_and"
+file = "crates/agent-kwin/src/kwin.rs"
+test = "selector_matching_rules"
 extra_tests = []
 
 [items."QA-WIN-004"]
 title = "caption is a separate field; no class+caption haystack"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_window_list.py"
-test = "test_caption_separate_from_app_id"
+file = "crates/agent-kwin/src/kwin.rs"
+test = "selector_matching_rules"
 extra_tests = []
 
 # stale-name-scan: allow-begin
@@ -2615,43 +2619,47 @@ extra_tests = []
 title = "active filter reports the active dialog/popup/normal window; none active -> []"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_window_list.py"
-test = "test_filter_active_true_reports_the_active_window_kind"
-extra_tests = []
+file = "crates/agent-kwin/src/kwin.rs"
+test = "selector_matching_rules"
+extra_tests = ["crates/agent-kwin/src/models.rs::windows_render_and_serialize_like_pydantic"]
 # stale-name-scan: allow-end
 
 [items."QA-WIN-006"]
 title = "active:false filter returns all but the active window"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_window_list.py"
-test = "test_filter_active_false"
+file = "crates/agent-kwin/src/kwin.rs"
+test = "selector_matching_rules"
 extra_tests = []
 
 [items."QA-WIN-007"]
 title = "Empty filter result is non-error with 0.11 text"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_window_list.py"
-test = "test_unknown_app_id_returns_empty_list_not_error"
+file = "crates/agent-kwin/src/models.rs"
+test = "windows_render_and_serialize_like_pydantic"
 extra_tests = []
 
 [items."QA-WIN-008"]
 title = "WindowSelector validation: {} as mutator target, kind outside enum, kind:[] are teaching errors; null filter = all"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_window_selector_errors.py"
-test = "test_selector_validation"
-extra_tests = []
+file = "crates/agent-kwin/src/engine.rs"
+test = "every_window_mutator_refuses_an_empty_selector_before_the_session"
+extra_tests = [
+    "crates/agent-kwin/src/schema.rs::validation_texts",
+    "crates/agent-kwin/src/kwin.rs::selector_matching_rules",
+]
 
 [items."QA-WIN-009"]
 title = "KWin script timeouts: 5 s script, 30 s query subprocess"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_elements_windows_native.py"
-test = "test_stopped_kwin_times_out_every_query"
+file = "crates/agent-kwin/src/kwin.rs"
+test = "a_kwin_that_hangs_ends_the_query_at_its_bound"
 extra_tests = [
     "crates/agent-kwin/src/kwin.rs::a_script_that_never_reports_is_an_error_after_its_own_timeout",
+    "tests/integration/test_stopped_compositor.py::test_stopped_kwin_times_out_every_query",
 ]
 
 [items."QA-WIN-010"]
@@ -2669,8 +2677,8 @@ extra_tests = [
 title = "desktop_list: desktops in KWin order with exactly one current"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_desktop_list.py"
-test = "test_desktops_in_kwin_order_with_current"
+file = "tests/e2e/test_distro_windows.py"
+test = "test_a_window_moves_to_another_desktop_without_its_relatives"
 extra_tests = []
 
 [items."QA-WIN-012"]
@@ -2685,80 +2693,85 @@ extra_tests = []
 title = "window_focus by id activates exactly that window"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_window_focus.py"
-test = "test_focus_by_id_activates_exactly_that_window"
-extra_tests = []
+file = "tests/e2e/test_distro_windows.py"
+test = "test_one_of_two_twins_is_focused_and_closed"
+extra_tests = ["crates/agent-kwin/src/engine.rs::a_focus_reports_what_is_read_back"]
 
 [items."QA-WIN-014"]
 title = "Dialogs focusable by id (normalWindow guard dropped)"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_window_focus.py"
-test = "test_focus_dialog_is_allowed_no_normal_window_guard"
+file = "tests/integration/test_windows.py"
+test = "test_windows_of_every_kind_are_reachable_by_id"
 extra_tests = []
 
 [items."QA-WIN-015"]
 title = "Name match needs exactly one: ambiguity lists ids+kinds with hint; kind ['normal'] recovers"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_window_kinds.py"
-test = "test_app_id_selector_ambiguous_while_menu_open_lists_kinds"
-extra_tests = []
+file = "crates/agent-kwin/src/kwin.rs"
+test = "select_one_returns_the_only_match_or_teaches"
+extra_tests = [
+    "crates/agent-kwin/src/engine.rs::a_focus_without_exactly_one_window_activates_nothing",
+]
 
 [items."QA-WIN-016"]
 title = "Two normal windows with the same caption stay ambiguous (no first-match fallback)"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_window_kinds.py"
-test = "test_same_caption_two_normal_windows_ambiguous"
+file = "crates/agent-kwin/src/kwin.rs"
+test = "select_one_returns_the_only_match_or_teaches"
 extra_tests = []
 
 [items."QA-WIN-017"]
 title = "Zero selector matches is a ToolError"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_window_focus.py"
-test = "test_focus_zero_matches_error"
+file = "crates/agent-kwin/src/engine.rs"
+test = "a_focus_without_exactly_one_window_activates_nothing"
 extra_tests = []
 
 [items."QA-WIN-018"]
 title = "Vanished after focus -> window:null non-error"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_window_focus.py"
-test = "test_focus_vanished_window_reports_window_null_non_error"
+file = "crates/agent-kwin/src/engine.rs"
+test = "a_focus_reports_what_is_read_back"
 extra_tests = []
 
 [items."QA-WIN-019"]
 title = "Focus on other-desktop/minimized window: KWin activate semantics, observed-after state"
 priority = "P2"
 check = "test"
-file = "tests/integration/test_window_focus.py"
-test = "test_focus_other_desktop_reports_observed_after"
+file = "tests/integration/test_windows.py"
+test = "test_a_focus_shows_what_kwin_made_of_a_hidden_window"
 extra_tests = []
 
 [items."QA-WIN-020"]
 title = "window_place move/resize with before/applied/pending readback incl. moveable/resizeable"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_window_place.py"
-test = "test_readback_applied_vs_pending"
-extra_tests = ["tests/integration/test_window_place.py::test_before_reports_moveable_resizeable"]
+file = "tests/e2e/test_distro_windows.py"
+test = "test_a_window_is_moved_and_resized"
+extra_tests = [
+    "tests/integration/test_window_rules.py::test_restrictions_are_reported_and_respected",
+    "crates/agent-kwin/src/engine.rs::placement_is_judged_by_the_readback",
+]
 
 [items."QA-WIN-021"]
 title = "PartialRect keeps omitted fields"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_window_place.py"
-test = "test_partial_frame_keeps_omitted_fields"
+file = "tests/e2e/test_distro_windows.py"
+test = "test_a_window_is_moved_and_resized"
 extra_tests = []
 
 [items."QA-WIN-022"]
 title = "window_place validation as 0.11; nothing dispatched on error"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_window_place.py"
-test = "test_beyond_workspace_rejected_without_dispatch"
+file = "tests/integration/test_windows.py"
+test = "test_a_frame_beyond_the_workspace_assigns_nothing"
 extra_tests = [
     "crates/agent-kwin/src/engine.rs::window_place_checks_its_arguments_before_the_session",
 ]
@@ -2767,41 +2780,44 @@ extra_tests = [
 title = "Move to desktop by id does not switch or activate"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_window_place_desktop.py"
-test = "test_moves_exactly_one_window_without_switching"
+file = "tests/e2e/test_distro_windows.py"
+test = "test_a_window_moves_to_another_desktop_without_its_relatives"
 extra_tests = []
 
 [items."QA-WIN-024"]
 title = "on_all_desktops window ends on exactly the target"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_window_place_desktop.py"
-test = "test_on_all_desktops_ends_on_exactly_the_target"
+file = "tests/integration/test_windows.py"
+test = "test_frame_and_desktop_are_set_together"
 extra_tests = []
 
 [items."QA-WIN-025"]
 title = "Desktop then frame order"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_window_place.py"
-test = "test_desktop_then_frame_order"
-extra_tests = []
+file = "crates/agent-kwin/src/engine.rs"
+test = "a_placement_checks_the_desktop_then_sets_the_frame_then_the_desktop"
+extra_tests = ["tests/integration/test_windows.py::test_frame_and_desktop_are_set_together"]
 
 [items."QA-WIN-026"]
 title = "Desktop ids only; positional numbers/names never match; unknown window"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_elements_windows_native.py"
-test = "test_unknown_window_or_desktop_changes_nothing"
-extra_tests = []
+file = "tests/integration/test_windows.py"
+test = "test_only_an_id_names_a_desktop"
+extra_tests = ["crates/agent-kwin/src/engine.rs::desktop_refusals_name_the_reason"]
 
 [items."QA-WIN-027"]
 title = "Transient/modal refusal: 'nothing was changed'"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_window_place_desktop.py"
-test = "test_transient_parent_child_modal_refusal"
-extra_tests = []
+file = "tests/integration/test_window_transients.py"
+test = "test_a_window_moves_only_if_no_transient_would_follow"
+extra_tests = [
+    "tests/integration/test_window_transients.py::test_a_modal_dialog_would_take_its_main_window_along",
+    "tests/e2e/test_distro_windows.py::test_a_window_moves_to_another_desktop_without_its_relatives",
+]
 
 [items."QA-WIN-028"]
 title = "X11 group-transient refusal (unit-only known limit)"
@@ -2815,166 +2831,178 @@ extra_tests = ["crates/agent-kwin/src/engine.rs::a_refused_placement_assigns_not
 title = "Readback failure is data: vanished -> window:null; failed -> observation_error; applied false"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_window_place.py"
-test = "test_window_null_when_window_closes_during_place"
-extra_tests = [
-    "tests/integration/test_elements_windows_native.py::test_place_reports_a_failed_readback",
-    "crates/agent-kwin/src/engine.rs::a_placement_that_cannot_be_read_back_is_data",
-]
+file = "crates/agent-kwin/src/engine.rs"
+test = "a_placement_that_cannot_be_read_back_is_data"
+extra_tests = []
 
 [items."QA-WIN-030"]
 title = "Shell surface targetable by id; KWin decides the outcome"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_window_kinds.py"
-test = "test_shell_surface_kind_and_close_refusal"
-extra_tests = ["tests/integration/test_window_place.py::test_shell_surface_id_accepted"]
+file = "tests/integration/test_windows.py"
+test = "test_windows_of_every_kind_are_reachable_by_id"
+extra_tests = []
 
 [items."QA-WIN-031"]
 title = "Virtual window_close closes exactly the targeted id; consent not_required; text points at window_list"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_window_close.py"
-test = "test_virtual_close_consent_not_required_closes_only_target"
-extra_tests = []
+file = "tests/e2e/test_distro_windows.py"
+test = "test_one_of_two_twins_is_focused_and_closed"
+extra_tests = ["crates/agent-kwin/src/models.rs::windows_render_and_serialize_like_pydantic"]
 
 [items."QA-WIN-032"]
 title = "Dialog close by id; active dialog addressable via {active:true}"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_window_close.py"
-test = "test_dialog_close_by_id"
+file = "tests/integration/test_windows.py"
+test = "test_the_active_dialog_closes"
 extra_tests = []
 
 [items."QA-WIN-033"]
 title = "closeable=false -> non-error refusal, no prompt"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_window_close_consent.py"
-test = "test_closeable_false_is_non_error_refusal_not_closeable"
-extra_tests = []
+file = "tests/integration/test_window_rules.py"
+test = "test_restrictions_are_reported_and_respected"
+extra_tests = [
+    "crates/agent-kwin/src/mcp.rs::nobody_is_asked_about_a_close_that_cannot_happen",
+    "crates/agent-kwin/src/engine.rs::a_window_that_cannot_be_closed_is_a_refusal",
+]
 
 [items."QA-WIN-034"]
 title = "App refuses close (delete-event True): requested true, window still present"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_window_close.py"
-test = "test_app_refuses_close"
+file = "tests/integration/test_windows.py"
+test = "test_an_app_may_refuse_to_close"
 extra_tests = []
 
 [items."QA-WIN-035"]
 title = "Live: accept + confirm:true closes; message and schema verbatim"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_window_close_consent.py"
-test = "test_live_elicit_accept_decline_cancel_unconfirmed"
-extra_tests = []
+file = "crates/agent-kwin/src/mcp.rs"
+test = "a_live_window_closes_only_when_the_user_confirms"
+extra_tests = [
+    "tests/integration/test_window_close_consent.py::test_the_answer_of_the_user_decides",
+]
 
 [items."QA-WIN-036"]
 title = "Live: accepted but unchecked -> not_confirmed"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_window_close_consent.py"
-test = "test_live_accepted_unchecked_not_confirmed"
-extra_tests = []
+file = "crates/agent-kwin/src/mcp.rs"
+test = "a_live_window_closes_only_when_the_user_confirms"
+extra_tests = ["crates/agent-kwin/src/models.rs::windows_render_and_serialize_like_pydantic"]
 
 [items."QA-WIN-037"]
 title = "Live: decline and cancel per-outcome texts verbatim"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_window_close_consent.py"
-test = "test_live_decline_and_cancel_texts"
-extra_tests = []
+file = "crates/agent-kwin/src/mcp.rs"
+test = "a_live_window_closes_only_when_the_user_confirms"
+extra_tests = [
+    "crates/agent-kwin/src/models.rs::windows_render_and_serialize_like_pydantic",
+    "tests/integration/test_window_close_consent.py::test_the_answer_of_the_user_decides",
+]
 
 [items."QA-WIN-038"]
 title = "Live: client capability shapes; non-form clients get the unsupported refusal without prompt"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_window_close_consent.py"
-test = "test_live_client_without_form_elicitation_is_refused_unasked"
+file = "crates/agent-kwin/src/mcp.rs"
+test = "only_a_client_that_can_show_a_form_is_asked"
 extra_tests = []
 
 [items."QA-WIN-039"]
 title = "Live: unknown id -> non-error no_window without prompt"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_window_close_consent.py"
-test = "test_live_unknown_id_no_window_without_prompt"
+file = "crates/agent-kwin/src/mcp.rs"
+test = "nobody_is_asked_about_a_close_that_cannot_happen"
 extra_tests = []
 
 [items."QA-WIN-040"]
 title = "Live: closes exactly the resolved id (TOCTOU)"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_window_close_consent.py"
-test = "test_toctou_recheck_closes_only_resolved_id"
+file = "crates/agent-kwin/src/mcp.rs"
+test = "a_window_that_replaced_the_one_in_question_stays_open"
 extra_tests = []
 
 [items."QA-WIN-041"]
 title = "Live re-check on the tool thread refuses if session state changed"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_window_close_consent.py"
-test = "test_toctou_recheck_closes_only_resolved_id"
-extra_tests = ["crates/agent-kwin/src/engine.rs::a_live_session_closes_only_with_accepted_consent"]
+file = "crates/agent-kwin/src/engine.rs"
+test = "a_live_close_is_requested_only_with_consent"
+extra_tests = [
+    "crates/agent-kwin/src/engine.rs::a_live_session_closes_only_with_accepted_consent",
+]
 
 [items."QA-WIN-042"]
 title = "Window lookup failure is a ToolError; no elicitation"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_window_close_consent.py"
-test = "test_live_failed_lookup_is_a_tool_error_without_prompt"
-extra_tests = ["tests/integration/test_window_close.py::test_app_name_no_match_is_tool_error"]
+file = "crates/agent-kwin/src/mcp.rs"
+test = "nobody_is_asked_about_a_close_that_cannot_happen"
+extra_tests = ["crates/agent-kwin/src/engine.rs::a_failed_window_query_names_the_cause"]
 
 [items."QA-WIN-043"]
 title = "--live-consent=refuse refuses live closes without prompting; virtual unaffected"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_window_close_consent.py"
-test = "test_live_consent_refuse_flag_never_asks"
-extra_tests = []
+file = "crates/agent-kwin/src/mcp.rs"
+test = "only_a_client_that_can_show_a_form_is_asked"
+extra_tests = [
+    "tests/integration/test_window_close_consent.py::test_a_virtual_session_never_asks_even_if_live_closes_are_refused",
+]
 
 [items."QA-WIN-044"]
 title = "No server-side consent timeout; client cancellation clean; EOF while pending exits bounded"
 priority = "P1"
 check = "test"
 file = "tests/integration/test_window_close_consent.py"
-test = "test_no_server_side_consent_timeout"
-extra_tests = ["crates/agent-kwin/src/mcp.rs::a_question_waits_for_the_user_without_a_timeout"]
+test = "test_a_client_that_leaves_with_a_question_open"
+extra_tests = [
+    "crates/agent-kwin/src/mcp.rs::a_question_waits_for_the_user_without_a_timeout",
+    "crates/agent-kwin/src/mcp.rs::other_tools_run_while_a_question_is_open_and_a_cancelled_one_closes_nothing",
+]
 
 [items."QA-WIN-045"]
 title = "A pending consent prompt does not block the tool thread"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_window_close_consent.py"
-test = "test_pending_prompt_does_not_block_tool_thread"
+file = "crates/agent-kwin/src/mcp.rs"
+test = "other_tools_run_while_a_question_is_open_and_a_cancelled_one_closes_nothing"
 extra_tests = []
 
 [items."QA-WIN-046"]
 title = "element window_id passes straight to a window mutator"
 priority = "P1"
 check = "test"
-file = "tests/integration/test_window_kinds.py"
-test = "test_element_window_id_to_window_close"
+file = "tests/integration/test_windows.py"
+test = "test_the_window_id_of_an_element_closes_its_window"
 extra_tests = []
 
 [items."QA-WIN-047"]
 title = "KWin script injection via window id / caption is inert"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_window_kinds.py"
-test = "test_kwin_script_injection_inert"
-extra_tests = []
+file = "tests/integration/test_windows.py"
+test = "test_text_of_the_caller_never_runs_as_a_script"
+extra_tests = ["crates/agent-kwin/src/kwin.rs::values_stay_literals_in_the_script"]
 
 [items."QA-WIN-048"]
 title = "Consent flow unit: every outcome text verbatim, refuse flag, shutdown gate first"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_window_close_consent.py"
-test = "test_live_elicit_accept_decline_cancel_unconfirmed"
+file = "crates/agent-kwin/src/models.rs"
+test = "windows_render_and_serialize_like_pydantic"
 extra_tests = [
-    "tests/integration/test_window_close_consent.py::test_live_accepted_unchecked_not_confirmed",
-    "tests/integration/test_window_close_consent.py::test_live_decline_and_cancel_texts",
+    "crates/agent-kwin/src/mcp.rs::only_a_client_that_can_show_a_form_is_asked",
+    "crates/agent-kwin/src/mcp.rs::once_shutdown_began_window_close_asks_nobody",
 ]
 
 [items."QA-WIN-049"]
@@ -2989,16 +3017,16 @@ extra_tests = []
 title = "Consent answers cannot be forged or replayed (2026-07-28 era)"
 priority = "P0"
 check = "test"
-file = "tests/integration/test_window_close_consent.py"
-test = "test_consent_answers_cannot_be_forged_or_replayed"
-extra_tests = []
+file = "crates/agent-kwin/src/mcp.rs"
+test = "answers_cannot_be_forged_or_replayed"
+extra_tests = ["crates/agent-kwin/src/mcp.rs::only_the_same_call_can_redeem_a_question"]
 
 [items."QA-WIN-051"]
 title = "Active layer-shell panel reported with kind 'shell' (F184 panel leg)"
 priority = "P2"
 check = "test"
-file = "tests/integration/test_window_list.py"
-test = "test_filter_active_true_reports_shell_when_panel_active"
+file = "tests/integration/test_windows.py"
+test = "test_windows_of_every_kind_are_reachable_by_id"
 extra_tests = []
 
 [items."QA-SES-026"]
