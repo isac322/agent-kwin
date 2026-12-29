@@ -1,5 +1,7 @@
 //! The flags of `agent-kwin mcp` and `agent-kwin repl`, their usage errors and `--help`.
 
+use std::os::unix::fs::symlink;
+
 use crate::program::{agent_kwin, printed, read, run};
 
 #[test]
@@ -59,6 +61,23 @@ fn the_prompt_refuses_the_options_of_the_commands() {
             assert!(error.contains(&unexpected), "{arguments:?}: {error}");
         }
         assert!(!printed(&["repl", "--help"]).contains(option[0]), "{option:?}");
+    }
+}
+
+#[test]
+fn a_missing_program_is_named() {
+    let root = tempfile::tempdir().unwrap();
+    let programs = root.path();
+    for (name, options) in
+        [("kwin_wayland", &[][..]), ("dbus-daemon", &[]), ("Xwayland", &["--enable-xwayland"])]
+    {
+        let mut command = agent_kwin(&[&["session", "start"], options].concat());
+        let done = run(command.env("PATH", programs).env("XDG_RUNTIME_DIR", programs), "");
+        let error = String::from_utf8(done.stderr).unwrap();
+        assert_eq!(done.status.code(), Some(1), "{error}");
+        let hint = format!("{name} not found. Install {name} (e.g. 'sudo pacman -S ");
+        assert!(error.contains(&hint), "{error}");
+        symlink("/bin/true", programs.join(name)).unwrap();
     }
 }
 
