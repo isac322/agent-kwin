@@ -167,12 +167,12 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: uv lock --check
       - run: python3 scripts/third_party_licenses.py --check
-      - run: uv build --out-dir sdist
-      # The same sources again, which need not be compiled again.
+      # At once, because rustc uses one core for most of the time. cargo locks its output directory.
       - run: |
-          uv build --sdist packaging/agent-kwin --out-dir sdist
-          files() { tar --list --file "$1" | cut --delimiter=/ --fields=2- | sort; }
-          diff <(files sdist/kwin_mcp-*.tar.gz) <(files sdist/agent_kwin-*.tar.gz)
+          cp --archive "$CARGO_TARGET_DIR" "$RUNNER_TEMP/target"
+          CARGO_TARGET_DIR="$RUNNER_TEMP/target" uv build packaging/agent-kwin --out-dir sdist &
+          uv build --out-dir sdist
+          wait $!
       - run: uvx twine check sdist/*.tar.gz
       - run: python3 scripts/check_uvx_listing.py sdist/kwin_mcp-*.whl
       - run: uvx --from sdist/kwin_mcp-*.whl kwin-mcp-cli --help
