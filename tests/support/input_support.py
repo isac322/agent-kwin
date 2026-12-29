@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from probe_session import Probe
     from session_harness import LiveKWin
 
-    from driver.models import SessionInfo
+    from driver.core import Json
 
 # An X keycode, as GDK logs it, is the evdev keycode plus this.
 X_KEYCODE_OFFSET: Final = 8
@@ -130,7 +130,7 @@ def replace_keyboard(probe: Probe) -> None:
         trigger.close()
 
 
-def replace_pointer(session: SessionInfo, scale: float) -> None:
+def replace_pointer(session: Json, scale: float) -> None:
     """Rescale the output through KScreen: KWin replaces the absolute pointer and touch device."""
     set_output_scale(session.dbus_address, session.wayland_socket, scale)
 

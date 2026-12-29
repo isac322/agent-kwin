@@ -21,13 +21,11 @@ from session_harness import opens_udmabuf
 from session_support import Server, app_env, group, supervisor
 from visual_harness import captures_virtual_outputs
 
-from driver._binary import BINARY
-from driver.models import Locator, PartialRect, Point, Rect, Wait, WindowSelector
+from driver.core import BINARY, AutomationEngine, Locator, Point, Rect, Wait, WindowSelector
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from driver.core import AutomationEngine
 
 NAMESPACE = ("unshare", "--user", "--map-root-user", "--mount")
 # Nobody can open a socket, not even root.
@@ -36,8 +34,7 @@ HIDE = 'mount --bind "$0" /dev/udmabuf && exec "$@"'
 
 def _render_nodes(server: AutomationEngine) -> str | None:
     """The devices that the program chose for its KWin."""
-    assert server._server is not None
-    kwin = group(supervisor(server._server.pid))["kwin_wayland"]
+    kwin = group(supervisor(server.process.pid))["kwin_wayland"]
     environ = Path(f"/proc/{kwin}/environ").read_bytes().split(b"\0")
     values = [v for v in environ if v.startswith(b"KWIN_RENDER_NODES=")]
     return values[0].partition(b"=")[2].decode() if values else None
@@ -72,7 +69,7 @@ class TestWithoutDevice:
             server.app_launch(PROBE_COMMAND, env=probe_env(directory / "events.jsonl"))
             button = Locator(app=PROBE_APP, query="Click Target")
             found = server.element_query(button, wait=Wait(timeout_ms=20_000))
-            assert found.wait is not None and found.wait.satisfied, found.render()
+            assert found.wait.satisfied, found
             yield server
 
     def test_only_kwin_gets_the_substitute(self, server: Server) -> None:
@@ -91,7 +88,7 @@ class TestWithoutDevice:
 
         wait_until(frame, "the window did not open")
         requested = Rect(x=100, y=100, width=900, height=500)
-        server.window_place(selector, frame=PartialRect(**requested.model_dump()))
+        server.window_place(selector, frame=requested)
         wait_until(lambda: frame() == requested, "the window keeps its size")
         server.window_close(selector)
         wait_until(lambda: frame() is None, "the window did not close")

@@ -19,14 +19,12 @@ from media_support import (
 )
 from session_harness import session_of, virtual_session
 
-from driver.models import Locator, WindowSelector
+from driver.core import AutomationEngine, Json, Locator, WindowSelector
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from driver.core import AutomationEngine
-    from driver.models import SessionInfo
 
 TEXT = "한글 é 🔑"
 
@@ -38,7 +36,7 @@ class TestClipboard:
             yield engine
 
     @pytest.fixture(scope="class")
-    def session(self, engine: AutomationEngine) -> SessionInfo:
+    def session(self, engine: AutomationEngine) -> Json:
         info = session_of(engine)
         assert (info.clipboard, info.input_backend) == (True, "eis"), info
         return info
@@ -47,7 +45,7 @@ class TestClipboard:
     def document(
         self,
         engine: AutomationEngine,
-        session: SessionInfo,
+        session: Json,
         tmp_path_factory: pytest.TempPathFactory,
     ) -> Path:
         """The file that is open in KWrite."""
@@ -72,7 +70,7 @@ class TestClipboard:
         )
 
     def test_the_clipboard_is_shared_with_other_clients(
-        self, engine: AutomationEngine, session: SessionInfo
+        self, engine: AutomationEngine, session: Json
     ) -> None:
         display = session.wayland_socket
         engine.clipboard_write(f"{TEXT}\n")
@@ -89,7 +87,7 @@ class TestClipboard:
     @pytest.mark.qa("QA-INP-059")
     @pytest.mark.qa("QA-INP-060")
     def test_unicode_typing_puts_every_format_back(
-        self, engine: AutomationEngine, session: SessionInfo, document: Path
+        self, engine: AutomationEngine, session: Json, document: Path
     ) -> None:
         display = session.wayland_socket
         prior = {
@@ -99,7 +97,7 @@ class TestClipboard:
         }
         with held_selection(display, prior):
             typed = engine.keyboard_type(TEXT, method="unicode")
-            assert (typed.route, typed.chars) == ("paste:ctrl+v", len(TEXT)), typed.render()
+            assert (typed.route, typed.chars) == ("paste:ctrl+v", len(TEXT)), typed
             self._wait_for_text(engine, document, f"written{TEXT}")
         # The first owner is gone.
         assert offered_types(display) == set(prior)
@@ -108,14 +106,14 @@ class TestClipboard:
     # The last one of the class, because it takes the focus from KWrite.
     @pytest.mark.qa("QA-INP-061")
     def test_a_terminal_gets_its_own_paste_chord(
-        self, engine: AutomationEngine, session: SessionInfo, tmp_path: Path
+        self, engine: AutomationEngine, session: Json, tmp_path: Path
     ) -> None:
         """Konsole passes Ctrl+V on as ^V, which would quote the Return that follows."""
         _, received = konsole_with_cat(engine, tmp_path)
         seed(session.wayland_socket, "prior")
 
         typed = engine.keyboard_type(TEXT, method="unicode")
-        assert typed.route == "paste:ctrl+shift+v", typed.render()
+        assert typed.route == "paste:ctrl+shift+v", typed
         engine.keyboard_type("\nnext\n")
         expected = f"ready\n{TEXT}\nnext\n".encode()
         wait_until(lambda: received.read_bytes().endswith(b"next\n"), "the next line", 5)

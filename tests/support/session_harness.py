@@ -16,14 +16,12 @@ from uuid import uuid4
 
 from kwin_oracle import KWinOracle
 
-from driver.core import AutomationEngine
+from driver.core import AutomationEngine, Json
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping
 
     from kwin_oracle import OracleWindow
-
-    from driver.models import SessionInfo
 
 
 @contextlib.contextmanager
@@ -44,10 +42,8 @@ def virtual_session(
         engine.close()
 
 
-def session_of(engine: AutomationEngine) -> SessionInfo:
-    session = engine.session_info().session
-    assert session is not None
-    return session
+def session_of(engine: AutomationEngine) -> Json:
+    return engine.session_info().session
 
 
 @dataclass(frozen=True)

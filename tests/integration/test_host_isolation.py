@@ -33,8 +33,7 @@ from session_support import Server, app_env, group, prepend_data_dir, supervisor
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from driver.core import AutomationEngine
-    from driver.models import SessionInfo
+    from driver.core import AutomationEngine, Json
 
 
 @pytest.fixture
@@ -52,7 +51,7 @@ def host(tmp_path: Path) -> Iterator[HostDesktop]:
         desktop.close()
 
 
-def _session_mount(info: SessionInfo) -> Path:
+def _session_mount(info: Json) -> Path:
     """What an app of the session gets from the document portal, which this starts."""
     portal = interface(connect(info.dbus_address), DOCUMENTS)
     mount = Path(bytes(portal.GetMountPoint()).rstrip(b"\0").decode())
@@ -77,8 +76,7 @@ def test_a_stop_does_not_follow_a_replaced_service_directory(
     engine: AutomationEngine, tmp_path: Path
 ) -> None:
     services = service_dir(engine.session_start().wayland_socket)
-    assert engine._server is not None
-    leader = supervisor(engine._server.pid)
+    leader = supervisor(engine.process.pid)
     # Killed, because the session's own portal would unmount through the symlink as it exits.
     os.killpg(leader, signal.SIGKILL)
     wait_until(lambda: not group(leader), "the session survived")
@@ -100,7 +98,6 @@ def test_a_portal_config_that_hangs_its_reader_does_not_hold_the_start(
     os.mkfifo(config)
     prepend_data_dir(monkeypatch, tmp_path)
     info = engine.session_start(home="isolated")
-    assert info.home_dir is not None
     written = Path(info.home_dir) / ".config/xdg-desktop-portal/portals.conf"
     assert written.read_text() == "[preferred]\norg.freedesktop.impl.portal.Background=none\n"
 

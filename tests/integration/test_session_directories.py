@@ -18,13 +18,10 @@ from _suite_policy import require_or_skip
 from session_harness import live_kwin
 from session_support import Server, app_env, assert_nothing_left, traces
 
-from driver._binary import BINARY
-from driver.models import Locator, Retention, Wait
+from driver.core import BINARY, AutomationEngine, Locator, Retention, Wait
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-
-    from driver.core import AutomationEngine
 
 
 @pytest.mark.qa("QA-SES-002")
@@ -33,7 +30,7 @@ def test_a_session_keeps_the_directories_it_is_told_to(engine: AutomationEngine)
     before = traces()
     kept = Retention(artifacts=True, home=True)
     info = engine.session_start(home="isolated", retention=kept)
-    assert info.home_dir is not None and info.retention == kept
+    assert info.retention == kept
     home, artifacts = Path(info.home_dir), Path(info.artifacts_dir)
     try:
         env = app_env(engine)
@@ -58,7 +55,7 @@ def test_a_session_keeps_the_directories_it_is_told_to(engine: AutomationEngine)
 
     info = engine.session_start(home="isolated")
     engine.app_launch("true")
-    assert engine.session_stop().kept.model_dump() == {"artifacts_dir": None, "home_dir": None}
+    assert engine.session_stop().kept == {"artifacts_dir": None, "home_dir": None}
     assert_nothing_left(before)
 
 
@@ -81,7 +78,6 @@ def test_what_cannot_be_deleted_is_named_and_tried_again(tmp_path: Path) -> None
     try:
         with Server(env={**os.environ, "TMPDIR": str(tmp_path)}) as server:
             info = server.session_start(home="isolated")
-            assert info.home_dir is not None
             # As Go does with its module cache. This alone keeps nothing.
             script = 'mkdir -p "$HOME/locked/inner"; chmod 0 "$HOME/locked"; exec sleep 600'
             server.app_launch(f"sh -c {shlex.quote(script)}")
@@ -132,7 +128,6 @@ def test_nothing_behind_a_mount_is_deleted(outside: Path) -> None:
     try:
         with Server(*AS_ROOT_OF_A_NAMESPACE, BINARY, "mcp") as server:
             info = server.session_start(home="isolated")
-            assert info.home_dir is not None
             home = Path(info.home_dir)
             # /tmp is one filesystem, so the device number does not give the mount away.
             assert home.stat().st_dev == outside.stat().st_dev
@@ -174,6 +169,6 @@ def test_a_session_needs_no_configured_runtime_directory() -> None:
         server.app_launch("kcalc")
         wait = Wait(timeout_ms=15000)
         found = server.element_query(locator=Locator(app="kcalc"), wait=wait).wait
-        assert found is not None and found.satisfied
+        assert found.satisfied
         assert server.wayland_list().globals
         assert server.session_stop().warnings == []

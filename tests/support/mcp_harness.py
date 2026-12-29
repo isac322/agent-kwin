@@ -10,14 +10,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
 import anyio
-from jsonschema import validators
 from mcp import ClientSession, StdioServerParameters
 from mcp.client import Client
 from mcp.client.stdio import stdio_client
 from mcp.types import ElicitResult, ImageContent, TextContent
-from tool_surface import TOOL_NAMES
-
-from driver import models
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping
@@ -25,8 +21,7 @@ if TYPE_CHECKING:
 
     from mcp.client import ClientRequestContext
     from mcp.client.session import ElicitationFnT
-    from mcp.types import CallToolResult, ElicitRequestParams, ErrorData, ReadResourceResult
-    from pydantic import BaseModel
+    from mcp.types import CallToolResult, ElicitRequestParams, ErrorData
 
 # The handshake era: initialize, then server-to-client requests on the stream.
 LEGACY_PROTOCOL_VERSION = "2025-11-25"
@@ -35,39 +30,7 @@ LEGACY_PROTOCOL_VERSION = "2025-11-25"
 MODERN_PROTOCOL_VERSION = "2026-07-28"
 ERAS = (LEGACY_PROTOCOL_VERSION, MODERN_PROTOCOL_VERSION)
 
-MODELS: dict[str, type[BaseModel]] = {
-    "session_start": models.SessionInfo,
-    "session_connect": models.SessionInfo,
-    "session_stop": models.SessionStopResult,
-    "session_info": models.SessionInfoResult,
-    "app_launch": models.AppLaunchResult,
-    "app_log": models.AppLogResult,
-    "screen_capture": models.ScreenCaptureResult,
-    "element_query": models.ElementList,
-    "element_act": models.ElementActResult,
-    "window_list": models.WindowList,
-    "desktop_list": models.DesktopList,
-    "window_focus": models.WindowFocusResult,
-    "window_place": models.WindowPlaceResult,
-    "window_close": models.WindowCloseResult,
-    "pointer_click": models.PointerClickResult,
-    "pointer_move": models.PointerMoveResult,
-    "pointer_scroll": models.PointerScrollResult,
-    "pointer_drag": models.PointerDragResult,
-    "pointer_hold": models.PointerHoldResult,
-    "keyboard_press": models.KeyboardPressResult,
-    "keyboard_type": models.KeyboardTypeResult,
-    "keyboard_hold": models.KeyboardHoldResult,
-    "touch_tap": models.TouchTapResult,
-    "touch_swipe": models.TouchSwipeResult,
-    "touch_pinch": models.TouchPinchResult,
-    "clipboard_read": models.ClipboardText,
-    "clipboard_write": models.ClipboardWriteResult,
-    "dbus_call": models.DbusReply,
-    "wayland_list": models.WaylandGlobals,
-}
-assert tuple(MODELS) == TOOL_NAMES, set(MODELS) ^ set(TOOL_NAMES)
-
+McpClient = ClientSession | Client
 Answer = Literal["confirm", "unconfirmed", "decline", "cancel"]
 ELICIT_ANSWERS: dict[Answer, ElicitResult] = {
     "confirm": ElicitResult(action="accept", content={"confirm": True}),
@@ -114,11 +77,6 @@ class ProgressLog:
         await anyio.sleep(0.2)
 
 
-def text_of(result: CallToolResult) -> str:
-    """Every ``TextContent`` of a result, joined with newlines."""
-    return "\n".join(content.text for content in result.content if isinstance(content, TextContent))
-
-
 def images(result: CallToolResult) -> list[bytes]:
     """The decoded bytes of every ``ImageContent`` of a result, in order."""
     return [
@@ -128,69 +86,23 @@ def images(result: CallToolResult) -> list[bytes]:
     ]
 
 
-def render_structured(name: str, structured: dict[str, Any]) -> str:
-    """The text the server must send with ``structured``."""
-    return cast("Any", MODELS[name].model_validate(structured)).render()
+async def call_structured(
+    client: McpClient,
+    name: str,
+    arguments: dict[str, Any] | None = None,
+    progress_callback: ProgressLog | None = None,
+) -> tuple[dict[str, Any], str]:
+    """Call a tool that must succeed; return its structured content and its only text.
 
-
-class McpTestClient:
-    """A client of either protocol era, which checks every structured result."""
-
-    def __init__(self, client: ClientSession | Client) -> None:
-        self._client = client
-        self._schemas: dict[str, dict[str, Any]] = {}
-
-    async def call_result(
-        self,
-        name: str,
-        arguments: dict[str, Any] | None = None,
-        *,
-        progress_callback: ProgressLog | None = None,
-    ) -> CallToolResult:
-        """Call a tool and return the unmodified MCP result.
-
-        With ``progress_callback`` the client sends a progressToken.
-        """
-        return await self._client.call_tool(name, arguments, progress_callback=progress_callback)
-
-    async def read_resource(self, uri: str) -> ReadResourceResult:
-        return await self._client.read_resource(uri)
-
-    async def call_structured(
-        self,
-        name: str,
-        arguments: dict[str, Any] | None = None,
-        *,
-        progress_callback: ProgressLog | None = None,
-    ) -> tuple[dict[str, Any], str]:
-        """Call a tool that must succeed; return its structured content and its text.
-
-        The content must match the tool's published ``outputSchema``, and the text, the first
-        and only one, must be the rendering of the content.
-        """
-        result = await self.call_result(name, arguments, progress_callback=progress_callback)
-        text = text_of(result)
-        assert not result.is_error, f"MCP tool {name!r} failed: {text or result.content}"
-        texts = [content for content in result.content if isinstance(content, TextContent)]
-        assert len(texts) == 1 and result.content[0] is texts[0], result.content
-
-        structured = result.structured_content
-        assert structured is not None, f"{name} returned no structuredContent: {text}"
-        if not self._schemas:
-            listing = await self._client.list_tools()
-            assert listing.next_cursor is None, listing.next_cursor
-            for tool in listing.tools:
-                assert tool.output_schema is not None, f"{tool.name} publishes no outputSchema"
-                for schema in (tool.input_schema, tool.output_schema):
-                    validators.validator_for(schema).check_schema(schema)
-                self._schemas[tool.name] = tool.output_schema
-        schema = self._schemas[name]
-        validator = validators.validator_for(schema)(schema)
-        errors = sorted(validator.iter_errors(structured), key=str)
-        assert not errors, f"{name} structuredContent violates outputSchema: {errors[0]}"
-        rendered = render_structured(name, structured)
-        assert text == rendered, f"{name} text differs from render():\n{text}\n---\n{rendered}"
-        return structured, text
+    The SDK raises if the content does not match the tool's published ``outputSchema``.
+    """
+    result = await client.call_tool(name, arguments, progress_callback=progress_callback)
+    assert not result.is_error, f"MCP tool {name!r} failed: {result.content}"
+    assert result.structured_content is not None, result
+    first, *others = result.content
+    assert isinstance(first, TextContent), result.content
+    assert not any(isinstance(content, TextContent) for content in others), result.content
+    return result.structured_content, first.text
 
 
 @asynccontextmanager
@@ -199,7 +111,7 @@ async def running_client(
     *extra_args: str,
     env: Mapping[str, str] | None = None,
     elicitation_callback: ElicitationFnT | None = None,
-) -> AsyncGenerator[McpTestClient]:
+) -> AsyncGenerator[McpClient]:
     """Start the server with ``env`` added to its environment, and connect in ``era``.
 
     The client declares the elicitation capability only when ``elicitation_callback`` is set.
@@ -222,7 +134,7 @@ async def running_client(
                     ):
                         negotiated = (await session.initialize()).protocol_version
                         assert negotiated == era, negotiated
-                        yield McpTestClient(session)
+                        yield session
                 else:
                     # The mode is forced, so a server that fell back to the handshake would
                     # fail to connect.
@@ -230,7 +142,7 @@ async def running_client(
                         stdio, mode=era, elicitation_callback=elicitation_callback
                     ) as client:
                         assert client.protocol_version == era, client.protocol_version
-                        yield McpTestClient(client)
+                        yield client
         except BaseException as error:
             error.add_note(f"server stderr:\n{stderr_path.read_text(errors='replace')[-8000:]}")
             raise

@@ -36,13 +36,11 @@ from session_support import (
     traces,
 )
 
-from driver.core import SESSION_RUNNING_TEXT, AutomationEngine, EngineError
-from driver.models import ScreenSize
+from driver.core import SESSION_RUNNING_TEXT, AutomationEngine, EngineError, Json
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from driver.models import SessionInfo
 
 KWALLETRC = "[Wallet]\nEnabled=false\nFirst Use=false\nLaunch Manager=false\n"
 # Of the binary: for the whole handshake, and for KWin's bus name after its socket.
@@ -69,11 +67,10 @@ def test_a_session_ignores_the_environment_of_the_desktop(
         monkeypatch.setenv(name, value)
     host = dict(os.environ)
     info = engine.session_start()
-    assert info.screen == ScreenSize(width=1920, height=1080)
+    assert info.screen == {"width": 1920, "height": 1080}
     assert info.home_dir is None and not info.clipboard
 
-    assert engine._server is not None
-    pid = group(supervisor(engine._server.pid))["kwin_wayland"]
+    pid = group(supervisor(engine.process.pid))["kwin_wayland"]
     entries = Process(pid, 0, 0, []).environ()
     kwin = dict(entry.split("=", 1) for entry in entries if entry)
     config = Path(kwin.pop("XDG_CONFIG_HOME"))
@@ -142,15 +139,14 @@ def test_two_sessions_share_nothing(engine: AutomationEngine) -> None:
         assert first.x11_display != second.x11_display
         engine.app_launch("paplay --raw /dev/zero")
 
-        def streams(info: SessionInfo) -> str:
+        def streams(info: Json) -> str:
             server = f"unix:{service_dir(info.wayland_socket)}/pulse/native"
             return pactl(server, "list", "short", "sink-inputs")
 
         wait_until(lambda: streams(first), "the app does not play")
         assert streams(second) == ""
 
-        def opens(display: SessionInfo, key: SessionInfo) -> bool:
-            assert display.x11_display is not None
+        def opens(display: Json, key: Json) -> bool:
             authority = service_dir(key.wayland_socket) / "xauthority"
             env = {"DISPLAY": display.x11_display, "XAUTHORITY": str(authority)}
             return exit_code(engine, engine.app_launch("xprop -root", env=env)) == 0
@@ -202,8 +198,7 @@ class Start:
         """Return the pid of the supervisor."""
         self._thread.start()
         wait_until(lambda: self._engine._server, "no server")
-        assert self._engine._server is not None
-        return supervisor(self._engine._server.pid)
+        return supervisor(self._engine.process.pid)
 
     def failure(self) -> tuple[str, float]:
         self._thread.join(HANDSHAKE_DEADLINE_S + 30)

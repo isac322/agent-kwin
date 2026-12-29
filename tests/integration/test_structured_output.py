@@ -1,8 +1,7 @@
 """Every tool once through the MCP SDK: structured content, text, progress and consent.
 
-``call_structured`` checks each answer against the published ``outputSchema`` and the text
-against the rendering of the structured content. The virtual tour speaks the handshake
-protocol on a machine without helper programs, the live tour the 2026-07-28 protocol.
+The SDK checks each answer against the published ``outputSchema``. The virtual tour speaks the
+handshake protocol on a machine without helper programs, the live tour the 2026-07-28 protocol.
 """
 
 from __future__ import annotations
@@ -25,9 +24,9 @@ from mcp_harness import (
     MODERN_PROTOCOL_VERSION,
     ProgressLog,
     ScriptedUser,
+    call_structured,
     running_client,
 )
-from mcp_support import HELPERS, path_without
 from tool_surface import TOOL_NAMES
 from visual_harness import nested_visual_kwin
 from window_zoo import (
@@ -41,7 +40,7 @@ from window_zoo import (
 )
 
 if TYPE_CHECKING:
-    from mcp_harness import McpTestClient
+    from mcp_harness import McpClient
 
 pytestmark = pytest.mark.anyio
 
@@ -49,6 +48,33 @@ SCREEN = {"screen_width": 1280, "screen_height": 800}
 APP_WAIT = {"timeout_ms": 15_000}
 # Tools that only the live tour calls; KWin < 6.8 cannot capture a virtual session.
 LIVE_TOOLS = {"session_connect", "screen_capture"}
+
+# Programs that the README does not require: agent-kwin does their work itself.
+HELPERS = (
+    "bash",
+    "dbus-run-session",
+    "dbus-send",
+    "dbus-update-activation-environment",
+    "python",
+    "python3",
+    "scrot",
+    "spectacle",
+    "wayland-info",
+    "wl-copy",
+    "wl-paste",
+    "wtype",
+    "xdotool",
+    "xdpyinfo",
+    "xwininfo",
+)
+
+
+def path_without(directory: Path, *names: str) -> str:
+    """Fill ``directory`` with links to every program of /usr/bin except ``names``."""
+    for entry in Path("/usr/bin").iterdir():
+        if entry.name not in names:
+            (directory / entry.name).symlink_to(entry)
+    return str(directory)
 
 
 @pytest.fixture
@@ -60,7 +86,7 @@ def anyio_backend() -> str:
 class Tour:
     """Successful tool calls; every identifier of a result must be in its text."""
 
-    def __init__(self, client: McpTestClient) -> None:
+    def __init__(self, client: McpClient) -> None:
         self._client = client
         self.tools: set[str] = set()
         self.tokens: set[str] = set()
@@ -68,9 +94,7 @@ class Tour:
     async def __call__(
         self, tool: str, arguments: dict[str, Any] | None = None, *, log: ProgressLog | None = None
     ) -> dict[str, Any]:
-        structured, text = await self._client.call_structured(
-            tool, arguments, progress_callback=log
-        )
+        structured, text = await call_structured(self._client, tool, arguments, log)
         tokens = _tokens(structured)
         assert [token for token in tokens if token[1] not in text] == [], text
         self.tools.add(tool)
@@ -180,14 +204,14 @@ async def test_every_tool_of_a_virtual_session_without_helper_programs(tmp_path:
     assert {"id", "ref", "x", "y", "width", "height"} <= tour.tokens
 
 
-async def _check_hostile_names(tour: Tour, client: Any, dbus_address: str) -> None:
+async def _check_hostile_names(tour: Tour, client: McpClient, dbus_address: str) -> None:
     """Unicode and instruction-like names are data: exact in both forms, escaped in the text."""
     names = (UNICODE_BUTTON, UNICODE_LABEL, INJECTION_TEXT)
     oracle = AtspiOracle(dbus_address).wait_for(
         lambda nodes: set(names) <= {node.name for node in nodes}, app=APP_ID
     )
     query = {"locator": {"app": APP_ID}}
-    elements, text = await client.call_structured("element_query", query)
+    elements, text = await call_structured(client, "element_query", query)
     assert Counter((e["role"], e["name"]) for e in elements["elements"] if e["name"] in names) == (
         Counter((node.role, node.name) for node in oracle if node.name in names)
     )
@@ -195,7 +219,7 @@ async def _check_hostile_names(tour: Tour, client: Any, dbus_address: str) -> No
     for name in (UNICODE_BUTTON, UNICODE_LABEL, escaped):
         assert f'"{name}"' in text, text
 
-    listed, text = await client.call_structured("window_list")
+    listed, text = await call_structured(client, "window_list")
     captions = {window["caption"] for window in listed["windows"]}
     assert {UNICODE_CAPTION, INJECTION_TEXT} <= captions, captions
     # Only a character that would reorder the line is escaped.
@@ -205,7 +229,7 @@ async def _check_hostile_names(tour: Tour, client: Any, dbus_address: str) -> No
     assert (await tour("window_list")) == listed
 
 
-async def _check_resources(tour: Tour, client: Any) -> None:
+async def _check_resources(tour: Tour, client: McpClient) -> None:
     """The kwin:// resources return the data of their tools."""
     for uri, tool in (
         ("kwin://session", "session_info"),

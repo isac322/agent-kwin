@@ -10,8 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 from session_harness import live_kwin
 
-from driver.core import EngineError
-from driver.models import Retention
+from driver.core import AutomationEngine, EngineError, Retention
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -19,7 +18,6 @@ if TYPE_CHECKING:
 
     from session_harness import LiveKWin
 
-    from driver.core import AutomationEngine
 
 BUS, DISPLAY = "DBUS_SESSION_BUS_ADDRESS", "WAYLAND_DISPLAY"
 

@@ -11,8 +11,7 @@ import pytest
 from session_harness import live_kwin
 from session_support import group, stopped
 
-from driver.core import AutomationEngine
-from driver.models import WindowSelector
+from driver.core import AutomationEngine, WindowSelector
 
 if TYPE_CHECKING:
     from collections.abc import Callable

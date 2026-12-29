@@ -6,14 +6,12 @@ import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from pydantic import BaseModel
-
-    from driver.models import Frame
+    from driver.core import Json
 
 _SCREENSHOT_LINE = re.compile(r"^Screenshot saved: (.+) \((\d+(?:\.\d+)?) KB\)$", re.MULTILINE)
 _COORDINATE_LINE = re.compile(
@@ -54,22 +52,11 @@ def coordinate_spaces(output: str) -> list[CoordinateSpace]:
     ]
 
 
-def frame_png(frame: Frame) -> Path:
-    """The PNG a ``Frame`` names, checked to exist with the reported image size."""
+def frame_png(frame: Json) -> Path:
+    """The PNG of a frame, checked to exist with the reported image size."""
     from PIL import Image
 
     path = Path(frame.path)
     with Image.open(path) as image:
         assert (image.format, image.size) == ("PNG", (frame.width, frame.height)), frame
     return path
-
-
-def assert_render_roundtrip[M: BaseModel](
-    model_cls: type[M], structured: dict[str, Any], text: str
-) -> M:
-    """Validate ``structured`` as ``model_cls``; its dump and ``render()`` must match."""
-    model = model_cls.model_validate(structured)
-    assert model.model_dump(mode="json") == structured, (model, structured)
-    rendered = cast("Any", model).render()
-    assert rendered == text, f"text differs from render():\n{text}\n---\n{rendered}"
-    return model

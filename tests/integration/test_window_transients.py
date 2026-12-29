@@ -15,14 +15,13 @@ import pytest
 from session_harness import virtual_session
 from windows_support import activate, main_window, oracle_of, zoo_in
 
-from driver.models import WindowSelector
+from driver.core import AutomationEngine, WindowSelector
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from kwin_oracle import KWinOracle, OracleWindow
 
-    from driver.core import AutomationEngine
 
 TRANSIENT_PROBE = Path(__file__).resolve().parents[1] / "support" / "transient_probe.py"
 

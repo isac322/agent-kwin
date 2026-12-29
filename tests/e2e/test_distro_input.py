@@ -32,8 +32,7 @@ from probe_session import (
 )
 from session_harness import session_of
 
-from driver.core import AutomationEngine
-from driver.models import ElementPoint, HeldInput, Point, Waypoint
+from driver.core import AutomationEngine, ElementPoint, Point, Waypoint
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -294,7 +293,7 @@ class TestTouchAndReplacedDevices:
         engine.keyboard_hold("press", "shift")
         _wait_for(probe, mark, "key_press")
         replace_keyboard(probe)
-        assert engine.keyboard_hold("release", "shift").held == HeldInput()
+        assert engine.keyboard_hold("release", "shift").held == {"buttons": [], "keys": []}
         engine.keyboard_type("after")
         events = _wait_for(probe, mark, "key_release", 6)
         assert _keys(events)[:2] == [("key_press", "Shift_L"), ("key_release", "Shift_L")]
@@ -352,7 +351,7 @@ class Desktop(NamedTuple):
         info = engine.session_connect(
             dbus_address=self.live.dbus_address, wayland_display=self.live.wayland_display
         )
-        assert info.input_backend == "eis", info.render()
+        assert info.input_backend == "eis", info
 
 
 @pytest.fixture(scope="class")
@@ -425,8 +424,8 @@ class TestLiveDesktop:
             engine.keyboard_hold("press", "ctrl")
             engine.pointer_hold("press", target)
             _wait_for(probe, mark, "button_press")
-            server = engine._server
-            assert server is not None and server.stdin is not None
+            server = engine.process
+            assert server.stdin is not None
             if end == "eof":
                 server.stdin.close()
                 assert server.wait(timeout=30) == 0

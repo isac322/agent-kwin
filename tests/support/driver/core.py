@@ -3,19 +3,19 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import os
+import shutil
 import subprocess
 import threading
 import weakref
-from typing import Any, ClassVar, TypeVar, cast
+from typing import TYPE_CHECKING, Any, ClassVar
 
-from pydantic import BaseModel
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
 
-from driver import models
-from driver._binary import BINARY
-
-_Model = TypeVar("_Model", bound=BaseModel)
+BINARY = shutil.which("agent-kwin") or "agent-kwin"
 
 SESSION_RUNNING_TEXT = "Session already running.\nCall session_stop first."
 NO_SESSION_TEXT = (
@@ -36,379 +36,128 @@ class EngineError(RuntimeError):
     """The text of a tool error, or of a protocol error."""
 
 
-def _wire(value: object) -> object:
-    if isinstance(value, BaseModel):
-        return value.model_dump(mode="json", by_alias=True, exclude_unset=True)
-    if isinstance(value, list | tuple):
-        return [_wire(item) for item in value]
-    if isinstance(value, dict):
-        return {key: _wire(item) for key, item in value.items()}
-    return value
+class Json(dict[str, Any]):
+    """A JSON object whose fields are attributes too. A field that it lacks is an error."""
+
+    #: What the tool said, next to this result.
+    tool_text: str
+
+    def __getattribute__(self, name: str) -> Any:
+        # The fields come first, because ``keys`` is one of them.
+        return self[name] if name in self else super().__getattribute__(name)
+
+
+# Arguments of the tools. The server refuses a field that the schema does not have.
+Point = ElementPoint = Waypoint = Rect = PartialRect = Json
+Locator = RefAddr = StrictAddr = WindowSelector = Json
+Capture = Retention = Wait = Json
 
 
 class AutomationEngine:
+    """Every tool is a method, whose positional arguments have the order of the input schema."""
+
     #: Every engine that may still have a server process.
     instances: ClassVar[weakref.WeakSet[AutomationEngine]] = weakref.WeakSet()
 
     #: What the client declares in its ``initialize`` request.
     capabilities: ClassVar[dict[str, Any]] = {}
 
-    def __init__(self, screenshot_max_edge: int = 0) -> None:
+    def __init__(self, *flags: str) -> None:
         self.instances.add(self)
-        self._args = [f"--screenshot-max-edge={screenshot_max_edge}"] if screenshot_max_edge else []
+        self._flags = flags
         self._server: subprocess.Popen[bytes] | None = None
         self._id = 0
         # Tests stop a session from a second thread; replies must reach their own caller.
         self._turn = threading.RLock()
 
-    def _request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        with self._turn:
-            return self._exchange(method, params)
-
-    def _exchange(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+    @property
+    def process(self) -> subprocess.Popen[bytes]:
         # Started on first use, so a test's monkeypatched environment reaches the server.
-        if self._server is None:
-            self._server = subprocess.Popen(
-                [BINARY, "mcp", *self._args],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                env=dict(os.environ),
-            )
-            self._request(
-                "initialize",
-                {
-                    "protocolVersion": "2025-11-25",
-                    "capabilities": self.capabilities,
-                    "clientInfo": {"name": "agent-kwin-tests", "version": "1"},
-                },
-            )
-            self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        return self._server or self._start([BINARY, "mcp", *self._flags])
+
+    def _start(
+        self, command: Sequence[str], stderr: int | None = None, env: dict[str, str] | None = None
+    ) -> subprocess.Popen[bytes]:
+        pipe = subprocess.PIPE
+        # By default, C libraries would add what they set themselves, such as readline's COLUMNS.
+        env = env or dict(os.environ)
+        server = subprocess.Popen(command, stdin=pipe, stdout=pipe, stderr=stderr, env=env)
+        self._server = server
+        hello = {
+            "protocolVersion": "2025-11-25",
+            "capabilities": self.capabilities,
+            "clientInfo": {"name": "agent-kwin-tests", "version": "1"},
+        }
+        assert "result" in self.answer("initialize", hello)
+        self.send({"method": "notifications/initialized"})
+        return server
+
+    # -- Messages ------------------------------------------------------------------
+
+    def send(self, message: dict[str, Any]) -> None:
+        stdin = self.process.stdin
+        assert stdin is not None
+        stdin.write(json.dumps({"jsonrpc": "2.0", **message}).encode() + b"\n")
+        stdin.flush()
+
+    def submit(self, method: str, params: dict[str, Any]) -> int:
+        """Send a request, which may overlap others, and return its id."""
+        assert self.process  # Its handshake takes an id of its own.
         self._id += 1
-        self._send({"jsonrpc": "2.0", "id": self._id, "method": method, "params": params})
-        assert self._server.stdout is not None
-        while line := self._server.stdout.readline():
-            message = json.loads(line)
-            if message.get("id") == self._id and "method" not in message:
-                if "error" in message:
-                    raise EngineError(message["error"]["message"])
-                return message["result"]
-        raise EngineError(f"agent-kwin exited with {self._server.wait()} during {method}")
+        self.send({"id": self._id, "method": method, "params": params})
+        return self._id
 
-    def _send(self, message: dict[str, Any]) -> None:
-        assert self._server is not None and self._server.stdin is not None
-        self._server.stdin.write(json.dumps(message).encode() + b"\n")
-        self._server.stdin.flush()
+    def submit_call(
+        self, tool: str, arguments: dict[str, Any] | None = None, *, token: str | None = None
+    ) -> int:
+        params: dict[str, Any] = {"name": tool, "arguments": arguments or {}}
+        if token is not None:
+            params["_meta"] = {"progressToken": token}
+        return self.submit("tools/call", params)
 
-    def call_tool(self, tool: str, /, **arguments: object) -> tuple[dict[str, Any], str]:
-        """Call ``tool`` and return its structured result and its text.
+    def messages_until(self, request_id: int) -> list[Json]:
+        """Every message up to and including the answer to ``request_id``."""
+        stdout = self.process.stdout
+        assert stdout is not None
+        messages: list[Json] = []
+        while line := stdout.readline():
+            messages.append(json.loads(line, object_hook=Json))
+            if messages[-1].get("id") == request_id and "method" not in messages[-1]:
+                return messages
+        raise EngineError(f"agent-kwin exited with {self.process.wait()} after {messages}")
 
-        Arguments that are ``None`` are left out, so the tool's own defaults apply.
-        """
-        wired = {k.rstrip("_"): _wire(v) for k, v in arguments.items() if v is not None}
-        result = self._request("tools/call", {"name": tool, "arguments": wired})
-        text = "\n".join(c["text"] for c in result["content"] if c["type"] == "text")
-        if result.get("isError"):
+    def answer(self, method: str, params: dict[str, Any] | None = None) -> Json:
+        """The whole answer to one request, so an error can be asserted too."""
+        with self._turn:
+            return self.messages_until(self.submit(method, params or {}))[-1]
+
+    # -- Tools ---------------------------------------------------------------------
+
+    def listing(self) -> list[Json]:
+        return self.answer("tools/list").result.tools
+
+    def call(self, tool: str, arguments: dict[str, Any]) -> Json:
+        """Call ``tool``; return its structured result, or raise the text of its error."""
+        answer = self.answer("tools/call", {"name": tool, "arguments": arguments})
+        if "error" in answer:
+            raise EngineError(answer.error.message)
+        text = "\n".join(c.text for c in answer.result.content if c.type == "text")
+        if answer.result.isError:
             raise EngineError(text)
-        return result["structuredContent"], text
-
-    def _call(self, model: type[_Model], tool: str, /, **arguments: object) -> _Model:
-        structured, text = self.call_tool(tool, **arguments)
-        reply = model.model_validate(structured)
-        assert cast("Any", reply).render() == text
+        reply = answer.result.structuredContent
+        reply.tool_text = text
         return reply
 
-    def session_start(
-        self,
-        screen_width: int | None = None,
-        screen_height: int | None = None,
-        enable_clipboard: bool | None = None,
-        home: models.HomeMode | None = None,
-        retention: models.Retention | None = None,
-        output_count: int | None = None,
-        enable_xwayland: bool | None = None,
-    ) -> models.SessionInfo:
-        return self._call(
-            models.SessionInfo,
-            "session_start",
-            screen_width=screen_width,
-            screen_height=screen_height,
-            enable_clipboard=enable_clipboard,
-            home=home,
-            retention=retention,
-            output_count=output_count,
-            enable_xwayland=enable_xwayland,
-        )
+    def __getattr__(self, tool: str) -> Callable[..., Json]:
+        """The tool as a method. ``from_`` is ``from``; an argument of ``None`` is left out."""
+        if tool not in (names := _parameters()):
+            raise AttributeError(f"no tool {tool!r}")
 
-    def session_connect(
-        self,
-        dbus_address: str | None = None,
-        wayland_display: str | None = None,
-        enable_accessibility: bool | None = None,
-        retention: models.Retention | None = None,
-    ) -> models.SessionInfo:
-        return self._call(
-            models.SessionInfo,
-            "session_connect",
-            dbus_address=dbus_address,
-            wayland_display=wayland_display,
-            enable_accessibility=enable_accessibility,
-            retention=retention,
-        )
+        def call(*args: object, **named: object) -> Json:
+            named |= zip(names[tool][: len(args)], args, strict=True)
+            return self.call(tool, {k.rstrip("_"): v for k, v in named.items() if v is not None})
 
-    def session_stop(self) -> models.SessionStopResult:
-        return self._call(models.SessionStopResult, "session_stop")
-
-    def session_info(self) -> models.SessionInfoResult:
-        return self._call(models.SessionInfoResult, "session_info")
-
-    def app_launch(
-        self,
-        command: str,
-        env: dict[str, str] | None = None,
-    ) -> models.AppLaunchResult:
-        return self._call(models.AppLaunchResult, "app_launch", command=command, env=env)
-
-    def app_log(
-        self,
-        pid: int,
-        last_n_lines: int | None = None,
-    ) -> models.AppLogResult:
-        return self._call(models.AppLogResult, "app_log", pid=pid, last_n_lines=last_n_lines)
-
-    def screen_capture(
-        self,
-        region: models.Rect | None = None,
-        max_edge: int | None = None,
-        include_cursor: bool | None = None,
-        window: models.WindowSelector | None = None,
-    ) -> models.ScreenCaptureResult:
-        return self._call(
-            models.ScreenCaptureResult,
-            "screen_capture",
-            window=window,
-            region=region,
-            max_edge=max_edge,
-            include_cursor=include_cursor,
-        )
-
-    def element_query(
-        self,
-        locator: models.Locator | None = None,
-        max_depth: int | None = None,
-        wait: models.Wait | None = None,
-    ) -> models.ElementList:
-        return self._call(
-            models.ElementList, "element_query", locator=locator, max_depth=max_depth, wait=wait
-        )
-
-    def element_act(
-        self,
-        element: models.RefAddr | models.StrictAddr,
-        action: str,
-    ) -> models.ElementActResult:
-        return self._call(models.ElementActResult, "element_act", element=element, action=action)
-
-    def window_list(
-        self,
-        filter: models.WindowSelector | None = None,  # noqa: A002
-    ) -> models.WindowList:
-        return self._call(models.WindowList, "window_list", filter=filter)
-
-    def desktop_list(self) -> models.DesktopList:
-        return self._call(models.DesktopList, "desktop_list")
-
-    def window_focus(
-        self,
-        window: models.WindowSelector,
-    ) -> models.WindowFocusResult:
-        return self._call(models.WindowFocusResult, "window_focus", window=window)
-
-    def window_place(
-        self,
-        window: models.WindowSelector,
-        frame: models.PartialRect | None = None,
-        desktop: str | None = None,
-    ) -> models.WindowPlaceResult:
-        return self._call(
-            models.WindowPlaceResult,
-            "window_place",
-            window=window,
-            frame=frame,
-            desktop=desktop,
-        )
-
-    def window_close(
-        self,
-        window: models.WindowSelector,
-    ) -> models.WindowCloseResult:
-        return self._call(models.WindowCloseResult, "window_close", window=window)
-
-    def pointer_click(
-        self,
-        target: models.Point | models.ElementPoint,
-        button: models.MouseButtonName | None = None,
-        count: int | None = None,
-        modifiers: models.KeyChord | None = None,
-        hold_ms: int | None = None,
-        capture: models.Capture | None = None,
-    ) -> models.PointerClickResult:
-        return self._call(
-            models.PointerClickResult,
-            "pointer_click",
-            target=target,
-            button=button,
-            count=count,
-            modifiers=modifiers,
-            hold_ms=hold_ms,
-            capture=capture,
-        )
-
-    def pointer_move(
-        self,
-        target: models.Point | models.ElementPoint,
-    ) -> models.PointerMoveResult:
-        return self._call(models.PointerMoveResult, "pointer_move", target=target)
-
-    def pointer_scroll(
-        self,
-        target: models.Point | models.ElementPoint,
-        delta: int,
-        axis: models.ScrollAxis | None = None,
-        unit: models.ScrollUnit | None = None,
-        steps: int | None = None,
-    ) -> models.PointerScrollResult:
-        return self._call(
-            models.PointerScrollResult,
-            "pointer_scroll",
-            target=target,
-            delta=delta,
-            axis=axis,
-            unit=unit,
-            steps=steps,
-        )
-
-    def pointer_drag(
-        self,
-        from_: models.Point | models.ElementPoint,
-        to: models.Point | models.ElementPoint,
-        modifiers: models.KeyChord | None = None,
-        waypoints: list[models.Waypoint] | None = None,
-        dwell_ms: int | None = None,
-    ) -> models.PointerDragResult:
-        return self._call(
-            models.PointerDragResult,
-            "pointer_drag",
-            from_=from_,
-            to=to,
-            modifiers=modifiers,
-            waypoints=waypoints,
-            dwell_ms=dwell_ms,
-        )
-
-    def pointer_hold(
-        self,
-        phase: models.PointerHoldPhase,
-        target: models.Point | models.ElementPoint,
-        button: models.MouseButtonName | None = None,
-    ) -> models.PointerHoldResult:
-        return self._call(
-            models.PointerHoldResult,
-            "pointer_hold",
-            phase=phase,
-            target=target,
-            button=button,
-        )
-
-    def keyboard_press(
-        self,
-        keys: models.KeyChord,
-        capture: models.Capture | None = None,
-    ) -> models.KeyboardPressResult:
-        return self._call(models.KeyboardPressResult, "keyboard_press", keys=keys, capture=capture)
-
-    def keyboard_type(
-        self,
-        text: str,
-        method: models.TypeMethod | None = None,
-    ) -> models.KeyboardTypeResult:
-        return self._call(models.KeyboardTypeResult, "keyboard_type", text=text, method=method)
-
-    def keyboard_hold(
-        self,
-        phase: models.KeyboardHoldPhase,
-        keys: models.KeyChord,
-    ) -> models.KeyboardHoldResult:
-        return self._call(models.KeyboardHoldResult, "keyboard_hold", phase=phase, keys=keys)
-
-    def touch_tap(
-        self,
-        target: models.Point | models.ElementPoint,
-        hold_ms: int | None = None,
-    ) -> models.TouchTapResult:
-        return self._call(models.TouchTapResult, "touch_tap", target=target, hold_ms=hold_ms)
-
-    def touch_swipe(
-        self,
-        from_: models.Point | models.ElementPoint,
-        to: models.Point | models.ElementPoint,
-        fingers: int | None = None,
-        duration_ms: int | None = None,
-    ) -> models.TouchSwipeResult:
-        return self._call(
-            models.TouchSwipeResult,
-            "touch_swipe",
-            from_=from_,
-            to=to,
-            fingers=fingers,
-            duration_ms=duration_ms,
-        )
-
-    def touch_pinch(
-        self,
-        center: models.Point | models.ElementPoint,
-        start_distance: int,
-        end_distance: int,
-    ) -> models.TouchPinchResult:
-        return self._call(
-            models.TouchPinchResult,
-            "touch_pinch",
-            center=center,
-            start_distance=start_distance,
-            end_distance=end_distance,
-        )
-
-    def clipboard_read(self) -> models.ClipboardText:
-        return self._call(models.ClipboardText, "clipboard_read")
-
-    def clipboard_write(
-        self,
-        text: str,
-    ) -> models.ClipboardWriteResult:
-        return self._call(models.ClipboardWriteResult, "clipboard_write", text=text)
-
-    def dbus_call(
-        self,
-        service: str,
-        path: str,
-        interface: str,
-        method: str,
-        args: list[str | models.TypedArg] | None = None,
-    ) -> models.DbusReply:
-        return self._call(
-            models.DbusReply,
-            "dbus_call",
-            service=service,
-            path=path,
-            interface=interface,
-            method=method,
-            args=args,
-        )
-
-    def wayland_list(
-        self,
-        filter: str | None = None,  # noqa: A002
-    ) -> models.WaylandGlobals:
-        return self._call(models.WaylandGlobals, "wayland_list", filter=filter)
+        return call
 
     def close(self) -> None:
         if self._server is not None:
@@ -421,3 +170,10 @@ class AutomationEngine:
 
     def __del__(self) -> None:
         self.close()
+
+
+@functools.cache
+def _parameters() -> dict[str, list[str]]:
+    """The parameters of every tool, in the order of its input schema."""
+    engine = AutomationEngine()
+    return {tool.name: list(tool.inputSchema.get("properties", {})) for tool in engine.listing()}

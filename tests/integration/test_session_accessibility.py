@@ -37,15 +37,13 @@ from session_support import (
     write_service,
 )
 
-from driver._binary import BINARY
-from driver.core import AutomationEngine, EngineError
+from driver.core import BINARY, AutomationEngine, EngineError, Json
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from session_harness import LiveKWin
 
-    from driver.models import SessionInfo
 
 DENIED = (
     "Error org.freedesktop.DBus.Error.Spawn.ExecFailed: "
@@ -104,12 +102,11 @@ def services(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Services:
     return Services(tmp_path, monkeypatch)
 
 
-def _assert_without_accessibility(engine: AutomationEngine, info: SessionInfo) -> None:
+def _assert_without_accessibility(engine: AutomationEngine, info: Json) -> None:
     """The rest of the session works, and nothing of a failed start is left."""
     assert owner_pid(connect(info.dbus_address), A11Y_BUS) is None
     assert info.input_backend == "eis"
-    assert engine._server is not None
-    members = group(supervisor(engine._server.pid))
+    members = group(supervisor(engine.process.pid))
     assert not [name for name in members if name.startswith("at-spi")], members
     assert app_env(engine)["DBUS_SESSION_BUS_ADDRESS"] == info.dbus_address
 
@@ -129,8 +126,7 @@ def test_a_direct_start_runs_the_service_files(
     assert info.warnings == [STARTED_DIRECTLY]
     bus = connect(info.dbus_address)
     address = str(interface(bus, (A11Y_BUS, "/org/a11y/bus")).GetAddress())
-    assert engine._server is not None
-    members = group(supervisor(engine._server.pid)).values()
+    members = group(supervisor(engine.process.pid)).values()
     for role, its_bus in {"launcher": bus, "registry": connect(address)}.items():
         ((pid, activated),) = services.starts(role)
         assert not activated
@@ -151,7 +147,7 @@ def test_only_the_operator_allows_a_direct_start(
     deny_activation(tmp_path, monkeypatch)
     for name in ("env", "extra_env"):
         with pytest.raises(EngineError, match=name):
-            engine.call_tool("session_start", **{name: {DIRECT_START: "1"}})
+            engine.session_start(**{name: {DIRECT_START: "1"}})
     info = engine.session_start()
     hint = f"; set {DIRECT_START}=1 to start it directly from its service files"
     assert info.warnings == [f"{UNAVAILABLE}{DENIED}{hint}"]
@@ -312,7 +308,7 @@ def test_the_exit_ends_a_stalled_direct_start(
     monkeypatch.setenv(DIRECT_START, "1")
     deny_activation(tmp_path, monkeypatch)
     with neighbour(), Server() as server:
-        server.send_call("session_start")
+        server.submit_call("session_start")
         leader = supervisor(server.process.pid)
         wait_until(lambda: tagged(tag), "the registry did not start")
         assert tagged(tag) <= set(group(leader).values())
@@ -346,7 +342,7 @@ def live() -> Iterator[LiveKWin]:
 
 class TestLiveSwitch:
     @staticmethod
-    def _connect(engine: AutomationEngine, live: LiveKWin, enable: bool) -> SessionInfo:
+    def _connect(engine: AutomationEngine, live: LiveKWin, enable: bool) -> Json:
         return engine.session_connect(
             dbus_address=live.dbus_address,
             wayland_display=live.wayland_display,

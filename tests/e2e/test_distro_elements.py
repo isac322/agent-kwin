@@ -26,7 +26,7 @@ from kwin_oracle import Rect
 from window_zoo import APP_ID
 from windows_support import zoo_in
 
-from driver.models import ElementPoint, Locator, RefAddr, WindowSelector
+from driver.core import ElementPoint, Locator, RefAddr, WindowSelector
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -88,10 +88,10 @@ class TestQt:
         (show_menu,) = [a for a in help_menu.actions if a.lower().replace(" ", "") == "showmenu"]
         engine.element_act(RefAddr(ref=help_menu.ref), show_menu)
         about = Locator(app="kcalc", query="About KCalc", role="menu item", match="exact")
-        opened = placed(engine, about.model_copy(update={"states": ["showing"]}))
+        opened = placed(engine, Locator(about, states=["showing"]))
         assert opened.rect is not None, opened
         engine.keyboard_press("escape")
-        wait_for(engine, about.model_copy(update={"states": ["showing"]}), until="absent")
+        wait_for(engine, Locator(about, states=["showing"]), until="absent")
         closed = only(engine.element_query(about))
         assert (closed.rect, closed.unavailable) == (None, "not-showing"), closed
         engine.element_act(RefAddr(ref=closed.ref), "Press")

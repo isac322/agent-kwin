@@ -25,8 +25,7 @@ from windows_support import (
     zoo_in,
 )
 
-from driver.core import EngineError
-from driver.models import Locator, PartialRect, Wait, WindowSelector
+from driver.core import AutomationEngine, EngineError, Locator, PartialRect, Wait, WindowSelector
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -34,7 +33,6 @@ if TYPE_CHECKING:
     from kwin_oracle import KWinOracle
     from window_zoo import ZooProcess
 
-    from driver.core import AutomationEngine
 
 # Each closes windows, or moves one, if it is pasted into a KWin script instead of passed as data.
 CLOSE_ALL = "workspace.windowList().forEach(w => w.closeWindow());"
@@ -140,7 +138,7 @@ class TestWindows:
         main = main_window(oracle, zoo)
         before = settled_windows(oracle)
         for field, limit in (("width", 1280), ("height", 800)):
-            frame = PartialRect.model_validate({"x": 0, field: limit + 1})
+            frame = {"x": 0, field: limit + 1}
             expected = rf"frame\.{field} must be at most {limit} .*got {limit + 1}\.$"
             with pytest.raises(EngineError, match=expected):
                 session.window_place(WindowSelector(id=main.id), frame=frame)

@@ -21,8 +21,7 @@ from session_support import exit_code, group, install_program, supervisor
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from driver.core import AutomationEngine
-    from driver.models import SessionInfo
+    from driver.core import AutomationEngine, Json
 
 SERVERS = {"pipewire", "wireplumber", "pipewire-pulse"}
 CORE_LOST = "sound and screencasts are no longer available in this session: "
@@ -49,11 +48,10 @@ def silence(tmp_path: Path) -> Path:
 
 
 def _servers(engine: AutomationEngine) -> set[str]:
-    assert engine._server is not None
-    return SERVERS & group(supervisor(engine._server.pid)).keys()
+    return SERVERS & group(supervisor(engine.process.pid)).keys()
 
 
-def _pulse(info: SessionInfo) -> str:
+def _pulse(info: Json) -> str:
     return f"unix:{service_dir(info.wayland_socket)}/pulse/native"
 
 
@@ -140,8 +138,7 @@ def test_a_server_that_dies_later_is_reported(
 ) -> None:
     assert engine.session_start().warnings == []
     assert _servers(engine) == SERVERS
-    assert engine._server is not None
-    os.kill(group(supervisor(engine._server.pid))[victim], 9)
+    os.kill(group(supervisor(engine.process.pid))[victim], 9)
 
     def warnings() -> list[str]:
         return session_of(engine).warnings

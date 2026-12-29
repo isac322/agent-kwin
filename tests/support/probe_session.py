@@ -20,13 +20,11 @@ from atspi_oracle import AtspiOracle
 from kwin_oracle import KWinOracle
 from session_harness import session_of, virtual_session
 
-from driver.models import Locator, Point, Wait
+from driver.core import AutomationEngine, Json, Locator, Point, Wait
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterable
 
-    from driver.core import AutomationEngine
-    from driver.models import UIElement
 
 PROBE_SCRIPT: Final = Path(__file__).with_name("interaction_probe.py")
 PROBE_COMMAND: Final = f"python3 {PROBE_SCRIPT}"
@@ -104,9 +102,9 @@ def assert_interval(
 # ── probe ─────────────────────────────────────────────────
 
 
-def center_of(element: UIElement) -> Point:
+def center_of(element: Json) -> Point:
     rect = element.rect
-    assert rect is not None and rect.width > 0 and rect.height > 0, element
+    assert rect.width > 0 and rect.height > 0, element
     return Point(x=rect.x + rect.width // 2, y=rect.y + rect.height // 2)
 
 
@@ -137,7 +135,7 @@ class Probe:
         found = engine.element_query(
             Locator(app=PROBE_APP, query="Keyboard Target"), wait=Wait(timeout_ms=15_000)
         )
-        assert found.wait is not None and found.wait.satisfied, found.render()
+        assert found.wait.satisfied, found
         # KWin is still busy with the new window and would deliver the first events together.
         time.sleep(_NEW_WINDOW_SETTLE_S)
         return probe
@@ -193,9 +191,9 @@ class Probe:
         self.settle()
         return self.mark()
 
-    def element(self, name: str) -> UIElement:
+    def element(self, name: str) -> Json:
         found = self.engine.element_query(Locator(app=PROBE_APP, query=name, match="exact"))
-        assert len(found.elements) == 1, found.render()[:2000]
+        assert len(found.elements) == 1, found.tool_text[:2000]
         return found.elements[0]
 
     def center(self, name: str) -> Point:
@@ -228,7 +226,7 @@ def probe_session(
     """The probe in a virtual session of its own, with EIS input."""
     with virtual_session(engine, **options) as running:
         info = session_of(running)
-        assert info.kind == "virtual" and info.input_backend == "eis", info.render()
+        assert info.kind == "virtual" and info.input_backend == "eis", info
         yield launch_probe(running, log_dir)
 
 

@@ -11,7 +11,7 @@ import pytest
 from kwin_oracle import Rect
 from probe_session import Probe, center_of, of_kind, probe_session
 
-from driver.models import ElementPoint, Point
+from driver.core import ElementPoint, Point
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -58,8 +58,7 @@ class TestPointerTargets:
         for dx, dy in [(5, -3), (beside.x - centre.x, beside.y - centre.y)]:
             mark = probe.park()
             clicked = engine.pointer_click(ElementPoint(ref=ref, dx=dx, dy=dy))
-            assert clicked.at == Point(x=centre.x + dx, y=centre.y + dy), clicked.render()
-            assert clicked.element is not None
+            assert clicked.at == Point(x=centre.x + dx, y=centre.y + dy), clicked
             assert (clicked.element.ref, clicked.element.rect) == (ref, target.rect)
             assert _press_at(probe, mark) == probe.to_local(centre.x + dx, centre.y + dy)
 

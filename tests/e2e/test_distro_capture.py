@@ -22,15 +22,13 @@ from visual_harness import (
     spectacle_oracle,
 )
 
-from driver.core import AutomationEngine
-from driver.models import ImageMapping, Point, Rect
+from driver.core import AutomationEngine, Json, Point, Rect
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from visual_harness import NestedVisualKWin
 
-    from driver.models import Frame
 
 SCREEN = (1280, 800)
 # 1.45 makes no edge of a window a whole number of device pixels.
@@ -57,9 +55,9 @@ def _outputs(dbus_address: str) -> list[tuple[str, float, Rect]]:
     return sorted(outputs, key=lambda output: output[2].x)
 
 
-def _button_in(frame: Frame) -> Rect | None:
+def _button_in(frame: Json) -> Rect | None:
     """Where the image shows the probe's button, in global logical pixels."""
-    assert frame.mapping is not None and frame.mapping.scale == 1.0, frame
+    assert frame.mapping.scale == 1.0, frame
     found = color_region(frame_png(frame), BUTTON_COLOR)
     if found is None:
         return None
@@ -67,7 +65,7 @@ def _button_in(frame: Frame) -> Rect | None:
     return Rect(x=found.x + origin.x, y=found.y + origin.y, width=found.width, height=found.height)
 
 
-def _wait_for_button(engine: AutomationEngine) -> tuple[Frame, Rect]:
+def _wait_for_button(engine: AutomationEngine) -> tuple[Json, Rect]:
     """The first capture that shows the button, whose window fades in."""
     deadline = time.monotonic() + 10
     while True:
@@ -83,9 +81,7 @@ def _clicked(probe: Probe) -> bool:
 
 
 def _button(probe: Probe) -> Rect:
-    rect = probe.element("Click Target").rect
-    assert rect is not None
-    return rect
+    return probe.element("Click Target").rect
 
 
 def _center(rect: Rect) -> Point:
@@ -124,8 +120,8 @@ def test_what_an_image_shows_is_a_click_target(visual: NestedVisualKWin, probe: 
     [(_, scale, output)] = _outputs(visual.dbus_address)
     assert scale == pytest.approx(SCALE)
     assert (frame.width, frame.height) == (output.width, output.height)
-    assert frame.mapping == ImageMapping(scale=1.0, origin=Point(x=0, y=0))
-    assert coordinate_spaces(frame.render()) == [
+    assert frame.mapping == {"scale": 1.0, "origin": Point(x=0, y=0)}
+    assert coordinate_spaces(frame.tool_text) == [
         CoordinateSpace((0, 0), (output.width, output.height), visual.capture_backend, "full")
     ]
     _assert_same_place(button, _button(probe))
@@ -171,7 +167,7 @@ def test_a_virtual_session_is_captured_exactly_or_not_at_all(
     def differing() -> int:
         frame = engine.screen_capture(max_edge=0)
         assert (frame.width, frame.height) == SCREEN
-        assert coordinate_spaces(frame.render()) == [
+        assert coordinate_spaces(frame.tool_text) == [
             CoordinateSpace((0, 0), SCREEN, "screenshot2", "full")
         ]
         oracle = tmp_path / f"{Path(frame.path).stem}-oracle.png"

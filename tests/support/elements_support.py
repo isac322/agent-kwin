@@ -12,15 +12,12 @@ from atspi_oracle import AtspiOracle
 from kwin_oracle import KWinOracle
 from session_harness import session_of, virtual_session
 
-from driver.models import Locator, RefAddr, Wait
+from driver.core import AutomationEngine, Json, Locator, RefAddr, StrictAddr, Wait
 
 if TYPE_CHECKING:
     from collections.abc import Generator
 
     from atspi_oracle import AtspiNode
-
-    from driver.core import AutomationEngine
-    from driver.models import ElementList, SessionInfo, StrictAddr, UIElement
 
 
 @dataclass(frozen=True)
@@ -28,11 +25,11 @@ class Session:
     """A virtual session, and the oracles that read it without the program."""
 
     engine: AutomationEngine
-    info: SessionInfo
+    info: Json
     atspi: AtspiOracle
     kwin: KWinOracle
 
-    def client_origin(self, element: UIElement) -> tuple[int, int]:
+    def client_origin(self, element: Json) -> tuple[int, int]:
         """The position of the content of the element's window, as KWin has it."""
         window = self.kwin.window(element.window_id or "")
         assert window is not None and window.client is not None, window
@@ -50,18 +47,18 @@ def observed_session() -> Generator[Session]:
 
 def wait_for(
     engine: AutomationEngine, locator: Locator, until: Literal["present", "absent"] = "present"
-) -> ElementList:
+) -> Json:
     found = engine.element_query(locator, wait=Wait(until=until, timeout_ms=15000))
-    assert found.wait is not None and found.wait.satisfied, found.render()[:2000]
+    assert found.wait.satisfied, found.tool_text[:2000]
     return found
 
 
-def only(found: ElementList) -> UIElement:
-    assert len(found.elements) == 1, found.render()[:2000]
+def only(found: Json) -> Json:
+    assert len(found.elements) == 1, found.tool_text[:2000]
     return found.elements[0]
 
 
-def placed(engine: AutomationEngine, locator: Locator) -> UIElement:
+def placed(engine: AutomationEngine, locator: Locator) -> Json:
     """The only match, once KWin has its window. The app lists its elements before that."""
     wait_until(lambda: only(wait_for(engine, locator)).rect, f"no position: {locator}")
     return only(engine.element_query(locator))
@@ -77,7 +74,7 @@ def refusal(
     return str(failure.value)
 
 
-def shape(elements: list[UIElement]) -> list[tuple[int, str, str, str]]:
+def shape(elements: list[Json]) -> list[tuple[int, str, str, str]]:
     return [(e.depth, e.app, e.role, e.name) for e in elements]
 
 
@@ -85,7 +82,7 @@ def oracle_shape(nodes: list[AtspiNode]) -> list[tuple[int, str, str, str]]:
     return [(n.depth, n.app, n.role or "", n.name or "") for n in nodes if n.error is None]
 
 
-def assert_same(element: UIElement, node: AtspiNode, origin: tuple[int, int]) -> None:
+def assert_same(element: Json, node: AtspiNode, origin: tuple[int, int]) -> None:
     """``element`` is what AT-SPI says, placed in a window with its content at ``origin``."""
     assert (element.role, element.name) == (node.role, node.name or "")
     assert set(element.states) == node.states, element

@@ -20,15 +20,13 @@ from windows_support import (
     zoo_in,
 )
 
-from driver.models import PartialRect, ScreenSize, WindowSelector
+from driver.core import AutomationEngine, WindowSelector
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from kwin_oracle import KWinOracle
     from window_zoo import ZooProcess
-
-    from driver.core import AutomationEngine
 
 
 @pytest.fixture(scope="class")
@@ -59,7 +57,7 @@ class TestWindows:
             {"x": 0, "y": 0, "width": 900, "height": 700},
             {"x": 900, "y": 0, "width": 900, "height": 700},
         ]
-        assert session_of(session).screen == ScreenSize(width=1800, height=700)
+        assert session_of(session).screen == {"width": 1800, "height": 700}
 
     @pytest.mark.qa("QA-WIN-013")
     @pytest.mark.qa("QA-WIN-031")
@@ -95,9 +93,7 @@ class TestWindows:
         oracle.wait_for_windows(lambda ws: any(w.pid == launched.pid for w in ws))
         (before,) = (w for w in settled_windows(oracle) if w.pid == launched.pid)
         requested = {"x": 950, "y": 60, "width": 700}
-        placed = session.window_place(
-            WindowSelector(app_id="kcalc"), frame=PartialRect.model_validate(requested)
-        )
+        placed = session.window_place(WindowSelector(app_id="kcalc"), frame=requested)
         assert placed.window_id == before.id
         old = placed.before.frame
         assert (old.x, old.y, old.width, old.height) == frame_of(before)

@@ -27,16 +27,20 @@ from session_harness import session_of, virtual_session
 from window_zoo import APP_ID as ZOO
 from windows_support import activate, main_window, zoo_in
 
-from driver.core import EngineError
-from driver.models import ElementPoint, Locator, PartialRect, WindowSelector
+from driver.core import (
+    AutomationEngine,
+    ElementPoint,
+    EngineError,
+    Locator,
+    PartialRect,
+    WindowSelector,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from kwin_oracle import OracleWindow
     from window_zoo import ZooProcess
-
-    from driver.core import AutomationEngine
 
 
 @pytest.fixture(scope="class")
@@ -94,7 +98,7 @@ class TestAgentTasks:
         entry = only(wait_for(engine, target))
         engine.pointer_click(ElementPoint(ref=entry.ref))
         typed = engine.keyboard_type("안녕하세요", method="unicode")
-        assert typed.route, typed.render()
+        assert typed.route, typed
         nodes = AtspiOracle(bus).wait_for(
             lambda nodes: any(n.text == "안녕하세요" for n in nodes), app=PROBE_APP
         )
@@ -135,7 +139,6 @@ class TestAgentTasks:
         moved = [event for event in of_kind(events, "motion") if event["held"] == ["left"]][-1]
         for event, element in ((press, source), (moved, target), (release, target)):
             rect = element.rect
-            assert rect is not None, element
             left, top = probe.to_local(rect.x, rect.y)
             assert left <= event["x"] < left + rect.width, (event, element)
             assert top <= event["y"] < top + rect.height, (event, element)
@@ -153,7 +156,7 @@ class TestAgentTasks:
             opening.join()
         assert dialog.window_id not in (None, zoo_window.id), dialog
         closed = engine.window_close(WindowSelector(id=dialog.window_id))
-        assert closed.requested and closed.consent == "not_required", closed.render()
+        assert closed.requested and closed.consent == "not_required", closed
         remaining = KWinOracle(bus).wait_for_windows(
             lambda windows: all(w.id != dialog.window_id for w in windows)
         )
@@ -185,7 +188,7 @@ class TestAgentTasks:
         placed = engine.window_place(
             WindowSelector(app_id="kcalc", kind=["normal"]), frame=frame, desktop=second
         )
-        assert placed.window_id == kcalc.id, placed.render()
+        assert placed.window_id == kcalc.id, placed
 
         def is_placed(window: OracleWindow) -> bool:
             assert window.frame is not None, window

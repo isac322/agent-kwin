@@ -12,15 +12,13 @@ from media_support import copy, helpers, offered_types, seed, selection, wl_past
 from session_harness import live_kwin
 from session_support import group, stopped
 
-from driver.core import NO_CLIPBOARD_TEXT, AutomationEngine
-from driver.models import ClipboardText, ClipboardWriteResult
+from driver.core import NO_CLIPBOARD_TEXT, AutomationEngine, Json
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from session_harness import LiveKWin
 
-    from driver.models import SessionInfo
 
 OWNER = "__clipboard-owner"
 WRITE_TIMEOUT_S = 5.0
@@ -66,7 +64,7 @@ class TestLiveDesktop:
         self, live: LiveKWin, clipboard: AutomationEngine
     ) -> None:
         seed(live.wayland_display, "héllo\n")
-        assert clipboard.clipboard_read() == ClipboardText(text="héllo\n")
+        assert clipboard.clipboard_read() == {"text": "héllo\n"}
 
     @pytest.mark.qa("QA-CLIP-003")
     def test_write_takes_any_text(self, live: LiveKWin, clipboard: AutomationEngine) -> None:
@@ -77,7 +75,7 @@ class TestLiveDesktop:
             (large, f"<{len(large)} characters>"),
         ):
             written = clipboard.clipboard_write(text)
-            assert written == ClipboardWriteResult(length=len(text), echo=echo)
+            assert written == {"length": len(text), "echo": echo}
             assert wl_paste(live.wayland_display, "--no-newline").stdout == text.encode()
             assert clipboard.clipboard_read().text == text
 
@@ -106,7 +104,7 @@ class TestLiveDesktop:
 @pytest.mark.qa("QA-GATE-005")
 @pytest.mark.qa("QA-CLIP-005")
 def test_a_virtual_session_has_a_clipboard_on_request_until_it_ends(
-    engine: AutomationEngine, start_session: Callable[..., SessionInfo]
+    engine: AutomationEngine, start_session: Callable[..., Json]
 ) -> None:
     info = start_session()
     assert info.clipboard is False, info

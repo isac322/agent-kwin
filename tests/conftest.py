@@ -18,12 +18,11 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from _suite_policy import is_known_limit, parse_part, strict_skips_enabled, take_part
 
-from driver.core import AutomationEngine
+from driver.core import AutomationEngine, Json
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator
 
-    from driver.models import SessionInfo
 
 _SKIP_PREFIX = "Skipped: "
 
@@ -162,10 +161,10 @@ def engine() -> Iterator[AutomationEngine]:
 
 
 @pytest.fixture
-def start_session(engine: AutomationEngine) -> Callable[..., SessionInfo]:
+def start_session(engine: AutomationEngine) -> Callable[..., Json]:
     """Start a virtual session at the fixed test resolution."""
 
-    def _start(**options: Any) -> SessionInfo:
+    def _start(**options: Any) -> Json:
         return engine.session_start(screen_width=1280, screen_height=800, **options)
 
     return _start

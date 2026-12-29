@@ -24,14 +24,16 @@ from probe_session import PROBE_APP, Probe, of_kind, probe_session
 from session_harness import session_of
 from session_support import is_gone, processes
 
-from driver._binary import BINARY
 from driver.core import (
+    BINARY,
     NO_CLIPBOARD_TEXT,
     NO_INPUT_TEXT,
     SESSION_RUNNING_TEXT,
     AutomationEngine,
+    Locator,
+    Point,
+    WindowSelector,
 )
-from driver.models import Locator, Point, TypedArg, WindowSelector
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -128,7 +130,7 @@ class TestConnectedRepl:
     def test_commands_print_the_text_of_the_server(self, probe: Probe, repl: Repl) -> None:
         engine = probe.engine
         owner = ("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus")
-        name = json.dumps([{"type": "string", "value": "org.kde.KWin"}])
+        args = [{"type": "string", "value": "org.kde.KWin"}]
         expected = {
             "desktop_list": engine.desktop_list(),
             """window_list filter='{"kind": ["normal"]}'""": engine.window_list(
@@ -136,15 +138,15 @@ class TestConnectedRepl:
             ),
             "wayland_list filter=wl_seat": engine.wayland_list(filter="wl_seat"),
             f"dbus_call service={owner[0]} path={owner[1]} interface={owner[2]} "
-            f"method=GetNameOwner args='{name}'": engine.dbus_call(
-                *owner, "GetNameOwner", [TypedArg(type="string", value="org.kde.KWin")]
+            f"method=GetNameOwner args='{json.dumps(args)}'": engine.dbus_call(
+                *owner, "GetNameOwner", args
             ),
             f"""element_query locator='{{"app": "{PROBE_APP}"}}'""": engine.element_query(
                 Locator(app=PROBE_APP)
             ),
         }
         for command, result in expected.items():
-            printed, text = (_REF.sub("e<ref>", t) for t in (repl.ok(command), result.render()))
+            printed, text = (_REF.sub("e<ref>", t) for t in (repl.ok(command), result.tool_text))
             assert printed == text, command
 
     @pytest.mark.qa("QA-CLI-002")
@@ -158,7 +160,7 @@ class TestConnectedRepl:
         repl.ok(f"""pointer_click target='{{"ref": "{ref[1]}", "dx": 3}}'""")
         drag = probe.center("Drag Target")
         start, end = Point(x=drag.x - 20, y=drag.y), Point(x=drag.x + 20, y=drag.y)
-        repl.ok(f"pointer_drag from='{start.model_dump_json()}' to='{end.model_dump_json()}'")
+        repl.ok(f"pointer_drag from='{json.dumps(start)}' to='{json.dumps(end)}'")
         events = probe.wait_events(lambda ev: len(of_kind(ev, "button_release")) == 2, since=mark)
         clicked = probe.to_local(center.x + 3, center.y)
         assert [(e["x"], e["y"]) for e in of_kind(events, "button_press", "button_release")] == [
@@ -250,7 +252,7 @@ def test_a_session_without_eis_names_the_remedy(
         [warning] = [w for w in info.warnings if w.startswith("No input backend available (")]
         assert "KWin EIS interface unavailable" in warning
         status = engine.session_info()
-        assert "Input backend: none" in status.render().splitlines()
+        assert "Input backend: none" in status.tool_text.splitlines()
         errors = []
         for call in (
             lambda: engine.pointer_click(target=Point(x=10, y=10)),
