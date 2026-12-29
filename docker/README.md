@@ -42,7 +42,7 @@ A test that needs a missing device is skipped. When the runner finds a device, i
 
 | Workflow | When | Tests |
 |---|---|---|
-| `ci.yml` | Pull requests, `main`, tags | Rust, unit and integration tests, lint, packages |
+| `ci.yml` | Pull requests, `main`, tags | Rust and integration tests, lint, documents, packages |
 | `e2e.yml` | Pull requests, `main` | `tests/e2e` on seven combinations of distribution and architecture |
 | `nightly.yml` | Every night, by hand, and when `main` changes the image | `tests/integration` and `tests/e2e`, including `slow`, on the same seven, with the `release` profile and the packages of the day |
 

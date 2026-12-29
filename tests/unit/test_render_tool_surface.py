@@ -3,39 +3,17 @@
 from __future__ import annotations
 
 import copy
-import importlib.util
 import json
 import re
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
-
-from ._server import published
+import render_tool_surface
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-SNAPSHOT = REPO_ROOT / "tests" / "unit" / "snapshots" / "tool_surface.json"
-
-
-def _load_module() -> Any:
-    spec = importlib.util.spec_from_file_location(
-        "render_tool_surface", REPO_ROOT / "scripts" / "render_tool_surface.py"
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        del sys.modules[spec.name]
-    return module
-
-
-@pytest.fixture(scope="module")
-def surface_module() -> Any:
-    return _load_module()
+SNAPSHOT = REPO_ROOT / "crates" / "agent-kwin" / "tests" / "program" / "tool_surface.json"
 
 
 @pytest.fixture(scope="module")
@@ -64,10 +42,8 @@ def _with_tool(baseline: list[dict[str, Any]], tool: dict[str, Any]) -> list[dic
 
 
 @pytest.mark.qa("QA-SURF-023")
-def test_baseline_diff_is_unchanged_and_passes_all_gates(
-    surface_module: Any, baseline: list[dict[str, Any]]
-) -> None:
-    report = surface_module.compute_diff(baseline, baseline)
+def test_baseline_diff_is_unchanged_and_passes_all_gates(baseline: list[dict[str, Any]]) -> None:
+    report = render_tool_surface.compute_diff(baseline, baseline)
 
     assert report["has_surface_changes"] is False
     assert report["counts"] == {"added": 0, "removed": 0, "modified": 0, "unchanged": 29}
@@ -78,13 +54,11 @@ def test_baseline_diff_is_unchanged_and_passes_all_gates(
 
 
 @pytest.mark.qa("QA-SURF-024")
-def test_added_tool_and_cell_collision_detected(
-    surface_module: Any, baseline: list[dict[str, Any]]
-) -> None:
+def test_added_tool_and_cell_collision_detected(baseline: list[dict[str, Any]]) -> None:
     read_tool = _tool(baseline, "screen_capture")
     read_tool["name"] = "screen_record"
     read_tool["annotations"]["readOnlyHint"] = True
-    collision_report = surface_module.compute_diff(baseline, _with_tool(baseline, read_tool))
+    collision_report = render_tool_surface.compute_diff(baseline, _with_tool(baseline, read_tool))
 
     added = next(tool for tool in collision_report["tools"] if tool["name"] == "screen_record")
     assert added["status"] == "added"
@@ -95,7 +69,7 @@ def test_added_tool_and_cell_collision_detected(
     empty_cell_tool = _tool(baseline, "screen_capture")
     empty_cell_tool["name"] = "screen_record"
     empty_cell_tool["annotations"]["readOnlyHint"] = False
-    empty_report = surface_module.compute_diff(baseline, _with_tool(baseline, empty_cell_tool))
+    empty_report = render_tool_surface.compute_diff(baseline, _with_tool(baseline, empty_cell_tool))
 
     assert next(tool for tool in empty_report["tools"] if tool["name"] == "screen_record")[
         "status"
@@ -105,7 +79,7 @@ def test_added_tool_and_cell_collision_detected(
 
     unknown_domain_tool = _tool(baseline, "screen_capture")
     unknown_domain_tool["name"] = "custom_action"
-    unknown_report = surface_module.compute_diff(
+    unknown_report = render_tool_surface.compute_diff(
         baseline, _with_tool(baseline, unknown_domain_tool)
     )
     assert any("unknown domain 'custom'" in item for item in unknown_report["collisions"])
@@ -113,11 +87,9 @@ def test_added_tool_and_cell_collision_detected(
 
 
 @pytest.mark.qa("QA-SURF-025")
-def test_removed_and_modified_tool_detected(
-    surface_module: Any, baseline: list[dict[str, Any]]
-) -> None:
+def test_removed_and_modified_tool_detected(baseline: list[dict[str, Any]]) -> None:
     without_wayland = [tool for tool in baseline if tool["name"] != "wayland_list"]
-    removed_report = surface_module.compute_diff(baseline, without_wayland)
+    removed_report = render_tool_surface.compute_diff(baseline, without_wayland)
     removed = next(tool for tool in removed_report["tools"] if tool["name"] == "wayland_list")
     assert removed["status"] == "removed"
     assert removed["delta_tokens"] < 0
@@ -141,7 +113,7 @@ def test_removed_and_modified_tool_detected(
         head = copy.deepcopy(baseline)
         pointer_click = _tool_ref(head, "pointer_click")
         mutate(pointer_click)
-        report = surface_module.compute_diff(baseline, head)
+        report = render_tool_surface.compute_diff(baseline, head)
         modified = next(tool for tool in report["tools"] if tool["name"] == "pointer_click")
         assert modified["status"] == "modified", changed_field
         assert modified["schema_diff"], changed_field
@@ -149,15 +121,13 @@ def test_removed_and_modified_tool_detected(
     head_out = copy.deepcopy(baseline)
     pointer_out = _tool_ref(head_out, "pointer_click")
     pointer_out["outputSchema"]["properties"]["extra_out"] = {"type": "string"}
-    out_report = surface_module.compute_diff(baseline, head_out)
+    out_report = render_tool_surface.compute_diff(baseline, head_out)
     out_modified = next(tool for tool in out_report["tools"] if tool["name"] == "pointer_click")
     assert out_modified["status"] == "modified"
 
 
 @pytest.mark.qa("QA-SURF-026")
-def test_ad_hoc_parameter_violations_detected(
-    surface_module: Any, baseline: list[dict[str, Any]]
-) -> None:
+def test_ad_hoc_parameter_violations_detected(baseline: list[dict[str, Any]]) -> None:
     parameters = {
         "x": {"type": "integer"},
         "timeout_ms": {"type": "integer"},
@@ -169,16 +139,14 @@ def test_ad_hoc_parameter_violations_detected(
         head = copy.deepcopy(baseline)
         pointer_click = _tool_ref(head, "pointer_click")
         pointer_click["inputSchema"]["properties"][parameter] = schema
-        report = surface_module.compute_diff(baseline, head)
+        report = render_tool_surface.compute_diff(baseline, head)
         assert any(parameter in violation for violation in report["ad_hoc_violations"]), parameter
         assert report["gates_passed"] is False
 
 
 @pytest.mark.qa("QA-SURF-024")
-def test_semantic_overlaps_flag_cross_cell_head_tools(
-    surface_module: Any, baseline: list[dict[str, Any]]
-) -> None:
-    report = surface_module.compute_diff(baseline, baseline)
+def test_semantic_overlaps_flag_cross_cell_head_tools(baseline: list[dict[str, Any]]) -> None:
+    report = render_tool_surface.compute_diff(baseline, baseline)
     pointer = _tool_ref(report["tools"], "pointer_click")
     assert "touch_tap" in pointer["semantic_overlaps"]
     assert "pointer_move" not in pointer["semantic_overlaps"]
@@ -187,13 +155,13 @@ def test_semantic_overlaps_flag_cross_cell_head_tools(
 
     modified_head = copy.deepcopy(baseline)
     _tool_ref(modified_head, "pointer_click")["description"] += " Revised description."
-    modified = surface_module.compute_diff(baseline, modified_head)
+    modified = render_tool_surface.compute_diff(baseline, modified_head)
     modified_pointer = _tool_ref(modified["tools"], "pointer_click")
     assert modified_pointer["status"] == "modified"
     assert modified_pointer["semantic_overlaps"] == pointer["semantic_overlaps"]
 
     head = [tool for tool in baseline if tool["name"] != "touch_tap"]
-    removed = surface_module.compute_diff(baseline, head)
+    removed = render_tool_surface.compute_diff(baseline, head)
     assert "touch_tap" not in _tool_ref(removed["tools"], "pointer_click")["semantic_overlaps"]
     assert _tool_ref(removed["tools"], "touch_tap")["semantic_overlaps"] == []
 
@@ -210,7 +178,7 @@ def test_semantic_overlaps_flag_cross_cell_head_tools(
     ),
 )
 def test_semantic_overlap_thresholds(
-    surface_module: Any, left_names: list[str], right_names: list[str], expected: bool
+    left_names: list[str], right_names: list[str], expected: bool
 ) -> None:
     left: dict[str, Any] = {
         "name": "pointer_one",
@@ -220,7 +188,7 @@ def test_semantic_overlap_thresholds(
         "name": "keyboard_one",
         "inputSchema": {"properties": {name: {"type": "string"} for name in right_names}},
     }
-    report = surface_module.compute_diff([], [left, right])
+    report = render_tool_surface.compute_diff([], [left, right])
     assert _tool_ref(report["tools"], "pointer_one")["semantic_overlaps"] == (
         ["keyboard_one"] if expected else []
     )
@@ -230,7 +198,7 @@ def test_semantic_overlap_thresholds(
 
 
 @pytest.mark.qa("QA-SURF-024")
-def test_semantic_overlap_includes_shared_type_concepts(surface_module: Any) -> None:
+def test_semantic_overlap_includes_shared_type_concepts() -> None:
     left: dict[str, Any] = {
         "name": "pointer_one",
         "inputSchema": {
@@ -245,47 +213,43 @@ def test_semantic_overlap_includes_shared_type_concepts(surface_module: Any) -> 
             "$defs": {"Capture": {}, "Wait": {}},
         },
     }
-    report = surface_module.compute_diff([], [left, right])
+    report = render_tool_surface.compute_diff([], [left, right])
     assert _tool_ref(report["tools"], "pointer_one")["semantic_overlaps"] == []
     right["inputSchema"]["properties"] = {"third": {}}
-    report = surface_module.compute_diff([], [left, right])
+    report = render_tool_surface.compute_diff([], [left, right])
     assert _tool_ref(report["tools"], "pointer_one")["semantic_overlaps"] == ["keyboard_one"]
 
 
 @pytest.mark.qa("QA-SURF-027")
-def test_token_budget_overflow_detected(
-    surface_module: Any, baseline: list[dict[str, Any]]
-) -> None:
+def test_token_budget_overflow_detected(baseline: list[dict[str, Any]]) -> None:
     head = copy.deepcopy(baseline)
     pointer_click = _tool_ref(head, "pointer_click")
-    pointer_click["description"] = "token " * (surface_module.V1_BUDGET_LIMIT * 8)
-    report = surface_module.compute_diff(baseline, head)
+    pointer_click["description"] = "token " * (render_tool_surface.V1_BUDGET_LIMIT * 8)
+    report = render_tool_surface.compute_diff(baseline, head)
 
-    assert report["head_tokens"] > surface_module.V1_BUDGET_LIMIT
+    assert report["head_tokens"] > render_tool_surface.V1_BUDGET_LIMIT
     assert report["budget_exceeded"] is True
     assert report["gates_passed"] is False
 
 
 @pytest.mark.qa("QA-SURF-028")
-def test_render_markdown_and_html_outputs(
-    surface_module: Any, baseline: list[dict[str, Any]]
-) -> None:
+def test_render_markdown_and_html_outputs(baseline: list[dict[str, Any]]) -> None:
     head = copy.deepcopy(baseline)
     pointer_click = _tool_ref(head, "pointer_click")
     pointer_click["description"] += " Updated for the surface grid."
-    report = surface_module.compute_diff(baseline, head)
+    report = render_tool_surface.compute_diff(baseline, head)
 
     preview_url = (
         "https://raw.githack.com/isac322/agent-kwin/tool-surface-previews/pr-107/index.html"
     )
-    markdown = surface_module.render_markdown(report, preview_url=preview_url)
+    markdown = render_tool_surface.render_markdown(report, preview_url=preview_url)
     assert markdown.startswith("<!-- kwin-mcp-tool-grid-summary -->")
     assert preview_url in markdown
-    for domain in surface_module.DOMAIN_OBJECTS:
+    for domain in render_tool_surface.DOMAIN_OBJECTS:
         assert domain in markdown
     assert "<details>" in markdown
 
-    rendered_html = surface_module.render_html(report)
+    rendered_html = render_tool_surface.render_html(report)
     assert rendered_html.startswith("<!doctype html>")
     assert not re.search(r'<script[^>]+src=["\']https?://', rendered_html)
     assert not re.search(
@@ -311,14 +275,13 @@ def test_render_markdown_and_html_outputs(
     assert 'class: "diff-block"' in rendered_html
     assert 'text: "Parameters & Annotations"' in rendered_html
 
-    all_added_report = surface_module.compute_diff([], baseline)
-    all_added_md = surface_module.render_markdown(all_added_report)
+    all_added_report = render_tool_surface.compute_diff([], baseline)
+    all_added_md = render_tool_surface.render_markdown(all_added_report)
     assert len(all_added_md) <= 60_000
 
 
 @pytest.mark.qa("QA-SURF-029")
 def test_cli_writes_html_markdown_and_json_files(
-    surface_module: Any,
     baseline: list[dict[str, Any]],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -333,8 +296,8 @@ def test_cli_writes_html_markdown_and_json_files(
         assert args == ["git", "show", "abc123:crates/agent-kwin/src/tools.json"]
         return subprocess.CompletedProcess(args, 0, json.dumps({"tools": baseline[:3]}))
 
-    monkeypatch.setattr(surface_module.subprocess, "run", fake_run)
-    surface_module.main(
+    monkeypatch.setattr(render_tool_surface.subprocess, "run", fake_run)
+    render_tool_surface.main(
         [
             "--base=abc123",
             f"--head={head_path}",
@@ -351,6 +314,6 @@ def test_cli_writes_html_markdown_and_json_files(
     assert counts == {"added": 26, "removed": 0, "modified": 0, "unchanged": 3}
 
 
-def test_embedded_listing_is_the_published_listing(surface_module: Any) -> None:
+def test_embedded_listing_is_the_published_listing(baseline: list[dict[str, Any]]) -> None:
     """The grid reads tools.json, so that file must be what a client receives."""
-    assert surface_module._load_tools(surface_module._TOOLS_JSON) == published()
+    assert render_tool_surface._load_tools(render_tool_surface._TOOLS_JSON) == baseline

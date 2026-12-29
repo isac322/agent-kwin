@@ -26,7 +26,9 @@ fn a_linked_launcher_finds_agent_kwin() {
     let cli = link(env!("CARGO_BIN_EXE_kwin-mcp-cli"));
     let (reply, _) = output(&mut without_desktop(&cli, &[]), "session_info\n");
     assert_eq!(reply, "No session running.\n");
-    assert!(output(&mut without_desktop(&cli, &["--help"]), "").0.contains("--default-live-session"));
+    assert!(
+        output(&mut without_desktop(&cli, &["--help"]), "").0.contains("--default-live-session")
+    );
 }
 
 #[test]
@@ -42,8 +44,7 @@ fn the_former_environment_names_still_work() {
             let mut command = without_desktop(KWIN_MCP, &[]);
             command.envs(former.map(|value| (format!("KWIN_MCP_{name}"), value)));
             command.envs(current.map(|value| (&new, value)));
-            let mut process =
-                command.stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+            let mut process = command.stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
 
             // The launcher replaces itself, so the process keeps its id. For a moment during that,
             // the new program is there and its environment is not.

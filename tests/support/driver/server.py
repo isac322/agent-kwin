@@ -6,9 +6,7 @@ from typing import Any
 from driver._binary import BINARY
 
 
-def published_tools(
-    argv: Sequence[str] = (), command: Sequence[str] = (BINARY, "mcp")
-) -> list[dict[str, Any]]:
+def published_tools(flags: Sequence[str] = ()) -> list[dict[str, Any]]:
     """The ``tools/list`` result of a fresh server process."""
     client = {"name": "agent-kwin-tests", "version": "1"}
     hello = {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": client}
@@ -18,7 +16,7 @@ def published_tools(
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
     )
     with subprocess.Popen(
-        [*command, *argv],
+        [BINARY, "mcp", *flags],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,

@@ -93,7 +93,7 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["tests/support"]
+pythonpath = ["tests/support", "scripts"]
 # Most tests drive a real KWin session; keep failures readable.
 addopts = "-ra --strict-markers"
 markers = [
@@ -128,7 +128,7 @@ known-first-party = ["driver"]
 
 [tool.ty.environment]
 python-version = "3.13"
-root = [".", "tests/support"]
+root = [".", "tests/support", "scripts"]
 
 # The members of gi.repository exist only at run time.
 [[tool.ty.overrides]]

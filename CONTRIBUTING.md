@@ -85,7 +85,7 @@ Key style rules:
 Check a behavior at the lowest level that can show it. Ask in this order:
 
 1. **Is it the program's own logic?** Parsing, validation, rendering, matching, held state, timeouts, a protocol against a scripted peer: write a Rust test next to the code.
-2. **Is it a property of the installed package that needs no desktop?** The tool listing, flags, package contents, documentation: `tests/unit`.
+2. **Does it show only in the running program, but without a desktop?** The tool listing, MCP messages, flags, exit codes, line editing: `crates/agent-kwin/tests/program`. These Rust tests run the binary and use nothing of the library.
 3. **Does the program have to run against KWin or another process, with the same result on every distribution?** `tests/integration`. Pull requests run it once, on Debian.
 4. **Can the result differ between distributions**, because KWin, Qt, GTK, AT-SPI2, libxkbcommon, Mesa, PipeWire, a portal, a D-Bus service file or Xwayland gives it? `tests/e2e`. Pull requests run it seven times, so it has one case per dependency and feature: no option matrices, no error texts.
 
@@ -93,19 +93,16 @@ Mark a test that has to wait more than 10 seconds for a real timeout with `@pyte
 
 Most of the time of a test goes into starting a session and an application. Put tests that can share them into a class with class-scoped fixtures.
 
+`tests/unit` is for the rest of the repository: the documents, the scripts and the test tools.
+
 ### Unit Tests (No KWin)
 
 ```bash
-(cd crates/agent-kwin && cargo test --locked)
+(cd crates/agent-kwin && cargo test --locked --all-features)
 uv run pytest tests/unit
 ```
 
-Some Rust tests start a private `dbus-daemon`. `tests/unit` runs the binary named by `AGENT_KWIN_BINARY`, or else `agent-kwin` on `PATH`. After a change to the Rust code, point it at a fresh build:
-
-```bash
-(cd crates/agent-kwin && cargo build --release)
-AGENT_KWIN_BINARY="$PWD/crates/agent-kwin/target/release/agent-kwin" uv run pytest tests/unit
-```
+Some Rust tests start a private `dbus-daemon`.
 
 `tests/qa_trace.toml` maps the QA items to the tests that check them. Mark a Python test that covers an item with `@pytest.mark.qa("QA-...")`.
 
@@ -232,7 +229,7 @@ Read the exit path before changing session teardown. When the server exits, `mcp
 5. Update `CHANGELOG.md` if your change is user-facing (new tools, bug fixes, behavior changes)
 6. Update `README.md` if you add new tools or change existing tool behavior
 7. **If you bumped `pyproject.toml [project].version`**: set the same version in `crates/agent-kwin/Cargo.toml`, and run `python3 scripts/sync_plugin_version.py` to update `.claude-plugin/marketplace.json`, `integrations/claude-code/.claude-plugin/plugin.json`, and `integrations/opencode/plugin/package.json`. Verify with `python3 scripts/sync_plugin_version.py --check` (CI runs the same check).
-8. **If you added/renamed/removed an MCP tool** (`crates/agent-kwin/src/tools.json`): also update `integrations/claude-code/skills/kwin-desktop-automation/SKILL.md` (the source of truth) and run `python3 scripts/sync_plugin_version.py` to copy it into the OpenCode plugin.
+8. **If you added/renamed/removed an MCP tool** (`crates/agent-kwin/src/tools.json`): also update `integrations/claude-code/skills/kwin-desktop-automation/SKILL.md` (the source of truth) run `python3 scripts/sync_plugin_version.py` to copy it into the OpenCode plugin, and run `AGENT_KWIN_UPDATE_SNAPSHOT=1 cargo test --test program snapshot` in `crates/agent-kwin` to update the committed listing.
 9. **If you changed `pyproject.toml [project].keywords` or a plugin manifest's `keywords`**: run `python3 scripts/check_docs_seo.py` to verify keyword alignment across manifests.
 10. Open a pull request with a clear description of the changes
 

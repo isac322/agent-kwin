@@ -156,7 +156,8 @@ fn the_resources_are_listed_without_a_session() {
 #[test]
 fn a_malformed_resource_name_is_an_invalid_parameter() {
     let mut server = Server::start(&[]);
-    let mut error = |uri: &str| server.request("resources/read", json!({"uri": uri}))["error"].take();
+    let mut error =
+        |uri: &str| server.request("resources/read", json!({"uri": uri}))["error"].take();
     for uri in ["kwin://apps/1/log", "kwin://screenshots/x.png"] {
         let error = error(uri);
         assert_eq!(error["code"], -32603, "{uri}");

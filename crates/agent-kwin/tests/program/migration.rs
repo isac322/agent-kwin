@@ -67,7 +67,8 @@ fn the_skill_is_listed_and_its_file_matches_the_digest() {
     let unknown = server.request("skills/get", json!({"uri": "skill://nope/SKILL.md"}));
     assert_eq!(unknown["error"]["code"], -32602);
 
-    let file = server.request("resources/read", json!({"uri": uri}))["result"]["contents"][0].take();
+    let file =
+        server.request("resources/read", json!({"uri": uri}))["result"]["contents"][0].take();
     let text = file["text"].as_str().unwrap();
     let digest: String = Sha256::digest(text).iter().map(|byte| format!("{byte:02x}")).collect();
     assert_eq!(
@@ -139,7 +140,8 @@ fn migrate_reports_given_paths_nothing_found_and_errors() {
     ] {
         let done = run(migrate(root, root).args(arguments), "");
         assert_eq!(done.status.code(), Some(code), "{arguments:?}");
-        let (out, error) = (String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr));
+        let (out, error) =
+            (String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr));
         assert!(out.contains(stdout) && error.contains(stderr), "{arguments:?}: {out}{error}");
         assert_eq!(out.is_empty(), stdout.is_empty(), "{arguments:?}: {out}");
     }

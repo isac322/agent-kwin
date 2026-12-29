@@ -51,7 +51,7 @@ fn current_lines<'a>(document: &str, text: &'a str) -> impl Iterator<Item = (usi
         if changelog && (1..=2).contains(&level) {
             history = line.starts_with("## [") && !line.starts_with("## [Unreleased]");
         } else if roadmap && (1..=3).contains(&level) {
-            history = level == 3 && line.contains("[OK]");
+            history = level == 3 && line.contains('✅');
         }
         !history
     })
@@ -85,12 +85,16 @@ fn no_text_names_a_removed_tool() {
     DIRECTORIES.iter().for_each(|directory| documents_in(Path::new(directory), &mut documents));
     assert!(documents.iter().any(|path| path.ends_with("kwin-desktop-automation/SKILL.md")));
 
-    let texts = iter::once(("instructions".into(), server.initialized["instructions"].to_string()))
-        .chain(tools.iter().map(|tool| (name(tool).to_owned(), format!("{tool:#}"))))
-        .chain([&["--help"][..], &["mcp", "--help"], &["repl", "--help"]].map(|arguments| {
-            (format!("agent-kwin {}", arguments.join(" ")), printed(arguments))
-        }))
-        .chain(documents.into_iter().map(|path| { let text = read(&path); (path, text) }));
+    let texts =
+        iter::once(("instructions".into(), server.initialized["instructions"].to_string()))
+            .chain(tools.iter().map(|tool| (name(tool).to_owned(), format!("{tool:#}"))))
+            .chain([&["--help"][..], &["mcp", "--help"], &["repl", "--help"]].map(|arguments| {
+                (format!("agent-kwin {}", arguments.join(" ")), printed(arguments))
+            }))
+            .chain(documents.into_iter().map(|path| {
+                let text = read(&path);
+                (path, text)
+            }));
     let mut found = Vec::new();
     for (source, text) in texts {
         for (number, line) in current_lines(&source, &text) {
@@ -103,19 +107,24 @@ fn no_text_names_a_removed_tool() {
 #[test]
 fn the_check_finds_names_outside_of_history() {
     let removed = ["mouse_click".to_owned(), "screenshot".to_owned()];
-    for line in ["use mouse_click here", "call `screenshot`", "name=\"screenshot\"", "screenshot(x)"] {
+    for line in
+        ["use mouse_click here", "call `screenshot`", "name=\"screenshot\"", "screenshot(x)"]
+    {
         assert!(stale(line, &removed).is_some(), "{line}");
     }
-    for line in ["test_mouse_click.py", "a screenshot of it", "--screenshot-images", "re-screenshot("] {
+    for line in
+        ["test_mouse_click.py", "a screenshot of it", "--screenshot-images", "re-screenshot("]
+    {
         assert_eq!(stale(line, &removed), None, "{line}");
     }
 
     let lines = |document, text| -> Vec<_> {
         current_lines(document, text).map(|(_, line)| line).filter(|line| line.len() == 1).collect()
     };
-    let changelog = "# Changelog\na\n## [Unreleased]\n### Removed\nb\n## [1.0.0] - 2026\nc\n### Fixed\nd";
+    let changelog =
+        "# Changelog\na\n## [Unreleased]\n### Removed\nb\n## [1.0.0] - 2026\nc\n### Fixed\nd";
     assert_eq!(lines("CHANGELOG.md", changelog), ["a", "b"]);
-    let roadmap = "# Roadmap\na\n### M6: Input [OK]\nb\n#### Detail\nc\n### M14: Redesign\nd";
+    let roadmap = "# Roadmap\na\n### M6: Input ✅\nb\n#### Detail\nc\n### M14: Redesign\nd";
     assert_eq!(lines("ROADMAP.md", roadmap), ["a", "d"]);
     assert_eq!(lines("README.md", changelog), ["a", "b", "c", "d"]);
 }

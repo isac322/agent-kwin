@@ -16,8 +16,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The Python code and the documents. The applications of the tests use PyGObject and
-  # dbus-python, which have no wheels, so ty needs the headers to build them.
+  # The Python code and the documents. `tests/unit` checks the documents, the scripts and the test
+  # tools. The applications of the tests use PyGObject and dbus-python, which have no wheels, so ty
+  # needs the headers to build them.
   lint:
     runs-on: ubuntu-26.04
     steps:
@@ -30,10 +31,12 @@ jobs:
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync ruff format --check .
       - run: uv run --no-sync ty check tests
+      - run: uv run --no-sync pytest tests/unit -q
       - run: python3 scripts/check_docs_seo.py
       - run: python3 scripts/sync_plugin_version.py --check
 
-  # The unit tests. Some start a private dbus-daemon or compile keymaps with libxkbcommon.
+  # The unit tests and the tests of the program without a desktop. Some start a private dbus-daemon
+  # or compile keymaps with libxkbcommon.
   rust:
     name: Rust (${{ matrix.check }})
     strategy:
@@ -41,7 +44,7 @@ jobs:
       matrix:
         include:
           - check: test
-            command: cargo test --locked
+            command: cargo test --locked --all-features
           # Also compiles with the oldest Rust version that Cargo.toml promises.
           - check: lint
             command: >-
@@ -123,10 +126,8 @@ jobs:
           if-no-files-found: error
 
   # Also builds wheels from the source distributions, as pip does on a platform without a wheel.
-  # One of them is the installed package of the unit tests, which need no desktop. `wheel` checks
-  # the published wheels.
   sdist:
-    name: Source distributions and unit tests
+    name: Source distributions
     runs-on: ubuntu-26.04
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/crates/agent-kwin/target
@@ -143,9 +144,7 @@ jobs:
       - run: uv build --out-dir sdist
       - run: uv build packaging/agent-kwin --out-dir sdist
       - run: uvx twine check sdist/*.tar.gz
-      - run: uv sync --locked --only-group test
-      - run: uv pip install --no-deps sdist/kwin_mcp-*.whl
-      - run: uv run --no-sync pytest tests/unit -q
+      - run: python3 scripts/check_uvx_listing.py sdist/kwin_mcp-*.whl
       - uses: actions/upload-artifact@v7
         with:
           name: sdist

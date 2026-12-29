@@ -15,7 +15,9 @@ fn a_usage_error_ends_the_server() {
 fn the_usage_lists_every_flag() {
     let usage = printed(&["mcp", "--help"]);
     assert!(usage.starts_with("usage: agent-kwin mcp "), "{usage}");
-    assert!(usage.trim_end().ends_with("Documentation: https://github.com/isac322/agent-kwin#readme"));
+    assert!(
+        usage.trim_end().ends_with("Documentation: https://github.com/isac322/agent-kwin#readme")
+    );
     let (first, rest) = usage.split_once("\n\n").unwrap();
     for flag in [
         "--default-live-session",

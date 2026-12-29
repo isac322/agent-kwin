@@ -11,7 +11,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 README = REPO_ROOT / "README.md"
-SNAPSHOT = Path(__file__).resolve().parent / "snapshots" / "tool_surface.json"
+SNAPSHOT = REPO_ROOT / "crates" / "agent-kwin" / "tests" / "program" / "tool_surface.json"
 
 SERVER_FLAGS = (
     "--default-live-session",

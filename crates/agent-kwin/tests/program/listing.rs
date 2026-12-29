@@ -60,7 +60,8 @@ fn only_the_live_flag_changes_what_a_model_reads() {
         ),
     ] {
         let tool = live_tools.iter_mut().find(|tool| tool["name"] == name).unwrap();
-        tool["description"] = format!("{sentence} {}", tool["description"].as_str().unwrap()).into();
+        tool["description"] =
+            format!("{sentence} {}", tool["description"].as_str().unwrap()).into();
     }
     let live_text = format!(
         "{text}\nThis server is configured for live-desktop use: connect with session_connect \
@@ -166,7 +167,8 @@ fn a_tool_that_needs_a_session_says_so() {
     let mut server = Server::start(&[]);
     let samples = samples();
     let tools = server.tools();
-    let bound: Vec<_> = tools.iter().map(name).filter(|name| !name.starts_with("session_")).collect();
+    let bound: Vec<_> =
+        tools.iter().map(name).filter(|name| !name.starts_with("session_")).collect();
     assert_eq!(bound.len(), 25);
     let mut lines = String::new();
     for tool in bound {

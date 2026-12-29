@@ -59,7 +59,8 @@ fn a_mistyped_boolean_starts_nothing() {
     let started = directory.path().join("started");
     for name in ["kwin_wayland", "dbus-daemon"] {
         let stub = directory.path().join(name);
-        fs::write(&stub, format!("#!/bin/sh\necho {name} >> {}\nexit 1\n", started.display())).unwrap();
+        fs::write(&stub, format!("#!/bin/sh\necho {name} >> {}\nexit 1\n", started.display()))
+            .unwrap();
         fs::set_permissions(stub, PermissionsExt::from_mode(0o755)).unwrap();
     }
     let start = |value: &str| {
@@ -114,13 +115,12 @@ fn the_help_of_a_tool_types_every_argument() {
         let (text, _) = repl(&[&format!("help {}", name(&tool))]);
         let schema = &tool["inputSchema"];
         let required = schema["required"].as_array().cloned().unwrap_or_default();
-        let mut arguments = text.lines().filter_map(|line| line.strip_prefix("  ")).filter_map(
-            |line| {
+        let mut arguments =
+            text.lines().filter_map(|line| line.strip_prefix("  ")).filter_map(|line| {
                 let (argument, r#type) = line.split_once(": ")?;
                 let is_name = argument.chars().all(|c| c.is_alphanumeric() || c == '_');
                 is_name.then_some((argument, r#type))
-            },
-        );
+            });
         for argument in schema["properties"].as_object().unwrap().keys() {
             let (documented, r#type) = arguments.next().unwrap_or_else(|| panic!("{text}"));
             assert_eq!(documented, argument, "{text}");
@@ -148,8 +148,7 @@ fn exit_code(process: &mut Child) -> Option<i32> {
 fn a_shutdown_signal_ends_the_prompt() {
     for signal in [Signal::TERM, Signal::HUP, Signal::INT] {
         let mut command = agent_kwin(&["repl"]);
-        let mut process =
-            command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut process = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let mut stdin = process.stdin.take().unwrap();
         let mut stdout = BufReader::new(process.stdout.take().unwrap());
         stdin.write_all(b"session_info\n").unwrap();
@@ -263,19 +262,18 @@ fn a_terminal_of_unknown_type_gets_no_escape_codes() {
 
 #[test]
 fn the_editor_leaves_the_terminal_as_it_was() {
-    let signal = |signal| move |terminal: &mut Terminal| {
-        kill_process(Pid::from_child(&terminal.process), signal).unwrap();
-    };
-    let ends: [(&str, &dyn Fn(&mut Terminal)); 4] = [
-        ("Ctrl-C", &|terminal| terminal.type_keys("\x03")),
-        ("Ctrl-D", &|terminal| terminal.type_keys("\x04")),
-        ("SIGTERM", &signal(Signal::TERM)),
-        ("SIGINT", &signal(Signal::INT)),
-    ];
-    for (name, end) in ends {
+    for (name, keys, signal) in [
+        ("Ctrl-C", "\x03", None),
+        ("Ctrl-D", "\x04", None),
+        ("SIGTERM", "", Some(Signal::TERM)),
+        ("SIGINT", "", Some(Signal::INT)),
+    ] {
         let mut terminal = Terminal::start(Some("xterm"), &[]);
         assert_ne!(mode(&terminal.line), terminal.mode, "the editor changes nothing");
-        end(&mut terminal);
+        terminal.type_keys(keys);
+        if let Some(signal) = signal {
+            kill_process(Pid::from_child(&terminal.process), signal).unwrap();
+        }
         assert_eq!(exit_code(&mut terminal.process), Some(0), "{name}");
         assert_eq!(mode(&terminal.line), terminal.mode, "{name}");
     }

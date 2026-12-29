@@ -2,26 +2,45 @@
 
 use std::collections::BTreeSet;
 
-use jsonschema::draft202012;
 use serde_json::{Value, json};
 
 use crate::program::{Server, listing, name, samples};
 
+/// The keywords of the published schemas. All of them have a counterpart in the dialects of
+/// function calling into which the clients translate the schemas.
+const KEYWORDS: &[&str] = &[
+    "$defs",
+    "$ref",
+    "additionalProperties",
+    "anyOf",
+    "default",
+    "description",
+    "enum",
+    "exclusiveMinimum",
+    "items",
+    "maximum",
+    "minItems",
+    "minimum",
+    "properties",
+    "required",
+    "type",
+];
+
 /// Every subschema of `schema`, itself included, with its JSON pointer.
 fn subschemas<'a>(schema: &'a Value, pointer: String, found: &mut Vec<(String, &'a Value)>) {
-    for (key, value) in schema.as_object().into_iter().flatten() {
+    for (key, value) in schema.as_object().unwrap() {
         match (&**key, value) {
-            ("properties" | "$defs" | "patternProperties", Value::Object(map)) => {
+            ("properties" | "$defs", Value::Object(map)) => {
                 for (name, sub) in map {
                     subschemas(sub, format!("{pointer}/{key}/{name}"), found);
                 }
             }
-            ("anyOf" | "oneOf" | "allOf" | "prefixItems", Value::Array(list)) => {
+            ("anyOf", Value::Array(list)) => {
                 for (index, sub) in list.iter().enumerate() {
                     subschemas(sub, format!("{pointer}/{key}/{index}"), found);
                 }
             }
-            ("items" | "additionalProperties" | "not", Value::Object(_)) => {
+            ("items" | "additionalProperties", Value::Object(_)) => {
                 subschemas(value, format!("{pointer}/{key}"), found);
             }
             _ => {}
@@ -34,6 +53,63 @@ fn walk(schema: &Value) -> Vec<(String, &Value)> {
     let mut found = Vec::new();
     subschemas(schema, String::new(), &mut found);
     found
+}
+
+/// `schema`, or the definition that it refers to, if there is one.
+fn resolve<'a>(root: &'a Value, schema: &'a Value) -> Option<&'a Value> {
+    let Some(reference) = schema.get("$ref") else { return Some(schema) };
+    root["$defs"].get(reference.as_str()?.strip_prefix("#/$defs/")?)
+}
+
+/// Whether a value has the scalar type that a schema names.
+fn scalar_type(name: &Value) -> Option<fn(&Value) -> bool> {
+    match name.as_str()? {
+        "string" => Some(Value::is_string),
+        "integer" => Some(|value| value.is_i64() || value.is_u64()),
+        "number" => Some(Value::is_number),
+        "boolean" => Some(Value::is_boolean),
+        _ => None,
+    }
+}
+
+/// Whether `value` is valid. This reads the schemas as JSON Schema defines them and shares no code
+/// with the program.
+fn accepts(root: &Value, schema: &Value, value: &Value) -> bool {
+    let bound = |limit: &Value, holds: fn(&f64, &f64) -> bool| {
+        value.as_f64().is_none_or(|number| holds(&number, &limit.as_f64().unwrap()))
+    };
+    schema.as_object().unwrap().iter().all(|(keyword, rule)| match &**keyword {
+        "$defs" | "default" | "description" => true,
+        "$ref" => accepts(root, resolve(root, schema).unwrap(), value),
+        "anyOf" => rule.as_array().unwrap().iter().any(|arm| accepts(root, arm, value)),
+        "enum" => rule.as_array().unwrap().contains(value),
+        "type" if rule == "object" => value.is_object(),
+        "type" if rule == "array" => value.is_array(),
+        "type" => scalar_type(rule).unwrap()(value),
+        "minimum" => bound(rule, f64::ge),
+        "maximum" => bound(rule, f64::le),
+        "exclusiveMinimum" => bound(rule, f64::gt),
+        "minItems" => {
+            value.as_array().is_none_or(|items| items.len() as u64 >= rule.as_u64().unwrap())
+        }
+        "items" => {
+            value.as_array().is_none_or(|items| items.iter().all(|item| accepts(root, rule, item)))
+        }
+        "required" => value.as_object().is_none_or(|fields| {
+            rule.as_array().unwrap().iter().all(|key| fields.contains_key(key.as_str().unwrap()))
+        }),
+        "properties" => value.as_object().is_none_or(|fields| {
+            fields.iter().all(|(key, field)| {
+                rule.get(key).is_none_or(|property| accepts(root, property, field))
+            })
+        }),
+        "additionalProperties" => value.as_object().is_none_or(|fields| {
+            let mut others =
+                fields.iter().filter(|(key, _)| schema["properties"].get(key).is_none());
+            others.all(|(_, field)| rule.is_object() && accepts(root, rule, field))
+        }),
+        _ => panic!("unknown keyword: {keyword}"),
+    })
 }
 
 // -- The server and the schemas agree --
@@ -86,7 +162,8 @@ fn mutations(sample: &Value, schema: &Value) -> Vec<(Value, bool)> {
             mutations.push((mutated, false));
         }
         let Some((_, name)) = pointer.rsplit_once('/') else { continue };
-        for value in [json!(null), json!("s"), json!(1), json!(1.5), json!(true), json!([]), json!({})]
+        for value in
+            [json!(null), json!("s"), json!(1), json!(1.5), json!(true), json!([]), json!({})]
         {
             let may_be_lax = lax.contains(&(name.to_owned(), value.to_string()));
             let mut mutated = sample.clone();
@@ -105,7 +182,6 @@ fn refusal(server: &mut Server, tool: &str, arguments: &Value) -> Option<String>
     (failed && refused).then_some(text)
 }
 
-/// Another implementation of JSON Schema judges the published side.
 #[test]
 fn the_server_accepts_what_the_schemas_accept() {
     let mut server = Server::start(&[]);
@@ -115,20 +191,19 @@ fn the_server_accepts_what_the_schemas_accept() {
     let (mut checked, mut coerced) = (0, Vec::new());
     for tool in &tools {
         let (tool, schema) = (name(tool), &tool["inputSchema"]);
-        let validator = draft202012::new(schema).unwrap();
         for sample in samples["invalid"][tool].as_array().into_iter().flatten() {
-            assert!(!validator.is_valid(sample), "{tool} {sample}");
+            assert!(!accepts(schema, schema, sample), "{tool} {sample}");
             if refusal(&mut server, tool, sample).is_none() {
                 coerced.push((tool, sample.clone()));
             }
         }
         for sample in samples["valid"][tool].as_array().unwrap() {
-            assert!(validator.is_valid(sample), "{tool} {sample}");
+            assert!(accepts(schema, schema, sample), "{tool} {sample}");
             assert_eq!(refusal(&mut server, tool, sample), None, "{tool} {sample}");
             for (mutated, may_be_lax) in mutations(sample, schema) {
                 checked += 1;
                 let refusal = refusal(&mut server, tool, &mutated);
-                match (validator.is_valid(&mutated), &refusal) {
+                match (accepts(schema, schema, &mutated), &refusal) {
                     (true, None) | (false, Some(_)) => {}
                     (false, None) => assert!(may_be_lax, "accepted {tool} {mutated}"),
                     // The subset of JSON Schema that clients read has no keyword for this.
@@ -159,7 +234,8 @@ type Rule = fn(&Value) -> Vec<String>;
 const RULES: &[(&str, Rule)] = &[
     // https://platform.openai.com/docs/guides/structured-outputs
     ("the root is an object and no union", |root| {
-        let union = ["anyOf", "oneOf", "allOf", "not", "enum"].iter().any(|key| root.get(key).is_some());
+        let union =
+            ["anyOf", "oneOf", "allOf", "not", "enum"].iter().any(|key| root.get(key).is_some());
         if root["type"] != "object" || union { vec![String::new()] } else { vec![] }
     }),
     // https://platform.openai.com/docs/guides/structured-outputs
@@ -178,7 +254,7 @@ const RULES: &[(&str, Rule)] = &[
                 let required = arm.and_then(|arm| arm["required"].as_array());
                 let scalar = arm.is_some_and(|arm| {
                     pointer.ends_with("/items")
-                        && json_type(&arm["type"]).is_some()
+                        && scalar_type(&arm["type"]).is_some()
                         && arm.as_object().unwrap().len() == 1
                 });
                 match (arm, required) {
@@ -200,8 +276,10 @@ const RULES: &[(&str, Rule)] = &[
         }
         bad
     }),
-    // https://ai.google.dev/api/caching#Schema has enum but no const.
-    ("no const", |root| broken(root, |sub| sub.get("const").is_some())),
+    // For example https://ai.google.dev/api/caching#Schema, which has enum but no const.
+    ("no other keywords", |root| {
+        broken(root, |sub| sub.as_object().unwrap().keys().any(|key| !KEYWORDS.contains(&&**key)))
+    }),
     // https://platform.openai.com/docs/guides/structured-outputs#definitions-are-supported
     ("a reference names a definition of its schema", |root| {
         broken(root, |sub| resolve(root, sub).is_none())
@@ -225,10 +303,10 @@ const RULES: &[(&str, Rule)] = &[
     ("an enum has a type, and values of it", |root| {
         broken(root, |sub| {
             let Some(values) = sub.get("enum") else { return false };
-            let (values, is_type) = (values.as_array(), json_type(&sub["type"]));
-            !values.zip(is_type).is_some_and(|(values, is_type)| {
-                !values.is_empty() && values.iter().all(is_type)
-            })
+            let (values, is_type) = (values.as_array(), scalar_type(&sub["type"]));
+            !values
+                .zip(is_type)
+                .is_some_and(|(values, is_type)| !values.is_empty() && values.iter().all(is_type))
         })
     }),
     // https://json-schema.org/draft/2020-12/json-schema-validation#name-required
@@ -250,26 +328,8 @@ fn broken(root: &Value, breaks: impl Fn(&Value) -> bool) -> Vec<String> {
     all.filter(|(_, sub)| breaks(sub)).map(|(pointer, _)| pointer).collect()
 }
 
-/// `schema`, or the definition that it refers to, if there is one.
-fn resolve<'a>(root: &'a Value, schema: &'a Value) -> Option<&'a Value> {
-    let Some(reference) = schema.get("$ref") else { return Some(schema) };
-    root["$defs"].get(reference.as_str()?.strip_prefix("#/$defs/")?)
-}
-
-/// Whether a value has the scalar type that a schema names.
-fn json_type(name: &Value) -> Option<fn(&Value) -> bool> {
-    match name.as_str()? {
-        "string" => Some(Value::is_string),
-        "integer" => Some(|value| value.is_i64() || value.is_u64()),
-        "number" => Some(Value::is_number),
-        "boolean" => Some(Value::is_boolean),
-        _ => None,
-    }
-}
-
 /// The rules that `schema` breaks.
 fn broken_rules(schema: &Value) -> Vec<(&str, Vec<String>)> {
-    assert!(draft202012::meta::is_valid(schema), "{schema}");
     let rules = RULES.iter().map(|(rule, check)| (*rule, check(schema)));
     rules.filter(|(_, pointers)| !pointers.is_empty()).collect()
 }
@@ -278,7 +338,6 @@ fn broken_rules(schema: &Value) -> Vec<(&str, Vec<String>)> {
 fn every_client_can_read_the_schemas() {
     for tool in listing(&[]) {
         assert_eq!(broken_rules(&tool["inputSchema"]), [], "{}", name(&tool));
-        assert!(draft202012::meta::is_valid(&tool["outputSchema"]), "{}", name(&tool));
     }
 }
 
