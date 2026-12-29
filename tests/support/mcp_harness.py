@@ -138,7 +138,7 @@ class McpTestClient:
 
     def __init__(self, client: ClientSession | Client) -> None:
         self._client = client
-        self._schemas: dict[str, dict[str, Any] | None] = {}
+        self._schemas: dict[str, dict[str, Any]] = {}
 
     async def call_result(
         self,
@@ -180,11 +180,11 @@ class McpTestClient:
             listing = await self._client.list_tools()
             assert listing.next_cursor is None, listing.next_cursor
             for tool in listing.tools:
+                assert tool.output_schema is not None, f"{tool.name} publishes no outputSchema"
                 for schema in (tool.input_schema, tool.output_schema):
                     validators.validator_for(schema).check_schema(schema)
-            self._schemas = {tool.name: tool.output_schema for tool in listing.tools}
+                self._schemas[tool.name] = tool.output_schema
         schema = self._schemas[name]
-        assert schema is not None, f"{name} publishes no outputSchema"
         validator = validators.validator_for(schema)(schema)
         errors = sorted(validator.iter_errors(structured), key=str)
         assert not errors, f"{name} structuredContent violates outputSchema: {errors[0]}"
