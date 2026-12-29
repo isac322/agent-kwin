@@ -20,7 +20,7 @@
 
 use crate::error::{Error, Result};
 use crate::models::Coverage;
-use crate::pyfmt::{fmt_g, repr_str};
+use crate::text::{fmt_g, quoted};
 
 /// `(x, y, width, height)` in whole pixels.
 pub type IntRect = (i64, i64, i64, i64);
@@ -83,17 +83,11 @@ impl WorkspaceTopology {
         }
         if outputs.iter().any(|o| o.scale <= 0.0 || o.width <= 0.0 || o.height <= 0.0) {
             let shown = join(&outputs, |o| {
-                format!(
-                    "OutputGeometry(name={}, x={:?}, y={:?}, width={:?}, height={:?}, scale={:?})",
-                    repr_str(&o.name),
-                    o.x,
-                    o.y,
-                    o.width,
-                    o.height,
-                    o.scale
-                )
+                let [x, y, width, height, scale] =
+                    [o.x, o.y, o.width, o.height, o.scale].map(fmt_g);
+                format!("{} ({x}, {y}, {width}x{height}) at scale {scale}", quoted(&o.name))
             });
-            return Err(Error::runtime(format!("KWin reported an invalid output: [{shown}]")));
+            return Err(Error::runtime(format!("KWin reported an invalid output: {shown}")));
         }
         let virtual_rect = (round(x), round(y), round(width), round(height));
         Ok(Self { outputs, virtual_rect })
@@ -215,7 +209,7 @@ pub struct Layout {
     pub source: String,
 }
 
-/// Python's `round()`: ties go to the even integer.
+/// The nearest integer; ties go to the even one.
 pub fn round(value: f64) -> i64 {
     value.round_ties_even() as i64
 }
@@ -692,8 +686,7 @@ mod tests {
         let broken = vec![output("DP-1", 0.0, 0.0, 10.0, 10.0, 0.0)];
         assert_eq!(
             WorkspaceTopology::new(broken, None).unwrap_err().to_string(),
-            "KWin reported an invalid output: [OutputGeometry(name='DP-1', x=0.0, y=0.0, \
-             width=10.0, height=10.0, scale=0.0)]"
+            "KWin reported an invalid output: \"DP-1\" (0, 0, 10x10) at scale 0"
         );
     }
 }

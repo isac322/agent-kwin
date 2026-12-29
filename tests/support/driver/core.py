@@ -108,7 +108,7 @@ class AutomationEngine:
         result = self._request("tools/call", {"name": tool, "arguments": wired})
         text = "\n".join(c["text"] for c in result["content"] if c["type"] == "text")
         if result.get("isError"):
-            raise EngineError(text.removeprefix(f"Error executing tool {tool}: "))
+            raise EngineError(text)
         return result["structuredContent"], text
 
     def _call(self, model: type[_Model], tool: str, /, **arguments: object) -> _Model:

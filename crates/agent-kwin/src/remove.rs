@@ -18,7 +18,7 @@ use rustix::fs::{
 use rustix::io::Errno;
 
 use crate::process::os_error;
-use crate::pyfmt::repr_str;
+use crate::text::quoted;
 
 pub(crate) const MOUNTINFO: &str = "/proc/self/mountinfo";
 
@@ -38,7 +38,7 @@ impl Obstacle {
     pub(crate) fn warning(&self, tree: &Path) -> String {
         let tree = tree.display();
         if self.error == Errno::XDEV {
-            let mount = repr_str(&self.path.to_string_lossy());
+            let mount = quoted(&self.path.to_string_lossy());
             return format!(
                 "Cannot remove {tree}: {mount} is a mount point, and deleting through it would \
                  delete the mounted files. Unmount it, then delete {tree}."
@@ -517,7 +517,7 @@ mod tests {
         assert_eq!(
             obstacle.warning(&tree),
             format!(
-                "Cannot remove all of {name}: [Errno 13] Permission denied: '{name}'. \
+                "Cannot remove all of {name}: Permission denied (os error 13): \"{name}\". \
                  Delete what is left by hand."
             )
         );

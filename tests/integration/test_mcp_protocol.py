@@ -153,7 +153,7 @@ class TestOneSession:
 
         # (events, their message, the total, the time between two of them)
         for events, message, total, interval in (
-            (reported(*wait), f"Waiting for query='{NEVER['query']}'", 700, 250),
+            (reported(*wait), f'Waiting for query="{NEVER["query"]}"', 700, 250),
             (
                 reported("pointer_click", {"target": start, "hold_ms": 1100}),
                 "Holding left button",
@@ -184,24 +184,25 @@ class TestOneSession:
             (
                 "element_act",
                 {"element": {"ref": "e999.1"}, "action": "Press"},
-                "Stale ref e999.1 (AT-SPI worker restarted); re-run element_query.",
+                "Stale ref e999.1 (accessibility connection restarted); re-run element_query.",
             ),
             (
                 "keyboard_type",
                 {"text": "é"},
-                "keyboard_type cannot type 'é'.\nRetry with method=\"unicode\".",
+                'keyboard_type cannot type "é" (U+00E9).\nRetry with method="unicode".',
             ),
             ("keyboard_press", {"keys": "nosuchkey"}, "Unknown key: nosuchkey"),
             (
                 "pointer_click",
                 {"target": point, "modifers": "ctrl"},
-                "Unknown argument 'modifers' for pointer_click.\nDid you mean 'modifiers'?",
+                'Unknown argument "modifers" for pointer_click.\nDid you mean "modifiers"?',
             ),
             (
                 "app_launch",
                 {"command": "/nonexistent-app"},
-                "Failed to launch '/nonexistent-app': [Errno 2] No such file or directory: "
-                "'/nonexistent-app'\nThe session is still running; call session_stop to roll back.",
+                'Failed to launch "/nonexistent-app": No such file or directory (os error 2): '
+                '"/nonexistent-app"\n'
+                "The session is still running; call session_stop to roll back.",
             ),
             (
                 "pointer_move",
@@ -226,9 +227,7 @@ class TestOneSession:
                 result = wire.call(tool, arguments)
                 assert result["isError"] is True, (tool, result)
                 assert "structuredContent" not in result, (tool, result)
-                assert result["content"] == [
-                    {"type": "text", "text": f"Error executing tool {tool}: {text}"}
-                ]
+                assert result["content"] == [{"type": "text", "text": text}]
         finally:
             released = wire.call("pointer_hold", {**hold, "phase": "release"})
         assert released["structuredContent"]["held"] == {"buttons": [], "keys": []}, released
@@ -312,7 +311,7 @@ class TestOneSession:
         for literal in ("WL_SEAT", ".*"):
             nothing = wire.wayland_list(filter=literal)
             assert (nothing.lines, nothing.globals) == ([], []), literal
-            assert nothing.render() == f"No protocols matching '{literal}' found."
+            assert nothing.render() == f'No protocols matching "{literal}" found.'
 
     def test_no_process_of_the_session_holds_the_protocol_pipes(
         self, wire: WireEngine, tmp_path: Path
@@ -385,7 +384,7 @@ def test_a_slow_start_and_a_stop_between_queued_calls(
         assert stopped["structuredContent"]["stopped"] is True, stopped
         assert refused["isError"] is True, refused
         [content] = refused["content"]
-        assert content["text"] == f"Error executing tool keyboard_press: {NO_SESSION_TEXT}"
+        assert content["text"] == NO_SESSION_TEXT
         assert json.dumps(listed["tools"]) == json.dumps(listing)
         assert {message.get("method") for message in messages} == {None, PROGRESS}
     finally:

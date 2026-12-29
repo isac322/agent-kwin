@@ -685,11 +685,11 @@
     {
       "name": "app_launch",
       "title": "Launch app in session",
-      "description": "Launch a program in the session (shlex-split, no shell). stdout/stderr go to a log read with app_log. A failed launch keeps the session.",
+      "description": "Launch a program in the session, without a shell. stdout/stderr go to a log read with app_log. A failed launch keeps the session.",
       "inputSchema": {
         "properties": {
           "command": {
-            "description": "Command line, e.g. \"kate --new\". Split with shlex; empty, unbalanced quotes or a NUL byte is an error.",
+            "description": "Command line, e.g. \"kate --new\". Split into words with the quotes of a shell; empty, unbalanced quotes or a NUL byte is an error.",
             "type": "string"
           },
           "env": {

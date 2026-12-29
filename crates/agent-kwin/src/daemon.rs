@@ -34,8 +34,8 @@ use crate::error::{Error, Result};
 use crate::mcp::EngineThread;
 use crate::models::{CloseConsent, WindowSelector};
 use crate::process;
-use crate::pyfmt::bare_field;
 use crate::schema::{self, Call};
+use crate::text::bare_field;
 
 pub const DEFAULT_SESSION: &str = "default";
 
@@ -126,22 +126,13 @@ impl Reply {
     }
 }
 
-/// The text of `error` without the prefix that only MCP clients expect.
-pub fn message(tool: &str, error: &Error) -> String {
-    let text = error.to_string();
-    match text.strip_prefix(&format!("Error executing tool {tool}: ")) {
-        Some(stripped) => stripped.to_owned(),
-        None => text,
-    }
-}
-
 fn starts_session(tool: &str) -> bool {
     matches!(tool, "session_start" | "session_connect")
 }
 
 /// Run one request on the engine's thread.
 fn call(engine: &mut Engine, request: &Request) -> Reply {
-    try_call(engine, request).unwrap_or_else(|error| Reply::failed(message(&request.tool, &error)))
+    try_call(engine, request).unwrap_or_else(|error| Reply::failed(error.to_string()))
 }
 
 fn try_call(engine: &mut Engine, request: &Request) -> Result<Reply> {

@@ -34,23 +34,23 @@ def server() -> Iterator[Server]:
         (
             "app_log",
             {"pid": 1234, "last_n_lines": -1},
-            "last_n_lines\n  Input should be greater than or equal to 0",
+            "last_n_lines must be at least 0",
         ),
-        ("app_log", {"pid": 1234, "last_n_lines": True}, "last_n_lines\n"),
+        ("app_log", {"pid": 1234, "last_n_lines": True}, "last_n_lines must be an integer"),
         (
             "screen_capture",
             {"max_edge": -1},
-            "max_edge\n  Input should be greater than or equal to 0",
+            "max_edge must be at least 0",
         ),
         (
             "screen_capture",
             {"region": {"x": 0, "y": 0, "width": 0, "height": 10}},
-            "region.width\n  Input should be greater than 0",
+            "region.width must be greater than 0",
         ),
         (
             "screen_capture",
             {"region": {"x": 0, "y": 0, "width": 10}},
-            "region.height\n  Field required",
+            "region.height is required",
         ),
     ],
 )
@@ -74,7 +74,8 @@ def test_untypeable_text_is_named_before_the_session() -> None:
         check=False,
     )
     assert result.stderr == (
-        "Error: keyboard_type cannot type 'é', '€'.\nRetry with method=\"unicode\".\n"
+        'Error: keyboard_type cannot type "é" (U+00E9), "€" (U+20AC).\n'
+        'Retry with method="unicode".\n'
     )
 
 
@@ -89,19 +90,19 @@ def test_valid_last_n_lines_reach_the_session(server: Server, last_n_lines: int)
     [
         (
             {"screen_width": 0, "screen_height": 1080},
-            "screen_width\n  Input should be greater than or equal to 1",
+            "screen_width must be at least 1",
         ),
         (
             {"screen_width": -5, "screen_height": 100},
-            "screen_width\n  Input should be greater than or equal to 1",
+            "screen_width must be at least 1",
         ),
         (
             {"screen_width": 1920, "screen_height": 0},
-            "screen_height\n  Input should be greater than or equal to 1",
+            "screen_height must be at least 1",
         ),
-        ({"screen_width": True}, "screen_width\n"),
+        ({"screen_width": True}, "screen_width must be an integer"),
         *(
-            ({"output_count": count}, "output_count\n")
+            ({"output_count": count}, "output_count must ")
             for count in (0, -1, True, False, 1.5, 2.0, "2", None, HUGE)
         ),
     ],
@@ -117,6 +118,6 @@ def test_bad_session_sizes_start_nothing(
 
 def test_connect_without_a_bus_names_the_parameter(server: Server) -> None:
     assert server.error("session_connect") == (
-        "Error executing tool session_connect: No D-Bus address available. Provide dbus_address "
+        "No D-Bus address available. Provide dbus_address "
         "parameter or ensure $DBUS_SESSION_BUS_ADDRESS is set."
     )

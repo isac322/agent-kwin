@@ -191,7 +191,7 @@ async def _check_hostile_names(tour: Tour, client: Any, dbus_address: str) -> No
     assert Counter((e["role"], e["name"]) for e in elements["elements"] if e["name"] in names) == (
         Counter((node.role, node.name) for node in oracle if node.name in names)
     )
-    escaped = INJECTION_TEXT.replace('"', '\\"').replace("\x1b", "\\x1b")
+    escaped = INJECTION_TEXT.replace('"', '\\"').replace("\x1b", "\\u001b")
     for name in (UNICODE_BUTTON, UNICODE_LABEL, escaped):
         assert f'"{name}"' in text, text
 

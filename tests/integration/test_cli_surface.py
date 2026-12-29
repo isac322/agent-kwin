@@ -190,8 +190,9 @@ def test_errors_keep_the_session_and_the_end_of_input_stops_it() -> None:
             ("clipboard_read", NO_CLIPBOARD_TEXT),
             (
                 "app_launch command=/nonexistent-app",
-                "Failed to launch '/nonexistent-app': [Errno 2] No such file or directory: "
-                "'/nonexistent-app'\nThe session is still running; call session_stop to roll back.",
+                'Failed to launch "/nonexistent-app": No such file or directory (os error 2): '
+                '"/nonexistent-app"\n'
+                "The session is still running; call session_stop to roll back.",
             ),
             ("app_log pid=1", "No app with PID 1. Available PIDs: []"),
         ):

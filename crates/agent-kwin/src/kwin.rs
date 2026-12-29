@@ -21,7 +21,7 @@ use crate::bus::{Bus, BusError};
 use crate::error::{Error, Result};
 use crate::models::{Desktop, Rect, Window, WindowKind, WindowSelector, non_empty};
 use crate::process::usable_temp_dir;
-use crate::pyfmt::{bare_field, quoted_field, repr_list, repr_str};
+use crate::text::{bare_field, json, quoted, quoted_list};
 
 const SINK_NAME: &str = "io.github.agent_kwin.Geometry";
 const SINK_PATH: &str = "/geometry";
@@ -836,31 +836,7 @@ fn decode<T: DeserializeOwned>(
     {
         return Ok(reply);
     }
-    Err(Error::Runtime(format!("KWin returned {what}: {}", repr_value(&value))))
-}
-
-/// Python's `repr` of a decoded JSON value.
-fn repr_value(value: &Value) -> String {
-    match value {
-        Value::Null => "None".to_owned(),
-        Value::Bool(flag) => repr_bool(*flag).to_owned(),
-        Value::Number(number) => number.to_string(),
-        Value::String(text) => repr_str(text),
-        Value::Array(items) => {
-            format!("[{}]", items.iter().map(repr_value).collect::<Vec<_>>().join(", "))
-        }
-        Value::Object(fields) => {
-            let fields: Vec<String> = fields
-                .iter()
-                .map(|(name, value)| format!("{}: {}", repr_str(name), repr_value(value)))
-                .collect();
-            format!("{{{}}}", fields.join(", "))
-        }
-    }
-}
-
-fn repr_bool(flag: bool) -> &'static str {
-    if flag { "True" } else { "False" }
+    Err(Error::Runtime(format!("KWin returned {what}: {}", json(&value))))
 }
 
 /// The kind of a KWin window, from the first matching KWin window type.
@@ -913,22 +889,22 @@ const EMPTY_KIND: &str = "kind must name at least one window kind \
 const EMPTY_SELECTOR: &str = "window needs at least one non-empty field \
      (id, app_id, caption, active or kind).\nUse window_list to find a window id.";
 
-/// The set fields of a selector, e.g. `{app_id='kate', kind=['normal']}`.
+/// The set fields of a selector, e.g. `{app_id="kate", kind=["normal"]}`.
 pub fn describe_selector(selector: &WindowSelector) -> String {
     let mut fields = Vec::new();
     for (name, value) in
         [("id", &selector.id), ("app_id", &selector.app_id), ("caption", &selector.caption)]
     {
         if let Some(value) = value {
-            fields.push(format!("{name}={}", repr_str(value)));
+            fields.push(format!("{name}={}", quoted(value)));
         }
     }
     if let Some(active) = selector.active {
-        fields.push(format!("active={}", repr_bool(active)));
+        fields.push(format!("active={active}"));
     }
     if let Some(kinds) = &selector.kind {
         let kinds: Vec<String> = kinds.iter().map(|kind| kind.as_str().to_owned()).collect();
-        fields.push(format!("kind={}", repr_list(&kinds)));
+        fields.push(format!("kind={}", quoted_list(&kinds)));
     }
     format!("{{{}}}", fields.join(", "))
 }
@@ -972,7 +948,7 @@ pub fn select_one(windows: Vec<Window>, selector: &WindowSelector) -> Result<Win
             .iter()
             .map(|window| {
                 let Window { id, app_id, caption, kind, .. } = window;
-                format!("{id} {} {} ({})", bare_field(app_id), quoted_field(caption), kind.as_str())
+                format!("{id} {} {} ({})", bare_field(app_id), quoted(caption), kind.as_str())
             })
             .collect();
         return Err(Error::Invalid(format!(
@@ -985,7 +961,7 @@ pub fn select_one(windows: Vec<Window>, selector: &WindowSelector) -> Result<Win
     matches.pop().ok_or_else(|| {
         let problem = match &selector.id {
             Some(id) if (WindowSelector { id: None, ..selector.clone() }).is_empty() => {
-                format!("No window with id {}.", repr_str(id))
+                format!("No window with id {}.", quoted(id))
             }
             _ => format!("No window matches {}.", describe_selector(selector)),
         };
@@ -1351,12 +1327,12 @@ mod tests {
         assert_eq!(
             desktops(json!({"desktops": [], "current": "d1"})).unwrap_err(),
             Error::runtime(
-                "KWin returned a malformed desktop list: {'desktops': [], 'current': 'd1'}"
+                "KWin returned a malformed desktop list: {\"desktops\": [], \"current\": \"d1\"}"
             )
         );
         assert_eq!(
             desktops(json!([true, null])).unwrap_err(),
-            Error::runtime("KWin returned a malformed desktop list: [True, None]")
+            Error::runtime("KWin returned a malformed desktop list: [true, null]")
         );
     }
 
@@ -1471,29 +1447,29 @@ mod tests {
         for (fields, expected) in [
             (
                 json!({"app_id": "window-zoo"}),
-                "3 windows match {app_id='window-zoo'}: \
+                "3 windows match {app_id=\"window-zoo\"}: \
                  {zoo-main} window-zoo \"Zoo\" (normal); {zoo-menu} window-zoo \"\" (popup); \
                  {zoo-tools} window-zoo \"Tools\" (utility)\n\
                  Narrow the selector: add kind:[\"normal\"] or use id.",
             ),
             (
                 json!({"app_id": "twin", "caption": "Same Caption", "kind": ["normal"]}),
-                "2 windows match {app_id='twin', caption='Same Caption', kind=['normal']}: \
+                "2 windows match {app_id=\"twin\", caption=\"Same Caption\", kind=[\"normal\"]}: \
                  {twin-a} twin \"Same Caption\" (normal); {twin-b} twin \"Same Caption\" (normal)\n\
                  Narrow the selector: add kind:[\"normal\"] or use id.",
             ),
             (
                 json!({"id": "{nope}"}),
-                "No window with id '{nope}'.\nList windows with window_list.",
+                "No window with id \"{nope}\".\nList windows with window_list.",
             ),
             (
                 json!({"id": "{kcalc}", "kind": ["dialog"]}),
-                "No window matches {id='{kcalc}', kind=['dialog']}.\n\
+                "No window matches {id=\"{kcalc}\", kind=[\"dialog\"]}.\n\
                  List windows with window_list.",
             ),
             (
                 json!({"app_id": "zz", "caption": "x", "active": false}),
-                "No window matches {app_id='zz', caption='x', active=False}.\n\
+                "No window matches {app_id=\"zz\", caption=\"x\", active=false}.\n\
                  List windows with window_list.",
             ),
         ] {
@@ -1508,7 +1484,7 @@ mod tests {
             json!({"kind": ["normal"], "active": true, "caption": "c", "app_id": "a", "id": "i"});
         assert_eq!(
             describe_selector(&selector(every)),
-            "{id='i', app_id='a', caption='c', active=True, kind=['normal']}"
+            "{id=\"i\", app_id=\"a\", caption=\"c\", active=true, kind=[\"normal\"]}"
         );
         assert_eq!(describe_selector(&WindowSelector::default()), "{}");
     }

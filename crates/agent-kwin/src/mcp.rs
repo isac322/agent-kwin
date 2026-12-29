@@ -49,8 +49,8 @@ use crate::migrate;
 use crate::models::{CloseConsent, ToolResult, WindowSelector};
 use crate::process::registry;
 use crate::progress::{self, ReportFn};
-use crate::pyfmt::{bare_field, repr_str};
 use crate::schema::{self, AppLogParams, Call, Gate};
+use crate::text::{bare_field, quoted};
 
 // -- Server flags ------------------------------------------------------------------------
 
@@ -72,14 +72,14 @@ pub struct ServerFlags {
     pub live_consent: LiveConsent,
 }
 
-/// Invalid command-line arguments; `Display` is the usage line and the error.
+/// Invalid command-line arguments; `Display` is the error and the usage line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsageError(String);
 
 impl fmt::Display for UsageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (usage, _) = USAGE.split_once("\n\n").unwrap_or((USAGE, ""));
-        write!(f, "{usage}\nagent-kwin mcp: error: {}", self.0)
+        write!(f, "error: {}\n\n{usage}", self.0)
     }
 }
 
@@ -132,8 +132,8 @@ pub fn parse_flags(args: &[String]) -> Result<ServerFlags, UsageError> {
             "--default-live-session" | "--screenshot-images" => {
                 if let Some(value) = inline {
                     return Err(UsageError(format!(
-                        "argument {name}: ignored explicit argument {}",
-                        repr_str(value)
+                        "{name} takes no value, got {}",
+                        quoted(value)
                     )));
                 }
                 if name == "--default-live-session" {
@@ -145,21 +145,21 @@ pub fn parse_flags(args: &[String]) -> Result<ServerFlags, UsageError> {
             "--screenshot-max-edge" | "--live-consent" => {
                 let value = inline
                     .or_else(|| rest.next_if(|next| !next.starts_with("--")).map(String::as_str))
-                    .ok_or_else(|| UsageError(format!("argument {name}: expected one argument")))?;
+                    .ok_or_else(|| UsageError(format!("{name} needs a value")))?;
                 let repeated = if name == "--live-consent" {
                     live_consent.replace(parse_live_consent(value)?).is_some()
                 } else {
                     max_edge.replace(parse_max_edge(value)?).is_some()
                 };
                 if repeated {
-                    return Err(UsageError(format!("{name} may only be specified once")));
+                    return Err(UsageError(format!("{name} is given twice")));
                 }
             }
             _ => unrecognized.push(arg.as_str()),
         }
     }
     if !unrecognized.is_empty() {
-        return Err(UsageError(format!("unrecognized arguments: {}", unrecognized.join(" "))));
+        return Err(UsageError(format!("unexpected arguments: {}", unrecognized.join(" "))));
     }
     flags.screenshot_max_edge = max_edge.unwrap_or_default();
     flags.live_consent = live_consent.unwrap_or_default();
@@ -169,8 +169,8 @@ pub fn parse_flags(args: &[String]) -> Result<ServerFlags, UsageError> {
 fn parse_max_edge(text: &str) -> Result<i64, UsageError> {
     if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(UsageError(format!(
-            "argument --screenshot-max-edge: needs a pixel count (0 = no limit), got {}",
-            repr_str(text)
+            "--screenshot-max-edge needs a pixel count (0 = no limit), got {}",
+            quoted(text)
         )));
     }
     // Only digits, so the one possible failure is a count beyond i64: no limit in practice.
@@ -182,8 +182,8 @@ fn parse_live_consent(text: &str) -> Result<LiveConsent, UsageError> {
         "elicit" => Ok(LiveConsent::Elicit),
         "refuse" => Ok(LiveConsent::Refuse),
         _ => Err(UsageError(format!(
-            "argument --live-consent: invalid choice: {} (choose from elicit, refuse)",
-            repr_str(text)
+            "--live-consent must be elicit or refuse, got {}",
+            quoted(text)
         ))),
     }
 }
@@ -426,8 +426,10 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 // -- window_close consent ----------------------------------------------------------------
 
-/// Names the question in `inputRequests` and in error texts.
-const CONSENT_KEY: &str = "agent_kwin.mcp:close_consent";
+/// Names the question in `inputRequests`.
+const CONSENT_KEY: &str = "close_consent";
+const INVALID_ANSWER: &str = "The client gave an invalid answer to the confirmation form.";
+
 /// How long an answer to an input-required result is accepted.
 const QUESTION_TTL: Duration = Duration::from_secs(600);
 
@@ -502,17 +504,16 @@ fn consent_of(answer: &ElicitResult) -> Result<CloseConsent> {
         _ => return Ok(CloseConsent::Cancelled),
     }
     let Some(content) = &answer.content else {
-        return Err(Error::Runtime(format!(
-            "Resolver '{CONSENT_KEY}' received an accepted elicitation with no content"
-        )));
+        return Err(Error::runtime(
+            "The client accepted the confirmation form but sent no content.",
+        ));
     };
     match checkbox(&content["confirm"]) {
         Some(true) => Ok(CloseConsent::Accepted),
         Some(false) => Ok(CloseConsent::NotConfirmed),
-        None => Err(Error::Runtime(format!(
-            "Resolver '{CONSENT_KEY}' received an accepted elicitation whose content does not \
-             match the requested schema"
-        ))),
+        None => Err(Error::runtime(
+            "The client accepted the confirmation form but did not say whether it was confirmed.",
+        )),
     }
 }
 
@@ -671,9 +672,7 @@ impl Server {
         let answer = asked.zip(input_responses);
         match self.perform(call, arguments, answer, context).await {
             Ok(outcome) => Ok(CallToolResult::from(outcome).into()),
-            Err(Stopped::Failed(text)) => {
-                Ok(tool_error(format!("Error executing tool {name}: {text}")))
-            }
+            Err(Stopped::Failed(text)) => Ok(tool_error(text)),
             Err(Stopped::Protocol(error)) => Err(error),
             Err(Stopped::Ask(question)) => Ok((*question).into()),
         }
@@ -750,20 +749,17 @@ impl Server {
                     Some(state),
                 ))));
             };
-            let answer = serde_json::from_value::<ElicitResult>(answer).map_err(|_| {
-                Stopped::Failed(format!(
-                    "Resolver '{CONSENT_KEY}' received a non-elicitation response"
-                ))
-            })?;
+            let answer = serde_json::from_value::<ElicitResult>(answer)
+                .map_err(|_| Stopped::Failed(INVALID_ANSWER.to_owned()))?;
             return Ok(consent_of(&answer)?);
         }
 
         match context.peer.create_elicitation(request).await {
             Ok(answer) => Ok(consent_of(&answer)?),
             Err(ServiceError::McpError(error)) => Err(Stopped::Protocol(error)),
-            Err(ServiceError::UnexpectedResponse) => Err(Stopped::Failed(format!(
-                "Resolver '{CONSENT_KEY}': received an invalid elicitation response"
-            ))),
+            Err(ServiceError::UnexpectedResponse) => {
+                Err(Stopped::Failed(INVALID_ANSWER.to_owned()))
+            }
             Err(error) => {
                 Err(Stopped::Protocol(ErrorData::internal_error(error.to_string(), None)))
             }
@@ -882,7 +878,7 @@ fn parse_pid(text: &str) -> Result<i64> {
         .ok_or_else(|| {
             Error::Invalid(format!(
                 "Invalid pid {}: expected the decimal PID from app_launch.",
-                repr_str(text)
+                quoted(text)
             ))
         })
 }
@@ -897,7 +893,7 @@ fn check_screenshot_name(name: &str) -> Result<()> {
     }
     Err(Error::Invalid(format!(
         "Invalid screenshot name {}: expected a PNG file name from Frame.uri.",
-        repr_str(name)
+        quoted(name)
     )))
 }
 
@@ -917,7 +913,7 @@ fn screenshot(engine: &mut Engine, name: &str) -> Result<Vec<u8>> {
     if !path.is_file() {
         return Err(Error::Invalid(format!(
             "No screenshot named {} in this session.",
-            repr_str(name)
+            quoted(name)
         )));
     }
     Ok(fs::read(path)?)
@@ -1373,59 +1369,47 @@ mod tests {
     #[test]
     fn malformed_flags_are_usage_errors() {
         let cases: &[(&[&str], &str)] = &[
-            (&["--default"], "unrecognized arguments: --default"),
-            (&["foo"], "unrecognized arguments: foo"),
-            (&["--screenshot-max-edge"], "argument --screenshot-max-edge: expected one argument"),
+            (&["--default"], "unexpected arguments: --default"),
+            (&["foo"], "unexpected arguments: foo"),
+            (&["--screenshot-max-edge"], "--screenshot-max-edge needs a value"),
             (
                 &["--screenshot-max-edge", "1", "--screenshot-max-edge=wide"],
-                "argument --screenshot-max-edge: needs a pixel count (0 = no limit), got 'wide'",
+                "--screenshot-max-edge needs a pixel count (0 = no limit), got \"wide\"",
             ),
             (
                 &["--screenshot-max-edge", "²"],
-                "argument --screenshot-max-edge: needs a pixel count (0 = no limit), got '²'",
+                "--screenshot-max-edge needs a pixel count (0 = no limit), got \"²\"",
             ),
             (
                 &["--screenshot-max-edge", "٣"],
-                "argument --screenshot-max-edge: needs a pixel count (0 = no limit), got '٣'",
+                "--screenshot-max-edge needs a pixel count (0 = no limit), got \"٣\"",
             ),
             (
                 &["--screenshot-max-edge", "1", "--screenshot-max-edge", "2"],
-                "--screenshot-max-edge may only be specified once",
+                "--screenshot-max-edge is given twice",
             ),
             (
                 &["--screenshot-max-edge=-1"],
-                "argument --screenshot-max-edge: needs a pixel count (0 = no limit), got '-1'",
+                "--screenshot-max-edge needs a pixel count (0 = no limit), got \"-1\"",
             ),
             (
                 &["--screenshot-max-edge", "0x10"],
-                "argument --screenshot-max-edge: needs a pixel count (0 = no limit), got '0x10'",
+                "--screenshot-max-edge needs a pixel count (0 = no limit), got \"0x10\"",
             ),
-            (
-                &["--live-consent=bogus"],
-                "argument --live-consent: invalid choice: 'bogus' (choose from elicit, refuse)",
-            ),
-            (&["--live-consent"], "argument --live-consent: expected one argument"),
-            (
-                &["--live-consent", "--screenshot-images"],
-                "argument --live-consent: expected one argument",
-            ),
-            (
-                &["--live-consent=elicit", "--live-consent=refuse"],
-                "--live-consent may only be specified once",
-            ),
+            (&["--live-consent=bogus"], "--live-consent must be elicit or refuse, got \"bogus\""),
+            (&["--live-consent"], "--live-consent needs a value"),
+            (&["--live-consent", "--screenshot-images"], "--live-consent needs a value"),
+            (&["--live-consent=elicit", "--live-consent=refuse"], "--live-consent is given twice"),
             (
                 &["--live-consent", "refuse", "--live-consent", "refuse"],
-                "--live-consent may only be specified once",
+                "--live-consent is given twice",
             ),
-            (
-                &["--screenshot-images=yes"],
-                "argument --screenshot-images: ignored explicit argument 'yes'",
-            ),
+            (&["--screenshot-images=yes"], "--screenshot-images takes no value, got \"yes\""),
         ];
         for (args, error) in cases {
             let text = parse(args).expect_err(error).to_string();
-            assert!(text.starts_with("usage: agent-kwin mcp "), "{text}");
-            assert!(text.ends_with(&format!("\nagent-kwin mcp: error: {error}")), "{text}");
+            let start = format!("error: {error}\n\nusage: agent-kwin mcp ");
+            assert!(text.starts_with(&start), "{text}");
         }
     }
 
@@ -1649,7 +1633,7 @@ mod tests {
         assert_eq!(answer["result"]["isError"], true, "{answer}");
         assert_eq!(
             answer["result"]["content"][0]["text"],
-            "Error executing tool window_close: Server is shutting down; tool not executed."
+            "Server is shutting down; tool not executed."
         );
     }
 
@@ -2027,7 +2011,7 @@ mod tests {
             }
             assert_eq!(
                 user.close(json!({"app_id": "nope"})).await.error_text(),
-                "Error executing tool window_close: No window matches {app_id='nope'}.\n\
+                "No window matches {app_id=\"nope\"}.\n\
                  List windows with window_list."
             );
 
@@ -2036,7 +2020,7 @@ mod tests {
             let forged = json!({"window": {"id": "{k1}"}, "consent": accept()});
             assert_eq!(
                 user.call("window_close", forged).await.error_text(),
-                "Error executing tool window_close: Unknown argument 'consent' for window_close.\n\
+                "Unknown argument \"consent\" for window_close.\n\
                  Valid arguments: window, capture."
             );
             let nested = user.close(json!({"id": "{k1}", "consent": accept()})).await.error_text();

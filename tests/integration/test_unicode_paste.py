@@ -162,7 +162,7 @@ class TestPaste:
                 wait_until(lambda: not helpers(display, PASTER), "the helper to notice", 5)
             with pytest.raises(RuntimeError) as failed:
                 call.result(CALL_TIMEOUT_S)
-        assert str(failed.value) == f"Failed to type unicode: {SECRET!r}"
+        assert str(failed.value) == f'Failed to type unicode: "{SECRET}"'
         assert wl_paste(display, "--no-newline").stdout == b"the user's own"
         assert SECRET not in probe.entry_text()
 
@@ -193,7 +193,7 @@ class TestFailedPaste:
                 assert time.monotonic() - started >= SNAPSHOT_TIMEOUT_S * 0.9
                 # KWin answers this without the owner.
                 assert offered_types(display) == {"text/plain"}
-            assert str(failed.value) == "Failed to type unicode: 'stuck'"
+            assert str(failed.value) == 'Failed to type unicode: "stuck"'
             wait_until(lambda: not helpers(display, PASTER), "the failed helper to end", 5)
             assert probe.entry_text() == ""
 
@@ -213,7 +213,7 @@ class TestFailedPaste:
                 probe.engine.keyboard_type(SECRET, method="unicode")
             elapsed = time.monotonic() - started
             assert wl_paste(_display(probe.engine), "--no-newline").stdout == PRIOR.encode()
-        assert str(failed.value) == f"Failed to type unicode: {SECRET!r}"
+        assert str(failed.value) == f'Failed to type unicode: "{SECRET}"'
         assert TRANSFER_TIMEOUT_S * 0.9 <= elapsed <= TRANSFER_TIMEOUT_S * 3, elapsed
         # The app handles the chord now and gets what was restored. The next keys are untouched.
         probe.wait_for_entry(PRIOR)
@@ -230,7 +230,7 @@ def test_a_failed_paste_leaves_the_next_key_of_a_terminal_alone(tmp_path: Path) 
         seed(_display(engine), PRIOR)
         with stopped(konsole), pytest.raises(RuntimeError) as failed:
             engine.keyboard_type(SECRET, method="unicode")
-        assert str(failed.value) == f"Failed to type unicode: {SECRET!r}"
+        assert str(failed.value) == f'Failed to type unicode: "{SECRET}"'
         # Konsole now handles the chord, with what was restored, and then these keys.
         engine.keyboard_type("\nnext\n")
         wait_until(lambda: received.read_bytes().endswith(b"next\n"), "the next line", 5)
@@ -320,7 +320,7 @@ class TestStandInHelper:
         with pytest.raises(RuntimeError) as failed:
             probe.engine.keyboard_type("é", method="unicode")
         elapsed = time.monotonic() - started
-        assert str(failed.value) == "Failed to type unicode: 'é'"
+        assert str(failed.value) == 'Failed to type unicode: "é"'
         assert bound_s * 0.9 <= elapsed <= bound_s * 3, elapsed
         assert log.read_text().split() == sent
         assert [e["key"] for e in of_kind(probe.settle(since=mark), "key_press")] == keys

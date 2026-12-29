@@ -11,11 +11,10 @@
 
 use std::env;
 use std::io::{self, BufRead, IsTerminal, Write};
-use std::sync::{LazyLock, mpsc};
+use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use regex::Regex;
 use rustix::termios::{OptionalActions, tcgetattr, tcsetattr};
 use rustyline::completion::Completer;
 use rustyline::error::ReadlineError;
@@ -31,12 +30,11 @@ use tokio::sync::mpsc::{Receiver, UnboundedReceiver, channel, unbounded_channel}
 use tokio::time::timeout;
 
 use crate::cli::{self, Shape};
-use crate::daemon::message;
 use crate::input::abort_waits;
 use crate::mcp::EngineThread;
 use crate::models::CloseConsent;
-use crate::pyfmt::repr_str;
 use crate::schema::{self, Call, Gate, ToolDef};
+use crate::text::{quoted, split_words};
 
 /// How long an interrupted command may take to let go of the engine.
 const INTERRUPT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -153,8 +151,9 @@ impl Shell<'_> {
             let line = tokio::select! {
                 biased;
                 _ = self.signals.recv() => return self.interrupted(Some(INTERRUPT_TIMEOUT)).await,
-                line = self.lines.recv() => line.unwrap_or_else(|| "EOF".into()),
+                line = self.lines.recv() => line,
             };
+            let Some(line) = line else { return clean_up(self.engine, None).await };
             match parse_line(&line, &mut self.last) {
                 Input::Nothing => {}
                 Input::Quit => return clean_up(self.engine, None).await,
@@ -267,7 +266,7 @@ async fn run_tool(engine: &EngineThread, name: &str, arguments: &str) {
             .await
             .unwrap_or_else(|_| Err(crate::error::Error::runtime("The engine has stopped.")))
             .map(|result| result.render())
-            .map_err(|error| message(name, &error)),
+            .map_err(|error| error.to_string()),
         Err(error) => Err(error),
     };
     match result {
@@ -304,15 +303,12 @@ fn parse_line(line: &str, last: &mut String) -> Input {
     if let Some(topic) = line.strip_prefix('?') {
         line = format!("help {topic}");
     }
-    // Python's `cmd` does not count a line with a `!` as a command.
-    if !line.starts_with('!') {
-        last.clone_from(&line);
-    }
+    last.clone_from(&line);
 
     let word = line.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(line.len());
     match &line[..word] {
         "help" => Input::Help(line[word..].trim().to_owned()),
-        "quit" | "exit" | "EOF" => Input::Quit,
+        "quit" | "exit" => Input::Quit,
         _ => {
             let (name, arguments) =
                 line.split_once(char::is_whitespace).unwrap_or((line.as_str(), ""));
@@ -325,13 +321,9 @@ fn parse_line(line: &str, last: &mut String) -> Input {
 /// are JSON; everything is validated before the engine sees it.
 fn parse_call(tool: &ToolDef, text: &str) -> Result<Call, String> {
     let properties = cli::properties(tool);
-    // The Python method spells this argument `from_`; scripts may do the same.
-    let known = |key: &str| if key == "from_" { "from".to_owned() } else { key.to_owned() };
     let mut arguments = Map::new();
     if text.starts_with('{') {
-        let object: Map<String, Value> =
-            serde_json::from_str(text).map_err(|error| format!("Invalid JSON: {error}"))?;
-        arguments.extend(object.into_iter().map(|(key, value)| (known(&key), value)));
+        arguments = serde_json::from_str(text).map_err(|error| format!("Invalid JSON: {error}"))?;
         if takes_list(tool, "action")
             && let Some(action) = arguments.get_mut("action")
             && let Value::Array(names) = &*action
@@ -340,44 +332,19 @@ fn parse_call(tool: &ToolDef, text: &str) -> Result<Call, String> {
             *action = names.join("|").into();
         }
     } else {
-        for token in split(text)? {
+        for token in split_words(text).map_err(|why| format!("Invalid command: {why}"))? {
             let Some((key, value)) = token.split_once('=') else {
-                return Err(format!("Invalid argument: {} (expected key=value)", repr_str(&token)));
+                return Err(format!("Invalid argument: {} (expected key=value)", quoted(&token)));
             };
-            let key = known(key);
-            let value = match properties.get(&key) {
-                Some(property) => parse_value(tool, &key, property, value)?,
+            let value = match properties.get(key) {
+                Some(property) => parse_value(tool, property, value)
+                    .map_err(|why| format!("Invalid value for {key}: {why}"))?,
                 None => Value::from(value),
             };
-            arguments.insert(key, value);
+            arguments.insert(key.to_owned(), value);
         }
     }
-
-    let name = &tool.name;
-    if let Some(key) = arguments.keys().find(|key| !properties.contains_key(*key)) {
-        let remedy = schema::removed_argument_remedy(name, key);
-        let remedy = remedy.map(|text| format!("\n{text}")).unwrap_or_default();
-        return Err(format!("{name}() got an unexpected keyword argument '{key}'{remedy}"));
-    }
-    let missing: Vec<String> = properties
-        .keys()
-        .filter(|key| cli::is_required(tool, key) && !arguments.contains_key(*key))
-        .map(|key| format!("'{key}'"))
-        .collect();
-    if !missing.is_empty() {
-        let plural = if missing.len() == 1 { "" } else { "s" };
-        let list = match missing.as_slice() {
-            [one] => one.clone(),
-            [first, second] => format!("{first} and {second}"),
-            [init @ .., last] => format!("{}, and {last}", init.join(", ")),
-            [] => String::new(),
-        };
-        return Err(format!(
-            "{name}() missing {} required positional argument{plural}: {list}",
-            missing.len()
-        ));
-    }
-    schema::parse_decoded_call(name, &arguments).map_err(|error| message(name, &error))
+    schema::parse_decoded_call(&tool.name, &arguments).map_err(|error| error.to_string())
 }
 
 /// Whether a JSON object may give the `|`-separated names of this argument as a list.
@@ -385,66 +352,13 @@ fn takes_list(tool: &ToolDef, key: &str) -> bool {
     tool.name == "element_act" && key == "action"
 }
 
-fn parse_value(tool: &ToolDef, key: &str, property: &Value, text: &str) -> Result<Value, String> {
+fn parse_value(tool: &ToolDef, property: &Value, text: &str) -> Result<Value, String> {
     match cli::shape(&tool.input_schema, property) {
         Shape::Bool => cli::parse_bool(text).map(Value::Bool),
-        Shape::Int => parse_int(text).map(Value::from),
+        Shape::Int => cli::parse_int(text).map(Value::from),
         Shape::Text => Ok(Value::from(text)),
-        _ => serde_json::from_str(text).map_err(|error| {
-            format!(
-                "1 validation error for {}Arguments\n{key}\n  Invalid JSON: {error} \
-                 [type=json_invalid]",
-                tool.name
-            )
-        }),
+        _ => serde_json::from_str(text).map_err(|error| format!("invalid JSON: {error}")),
     }
-}
-
-/// Python's `int()`: surrounding blanks, a sign and single underscores between digits.
-fn parse_int(text: &str) -> Result<i64, String> {
-    static INT: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^[+-]?[0-9]+(?:_[0-9]+)*$").expect("valid"));
-    let digits = text.trim();
-    if !INT.is_match(digits) {
-        return Err(format!("invalid literal for int() with base 10: {}", repr_str(text)));
-    }
-    digits.replace('_', "").parse().map_err(|_| format!("{digits} is too large"))
-}
-
-/// Python's `shlex.split`. The shlex crate follows the shell instead: it drops `# comments`
-/// and unescapes `\$` between double quotes, which would change the text to type.
-fn split(text: &str) -> Result<Vec<String>, String> {
-    let mut tokens = Vec::new();
-    let mut token: Option<String> = None;
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            ' ' | '\t' | '\r' | '\n' => tokens.extend(token.take()),
-            '\\' => {
-                let next = chars.next().ok_or("No escaped character")?;
-                token.get_or_insert_default().push(next);
-            }
-            '\'' | '"' => {
-                let token = token.get_or_insert_default();
-                loop {
-                    match chars.next().ok_or("No closing quotation")? {
-                        end if end == c => break,
-                        '\\' if c == '"' => {
-                            let next = chars.next().ok_or("No escaped character")?;
-                            if next != '"' && next != '\\' {
-                                token.push('\\');
-                            }
-                            token.push(next);
-                        }
-                        other => token.push(other),
-                    }
-                }
-            }
-            other => token.get_or_insert_default().push(other),
-        }
-    }
-    tokens.extend(token);
-    Ok(tokens)
 }
 
 // -- Help ----------------------------------------------------------------------------------
@@ -472,15 +386,14 @@ fn help(topic: &str) -> String {
     for (name, property) in properties {
         let mut label = type_label(&tool.input_schema, property);
         if takes_list(tool, name) {
-            label.push_str(" | list[str]");
+            label.push_str(" | list of string");
         }
         if cli::is_required(tool, name) {
             text.push_str(&format!("  {name}: {label} (required)\n"));
         } else if let Some(default) = property.get("default") {
-            text.push_str(&format!("  {name}: {label} = {}\n", python_literal(default)));
+            text.push_str(&format!("  {name}: {label} = {default}\n"));
         } else {
-            // The schema of a nullable argument leaves out both the null and the default.
-            text.push_str(&format!("  {name}: {label} | None = None\n"));
+            text.push_str(&format!("  {name}: {label} (optional)\n"));
         }
         if let Some(description) = property["description"].as_str() {
             text.push_str(&format!("      {description}\n"));
@@ -493,18 +406,18 @@ fn help(topic: &str) -> String {
 /// The name of an argument's type, as the documentation uses it.
 fn type_label(root: &Value, schema: &Value) -> String {
     if let Some(choices) = schema["enum"].as_array() {
-        let choices: Vec<String> = choices.iter().map(python_literal).collect();
-        return format!("Literal[{}]", choices.join(", "));
+        let choices: Vec<String> = choices.iter().map(Value::to_string).collect();
+        return choices.join(" | ");
     }
     match cli::shape(root, schema) {
-        Shape::Bool => "bool".into(),
-        Shape::Int => "int".into(),
-        Shape::Text => "str".into(),
-        Shape::DbusArg => "str | TypedArg".into(),
+        Shape::Bool => "boolean".into(),
+        Shape::Int => "integer".into(),
+        Shape::Text => "string".into(),
+        Shape::DbusArg => "(string | TypedArg)".into(),
         Shape::Target => "Target".into(),
         Shape::Element(_) => "ElementAddress".into(),
-        Shape::Map => "dict[str, str]".into(),
-        Shape::List(items) => format!("list[{}]", type_label(root, items)),
+        Shape::Map => "map of string".into(),
+        Shape::List(items) => format!("list of {}", type_label(root, items)),
         Shape::Rect(_) if schema.get("required").is_some() => "Rect".into(),
         Shape::Rect(_) => "PartialRect".into(),
         Shape::Point if schema["properties"].get("dwell_ms").is_some() => "Waypoint".into(),
@@ -520,21 +433,6 @@ fn type_label(root: &Value, schema: &Value) -> String {
             let name = names.iter().find(|(key, _)| keys.contains_key(*key));
             name.map_or("object", |(_, name)| name).into()
         }
-    }
-}
-
-/// A default as Python writes it: scalars as literals, objects as `json.dumps` does.
-fn python_literal(value: &Value) -> String {
-    match value {
-        Value::Bool(true) => "True".into(),
-        Value::Bool(false) => "False".into(),
-        Value::String(text) => repr_str(text),
-        Value::Object(fields) => {
-            let fields: Vec<String> =
-                fields.iter().map(|(key, value)| format!("\"{key}\": {value}")).collect();
-            format!("{{{}}}", fields.join(", "))
-        }
-        other => other.to_string(),
     }
 }
 
@@ -603,7 +501,7 @@ mod tests {
             (
                 "pointer_drag",
                 r#"from='{"x":1,"y":2}' to='{"ref":"e1.4"}'"#,
-                r#"{"from_":{"x":1,"y":2},"to":{"ref":"e1.4"}}"#,
+                r#"{"from":{"x":1,"y":2},"to":{"ref":"e1.4"}}"#,
             ),
             ("session_start", "output_count=2", r#"{"output_count": 2}"#),
         ];
@@ -631,7 +529,7 @@ mod tests {
         }
         for word in ["", "tue", "banana", "2", "-1", "on", "off", " true "] {
             let error = parse("session_start", &format!("enable_clipboard='{word}'")).unwrap_err();
-            assert!(error.starts_with("Invalid boolean literal"), "{word}: {error}");
+            assert!(error.contains("expected true/false, 1/0 or yes/no"), "{word}: {error}");
         }
     }
 
@@ -641,10 +539,10 @@ mod tests {
         let pairs = r#"element='{"ref": "e1.1"}' action="Press|click""#;
         assert_eq!(parse("element_act", object), parse("element_act", pairs));
         assert!(parse("element_act", object).is_ok());
-        assert!(help("element_act").contains("  action: str | list[str] (required)\n"));
+        assert!(help("element_act").contains("  action: string | list of string (required)\n"));
 
         let error = parse("element_act", r#"{"element": {"ref": "e1.1"}, "action": ["a", 1]}"#);
-        assert!(error.unwrap_err().contains("validation error"));
+        assert_eq!(error, Err("Invalid arguments for element_act: action must be a string".into()));
     }
 
     #[test]
@@ -661,85 +559,85 @@ mod tests {
         let click =
             |rest: &str| parse("pointer_click", &format!(r#"target='{{"x":1,"y":2}}' {rest}"#));
         assert_eq!(click("capture=null"), click(""));
-        assert!(click("count=null").unwrap_err().contains("invalid literal for int()"));
-        let error = parse("session_start", "enable_clipboard=null").unwrap_err();
-        assert!(error.contains("Invalid boolean literal"), "{error}");
+        let error = "Invalid value for count: expected an integer, got 'null'";
+        assert_eq!(click("count=null"), Err(error.into()));
+        let error =
+            "Invalid value for enable_clipboard: expected true/false, 1/0 or yes/no, got 'null'";
+        assert_eq!(parse("session_start", "enable_clipboard=null"), Err(error.into()));
     }
 
     #[test]
     fn mistakes_are_refused_before_the_engine_runs() {
         let dbus = |args: &str| format!("service=a.b path=/ interface=a.b method=C args='{args}'");
+        let count = "output_count must be an integer";
+        let point = "target must be an object with x and y, or an object with ref";
         let cases = [
             (
                 "session_start",
                 "output_count=true",
-                "invalid literal for int() with base 10: 'true'",
+                "Invalid value for output_count: expected an integer, got 'true'",
             ),
-            ("session_start", "output_count=1.5", "invalid literal for int()"),
+            ("session_start", "output_count=1.5", "expected an integer"),
             (
                 "session_start",
                 "output_count=1000000000000000000000000000000",
-                "1000000000000000000000000000000 is too large",
+                "expected an integer",
             ),
             (
                 "session_start",
                 r#"{"output_count": 1000000000000000000000000000000}"#,
-                "validation error",
+                "output_count must fit into 64 bits",
             ),
-            ("session_start", r#"{"output_count": true}"#, "validation error"),
-            ("session_start", r#"{"output_count": 1.5}"#, "validation error"),
-            ("session_start", r#"{"output_count": 2.0}"#, "validation error"),
-            ("session_start", r#"{"output_count": "2"}"#, "validation error"),
-            ("session_start", r#"{"output_count": null}"#, "validation error"),
-            ("pointer_click", r#"target='{"x": 1}'"#, "validation error"),
-            ("pointer_click", r#"target='{"x": 1, "y": 2, "ref": "e1.1"}'"#, "validation error"),
-            ("pointer_click", "target={}", "validation error"),
-            ("pointer_click", "target='{bad json'", "1 validation error for "),
-            ("pointer_click", "target='not json'", "1 validation error for "),
-            ("dbus_call", &dbus("[42]"), "validation error"),
-            ("dbus_call", &dbus(r#"[["string:hello"]]"#), "validation error"),
-            ("dbus_call", &dbus(r#"[{"value":"hello"}]"#), "validation error"),
-            ("pointer_click", "target", "Invalid argument: 'target' (expected key=value)"),
-            ("pointer_click", "nosuchparam=1", "unexpected keyword argument 'nosuchparam'"),
-            ("pointer_click", "x=1 y=2", "argument 'x'\nUse target={x,y} instead."),
-            ("pointer_click", "", "missing 1 required positional argument: 'target'"),
-            ("pointer_drag", "", "missing 2 required positional arguments: 'from' and 'to'"),
-            ("pointer_hold", r#"phase=movee target='{"x":1,"y":1}'"#, "validation error"),
+            ("session_start", r#"{"output_count": true}"#, count),
+            ("session_start", r#"{"output_count": 1.5}"#, count),
+            ("session_start", r#"{"output_count": 2.0}"#, count),
+            ("session_start", r#"{"output_count": "2"}"#, count),
+            ("session_start", r#"{"output_count": null}"#, count),
+            ("pointer_click", r#"target='{"x": 1}'"#, "target.y is required"),
+            ("pointer_click", r#"target='{"x": 1, "y": 2, "ref": "e1.1"}'"#, point),
+            ("pointer_click", "target={}", point),
+            ("pointer_click", "target='{bad json'", "Invalid value for target: invalid JSON: "),
+            ("pointer_click", "{bad json", "Invalid JSON: "),
+            (
+                "dbus_call",
+                &dbus("[42]"),
+                "args.0 must be a string, or an object with type and value",
+            ),
+            ("dbus_call", &dbus(r#"[["string:hello"]]"#), "args.0 must be a string"),
+            ("dbus_call", &dbus(r#"[{"value":"hello"}]"#), "args.0.type is required"),
+            ("pointer_click", "target", "Invalid argument: \"target\" (expected key=value)"),
+            (
+                "pointer_click",
+                "nosuchparam=1",
+                "Unknown argument \"nosuchparam\" for pointer_click",
+            ),
+            (
+                "pointer_click",
+                "x=1 y=2",
+                "argument \"x\" for pointer_click.\nUse target={x,y} instead.",
+            ),
+            ("pointer_drag", "from_=1", "Did you mean \"from\"?"),
+            (
+                "pointer_drag",
+                "",
+                "Invalid arguments for pointer_drag: from is required; to is required",
+            ),
             (
                 "pointer_hold",
-                r#"{"phase": "movee", "target": {"x": 100, "y": 100}}"#,
-                "validation error",
+                r#"phase=movee target='{"x":1,"y":1}'"#,
+                r#"phase must be "press", "move" or "release""#,
             ),
             (
                 "pointer_scroll",
                 r#"target='{"x":1,"y":2}' delta=1 axis=diagonal"#,
-                "validation error",
+                r#"axis must be "vertical" or "horizontal""#,
             ),
-            ("keyboard_hold", "phase=relase keys=shift", "validation error"),
-            ("keyboard_type", "text=hi method=unicod", "validation error"),
-            ("keyboard_type", "text='unterminated", "No closing quotation"),
+            ("keyboard_type", "text='unterminated", "Invalid command: a quote is not closed"),
         ];
         for (tool, text, expected) in cases {
             let error = parse(tool, text).err().unwrap_or_else(|| panic!("accepted: {text}"));
             assert!(error.contains(expected), "{tool} {text}: {error}");
-            assert!(!error.contains("Error executing tool"), "{error}");
         }
-    }
-
-    #[test]
-    fn splitting_follows_python_not_the_shell() {
-        let cases: &[(&str, &[&str])] = &[
-            ("a=1  b=2", &["a=1", "b=2"]),
-            ("text=a #b", &["text=a", "#b"]),
-            (r#"text="\$5 \"x\" \\""#, &[r#"text=\$5 "x" \"#]),
-            (r"text='a\b'", &[r"text=a\b"]),
-            (r"text=a\ b", &["text=a b"]),
-            ("text='' ''", &["text=", ""]),
-        ];
-        for (text, expected) in cases {
-            assert_eq!(split(text).unwrap(), *expected, "{text}");
-        }
-        assert_eq!(split("a\\").unwrap_err(), "No escaped character");
     }
 
     #[test]
@@ -752,16 +650,15 @@ mod tests {
         assert_eq!(parse_line("\n", &mut last), Input::Nothing);
         assert_eq!(parse_line(" app_log  pid=1 \n", &mut last), tool("app_log", "pid=1"));
         assert_eq!(parse_line("\n", &mut last), tool("app_log", "pid=1"));
-        // Python takes no line with a `!` for a command, so it is not repeated.
         assert_eq!(parse_line("!ls", &mut last), tool("!ls", ""));
-        assert_eq!(parse_line("\n", &mut last), tool("app_log", "pid=1"));
+        assert_eq!(parse_line("\n", &mut last), tool("!ls", ""));
         assert_eq!(
             parse_line("help pointer_click", &mut last),
             Input::Help("pointer_click".into())
         );
         assert_eq!(parse_line("?", &mut last), Input::Help(String::new()));
         assert_eq!(parse_line("helpme", &mut last), tool("helpme", ""));
-        for line in ["quit", "exit", "EOF"] {
+        for line in ["quit", "exit"] {
             assert_eq!(parse_line(line, &mut last), Input::Quit);
         }
     }
@@ -771,15 +668,15 @@ mod tests {
         let text = help("pointer_click");
         for line in [
             "  target: Target (required)",
-            "  button: Literal['left', 'right', 'middle'] = 'left'",
-            "  count: int = 1",
-            "  modifiers: str | None = None",
-            "  capture: Capture | None = None",
+            r#"  button: "left" | "right" | "middle" = "left""#,
+            "  count: integer = 1",
+            "  modifiers: string (optional)",
+            "  capture: Capture (optional)",
         ] {
             assert!(text.lines().any(|found| found == line), "{line}: {text}");
         }
-        assert!(help("window_place").contains("  frame: PartialRect | None = None\n"));
-        assert!(help("element_query").contains(r#"  locator: Locator = {"match": "substring"}"#));
+        assert!(help("window_place").contains("  frame: PartialRect (optional)\n"));
+        assert!(help("element_query").contains(r#"  locator: Locator = {"match":"substring"}"#));
         // Every object type has a name.
         for tool in schema::tools() {
             assert!(!help(&tool.name).contains(": object"), "{}", tool.name);

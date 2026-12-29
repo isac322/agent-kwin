@@ -179,4 +179,4 @@ class TestCommands:
             assert loaded["signature"] == "i" and loaded["reply"] >= 0, loaded
         refused = commands.run("dbus", "call", *load, "--args", "int32:1")
         assert refused.returncode == 1, refused
-        assert re.search(r"takes ('s'/'ss'|'ss'/'s'), got signature 'i'", refused.stderr), refused
+        assert re.search(r'takes ("s"/"ss"|"ss"/"s"), got signature "i"', refused.stderr), refused

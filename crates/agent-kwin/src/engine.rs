@@ -38,7 +38,6 @@ use crate::models::{
 };
 use crate::process::{registry, temp_dir};
 use crate::progress;
-use crate::pyfmt::{bare_field, quoted_field, repr_str, text_echo};
 use crate::schema::{
     AppLaunchParams, AppLogParams, Call, ClipboardWriteParams, DbusCallParams, ElementActParams,
     ElementQueryParams, Gate, KeyboardHoldParams, KeyboardPressParams, KeyboardTypeParams,
@@ -51,6 +50,7 @@ use crate::screenshot::{
     capture_frame_burst, capture_screenshot, capture_window, reframe, to_frame,
 };
 use crate::session::{Session, SessionConfig, SessionEnv, Stopped, accessibility_enabled};
+use crate::text::{bare_field, quoted, split_words, text_echo};
 use crate::wayland_globals;
 
 pub const SESSION_RUNNING_TEXT: &str = "Session already running.\nCall session_stop first.";
@@ -582,14 +582,14 @@ impl Engine {
     fn app_launch(&mut self, params: AppLaunchParams) -> Result<AppLaunchResult> {
         let AppLaunchParams { command, env } = params;
         let env = env.unwrap_or_default();
-        let argv = split_command(&command, "command")?;
+        let argv = split_command(&command)?;
         check_env(&env)?;
         let session = self.require_session()?;
         let app = session.launch_app(&argv, &env).map_err(|error| match error {
             Error::Runtime(why) => Error::Runtime(format!(
                 "Failed to launch {}: {why}\n\
                  The session is still running; call session_stop to roll back.",
-                repr_str(&command)
+                quoted(&command)
             )),
             other => other,
         })?;
@@ -724,7 +724,7 @@ impl Engine {
         let kwin = self.kwin()?;
         let window_id = select_one(list_windows(&kwin)?, &window)?.id;
         kwin.activate(&window_id).map_err(|error| {
-            Error::Runtime(format!("Failed to focus {}: {error}", repr_str(&window_id)))
+            Error::Runtime(format!("Failed to focus {}: {error}", quoted(&window_id)))
         })?;
         let (window, observation_error) = observe_window(&kwin, &window_id);
         let mut warnings = Vec::new();
@@ -765,7 +765,7 @@ impl Engine {
             let reply = kwin
                 .set_geometry(&window_id, frame.x, frame.y, frame.width, frame.height)
                 .map_err(|error| {
-                    let id = repr_str(&window_id);
+                    let id = quoted(&window_id);
                     Error::Runtime(format!("Failed to set geometry for {id}: {error}"))
                 })?;
             check_geometry_reply(&window_id, frame, &reply)?;
@@ -876,7 +876,7 @@ impl Engine {
             return Ok(result);
         }
         let reply = self.kwin()?.close(&result.window_id).map_err(|error| {
-            let id = repr_str(&result.window_id);
+            let id = quoted(&result.window_id);
             Error::Runtime(format!("Failed to close window {id}: {error}"))
         })?;
         if !reply.found {
@@ -1246,50 +1246,15 @@ fn check_session_start(params: &SessionStartParams) -> Result<()> {
     Ok(())
 }
 
-/// Split a shell-style command line exactly like Python's `shlex.split`, rejecting empty and
-/// malformed ones. `field` names the argument in the error.
-///
-/// The `shlex` crate differs: it starts comments at `#` and unescapes `$` and backquotes
-/// inside double quotes.
-fn split_command(text: &str, field: &str) -> Result<Vec<String>> {
-    let invalid = |why: &str| Error::Invalid(format!("Invalid {field}: {why}"));
+/// Split the `command` of app_launch into words, refusing empty and malformed ones.
+fn split_command(text: &str) -> Result<Vec<String>> {
+    let invalid = |why: &str| Error::Invalid(format!("Invalid command: {why}"));
     if text.contains('\0') {
         return Err(invalid("it contains a NUL byte"));
     }
-    let mut argv = Vec::new();
-    // None between words, so that a quoted empty word still counts as one.
-    let mut word: Option<String> = None;
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            ' ' | '\t' | '\r' | '\n' => argv.extend(word.take()),
-            '\\' => {
-                let escaped = chars.next().ok_or_else(|| invalid("No escaped character"))?;
-                word.get_or_insert_default().push(escaped);
-            }
-            '\'' | '"' => {
-                let word = word.get_or_insert_default();
-                loop {
-                    match chars.next().ok_or_else(|| invalid("No closing quotation"))? {
-                        end if end == c => break,
-                        '\\' if c == '"' => {
-                            let escaped =
-                                chars.next().ok_or_else(|| invalid("No escaped character"))?;
-                            if !matches!(escaped, '"' | '\\') {
-                                word.push('\\');
-                            }
-                            word.push(escaped);
-                        }
-                        other => word.push(other),
-                    }
-                }
-            }
-            other => word.get_or_insert_default().push(other),
-        }
-    }
-    argv.extend(word);
+    let argv = split_words(text).map_err(invalid)?;
     if argv.is_empty() {
-        return Err(Error::Invalid(format!("{field} must contain a command to launch")));
+        return Err(Error::invalid("command must contain a command to launch"));
     }
     Ok(argv)
 }
@@ -1300,7 +1265,7 @@ fn check_env(env: &BTreeMap<String, String>) -> Result<()> {
         if name.is_empty() || name.contains(['=', '\0']) {
             return Err(Error::Invalid(format!(
                 "Invalid env name {}: it must be non-empty, without '=' or a NUL byte",
-                repr_str(name)
+                quoted(name)
             )));
         }
         if value.contains('\0') {
@@ -1386,7 +1351,7 @@ fn aim(target: &Target, elements: &[UIElement]) -> Result<(Point, Option<UIEleme
             "Element {} has no screen position (unavailable: {}).\n\
              Use element_act(element={{ref}}, action) or pick another element.",
             target.r#ref,
-            element.unavailable.as_deref().unwrap_or("None")
+            element.unavailable.as_deref().unwrap_or("unknown")
         )));
     };
     let offset = |name: &str, centre: i64, offset: i64| {
@@ -1422,8 +1387,8 @@ fn check_wayland_display(display: &str) -> Result<(), String> {
         path = Path::new(&runtime_dir).join(path);
     }
     let shown = path.display();
-    let metadata = fs::metadata(&path)
-        .map_err(|error| format!("{}: {}", os_error(&error), repr_str(&path_text(&path))))?;
+    let metadata =
+        fs::metadata(&path).map_err(|error| format!("{error}: {}", quoted(&path_text(&path))))?;
     if !metadata.file_type().is_socket() {
         return Err(format!("{shown} is not a Unix socket"));
     }
@@ -1434,19 +1399,7 @@ fn check_wayland_display(display: &str) -> Result<(), String> {
             let probe = socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None)?;
             connect(&probe, &address)
         })
-        .map_err(|errno| os_error(&errno.into()))
-}
-
-/// `[Errno N] text`, as Python prints an OSError.
-fn os_error(error: &io::Error) -> String {
-    let text = error.to_string();
-    match error.raw_os_error() {
-        Some(code) => {
-            let reason = text.strip_suffix(&format!(" (os error {code})")).unwrap_or(&text);
-            format!("[Errno {code}] {reason}")
-        }
-        None => text,
-    }
+        .map_err(|errno| io::Error::from(errno).to_string())
 }
 
 /// Apply `enable` and read the desktop's accessibility switch.
@@ -1538,7 +1491,7 @@ fn set_desktop(
     desktop_id: &str,
     check_only: bool,
 ) -> Result<SetDesktopReply> {
-    let id = repr_str(window_id);
+    let id = quoted(window_id);
     let reply = kwin.set_desktop(window_id, desktop_id, check_only).map_err(|error| {
         Error::Runtime(if check_only {
             format!("Failed to check the desktop move of {id}: {error}; nothing was changed.")
@@ -1565,20 +1518,20 @@ fn check_desktop_reply(
     reply: &SetDesktopReply,
     known_desktops: impl FnOnce() -> Option<Vec<String>>,
 ) -> Result<()> {
-    let id = repr_str(window_id);
+    let id = quoted(window_id);
     let problem = if !reply.window_found {
         format!("No window with id {id}.")
     } else if !reply.desktop_found {
         let remedy = match known_desktops() {
             Some(ids) => {
-                let ids: Vec<String> = ids.iter().map(|id| repr_str(id)).collect();
+                let ids: Vec<String> = ids.iter().map(|id| quoted(id)).collect();
                 format!("Use an id from desktop_list: {}.", ids.join(", "))
             }
             None => "Use an id from desktop_list.".to_owned(),
         };
         format!(
             "No virtual desktop with id {} (unknown desktop id); nothing was changed.\n{remedy}",
-            repr_str(desktop_id)
+            quoted(desktop_id)
         )
     } else {
         match reply.refused {
@@ -1593,8 +1546,7 @@ fn check_desktop_reply(
                 let listed: Vec<String> = related
                     .iter()
                     .map(|window| {
-                        let (app, caption) =
-                            (bare_field(&window.app), quoted_field(&window.caption));
+                        let (app, caption) = (bare_field(&window.app), quoted(&window.caption));
                         format!("{} {app} {caption}", window.id)
                     })
                     .collect();
@@ -1614,7 +1566,7 @@ fn check_desktop_reply(
 /// no post-action state to observe then.
 fn check_geometry_reply(window_id: &str, frame: &PartialRect, reply: &GeometryReply) -> Result<()> {
     if !reply.found {
-        return Err(Error::Runtime(format!("No window with id {}.", repr_str(window_id))));
+        return Err(Error::Runtime(format!("No window with id {}.", quoted(window_id))));
     }
     let Some(rejected) = &reply.rejected else { return Ok(()) };
     let oversized = if rejected == "width" { frame.width } else { frame.height };
@@ -1810,7 +1762,7 @@ mod tests {
             assert_eq!(
                 invalid(engine.resolve_targets([&at_element(reference, 0, 0)])),
                 format!(
-                    "Malformed ref '{reference}': refs look like e<generation>.<n>, as \
+                    "Malformed ref \"{reference}\": refs look like e<generation>.<n>, as \
                      element_query returns them.\nRe-run element_query and copy a ref."
                 )
             );
@@ -1818,7 +1770,7 @@ mod tests {
         let targets = [&Target::Point(point), &at_element("e2.5", 0, 0)];
         assert_eq!(
             runtime(engine.resolve_targets(targets)),
-            "Stale ref e2.5 (AT-SPI worker restarted); re-run element_query."
+            "Stale ref e2.5 (accessibility connection restarted); re-run element_query."
         );
     }
 
@@ -1869,27 +1821,12 @@ mod tests {
     }
 
     #[test]
-    fn commands_split_like_shlex() {
-        for (command, expected) in [
-            ("kcalc", vec!["kcalc"]),
-            (" a  'b c'\t\"d e\"\n", vec!["a", "b c", "d e"]),
-            ("a '' b", vec!["a", "", "b"]),
-            ("a#b #c", vec!["a#b", "#c"]),
-            (r#"a\ b "\$x \" \\" '\n'"#, vec!["a b", r#"\$x " \"#, r"\n"]),
-            ("x'y'\"z\"", vec!["xyz"]),
-        ] {
-            assert_eq!(split_command(command, "command").unwrap(), expected, "{command}");
-        }
-    }
-
-    #[test]
     fn app_launch_checks_its_arguments_before_the_session() {
         for (command, expected) in [
             ("", "command must contain a command to launch"),
             ("\t\n", "command must contain a command to launch"),
-            ("'x", "Invalid command: No closing quotation"),
-            ("kcalc 'unterminated", "Invalid command: No closing quotation"),
-            ("kcalc \\", "Invalid command: No escaped character"),
+            ("kcalc 'unterminated", "Invalid command: a quote is not closed"),
+            ("kcalc \\", "Invalid command: a backslash ends it"),
             ("kcalc\0x", "Invalid command: it contains a NUL byte"),
         ] {
             assert_eq!(invalid(execute("app_launch", json!({"command": command}))), expected);
@@ -1897,15 +1834,15 @@ mod tests {
         for (env, expected) in [
             (
                 json!({"A=B": "1"}),
-                "Invalid env name 'A=B': it must be non-empty, without '=' or a NUL byte",
+                "Invalid env name \"A=B\": it must be non-empty, without '=' or a NUL byte",
             ),
             (
                 json!({"": "1"}),
-                "Invalid env name '': it must be non-empty, without '=' or a NUL byte",
+                "Invalid env name \"\": it must be non-empty, without '=' or a NUL byte",
             ),
             (
                 json!({"A\0B": "1"}),
-                "Invalid env name 'A\\x00B': it must be non-empty, without '=' or a NUL byte",
+                "Invalid env name \"A\\u0000B\": it must be non-empty, without '=' or a NUL byte",
             ),
             (json!({"A": "x\0y"}), "Invalid env value for A: it contains a NUL byte"),
         ] {
@@ -2177,7 +2114,7 @@ mod tests {
         let kwin = FakeKWin::start(move |_| Answer::Report(windows.clone()));
         let arguments = json!({"window": {"app_id": "kcalc"}, "frame": {"x": 0}});
         let error = invalid(place(&kwin, arguments));
-        assert!(error.starts_with("2 windows match {app_id='kcalc'}: "), "{error}");
+        assert!(error.starts_with("2 windows match {app_id=\"kcalc\"}: "), "{error}");
         assert_eq!(kwin.scripts(), ["windows"]);
     }
 
@@ -2229,7 +2166,7 @@ mod tests {
         assert_eq!(
             runtime(check_desktop_reply(WINDOW_ID, D2, &unsupported, known)),
             "Refused: a window with an unresolvable transient relationship (X11 group \
-             transient) exists, so KWin could move windows besides '{k1}'; nothing was changed."
+             transient) exists, so KWin could move windows besides \"{k1}\"; nothing was changed."
         );
         let related = SetDesktopReply {
             refused: Some(DesktopRefusal::Related),
@@ -2243,21 +2180,21 @@ mod tests {
         };
         assert_eq!(
             runtime(check_desktop_reply(WINDOW_ID, D2, &related, known)),
-            "Refused: KWin would also move 1 related window(s) of '{k1}' (transient or modal \
+            "Refused: KWin would also move 1 related window(s) of \"{k1}\" (transient or modal \
              relationships): {dlg} org.kde.kcalc \"About KCalc\"; nothing was changed."
         );
         let unknown = SetDesktopReply { desktop_found: false, ..accepted.clone() };
         assert_eq!(
             runtime(check_desktop_reply(WINDOW_ID, "nope", &unknown, known)),
             format!(
-                "No virtual desktop with id 'nope' (unknown desktop id); nothing was changed.\n\
-                 Use an id from desktop_list: '{D1}', '{D2}'."
+                "No virtual desktop with id \"nope\" (unknown desktop id); nothing was changed.\n\
+                 Use an id from desktop_list: \"{D1}\", \"{D2}\"."
             )
         );
         let gone = SetDesktopReply { window_found: false, ..accepted };
         assert_eq!(
             runtime(check_desktop_reply(WINDOW_ID, D2, &gone, known)),
-            "No window with id '{k1}'."
+            "No window with id \"{k1}\"."
         );
     }
 
@@ -2407,13 +2344,13 @@ mod tests {
                 "refused: right is not held.",
             ),
             ("pointer_click", json!({"target": {"ref": "e9.9"}}), "Stale ref e9.9"),
-            ("pointer_click", json!({"target": p, "button": "back"}), "button\n"),
-            ("pointer_click", json!({"target": p, "count": 4}), "count\n"),
-            ("pointer_click", json!({"target": p, "modifiers": "ctrl+"}), "Unknown modifier: ''"),
+            ("pointer_click", json!({"target": p, "button": "back"}), "button must be"),
+            ("pointer_click", json!({"target": p, "count": 4}), "count must be"),
+            ("pointer_click", json!({"target": p, "modifiers": "ctrl+"}), "Unknown modifier: \"\""),
             (
                 "pointer_drag",
                 json!({"from": p, "to": p, "modifiers": "hyper"}),
-                "Unknown modifier: 'hyper'",
+                "Unknown modifier: \"hyper\"",
             ),
             ("pointer_scroll", json!({"target": p, "delta": 559_241}), "delta 559241 is too large"),
             ("keyboard_press", json!({"keys": "ctrl+nokey"}), "Unknown key: ctrl+nokey"),
@@ -2430,9 +2367,13 @@ mod tests {
             (
                 "keyboard_type",
                 json!({"text": "a\rb€"}),
-                "keyboard_type cannot type '\\r', '€'.\nRetry with method=\"unicode\".",
+                "keyboard_type cannot type \"\\r\" (U+000D), \"€\" (U+20AC).\nRetry with method=\"unicode\".",
             ),
-            ("keyboard_type", json!({"text": "a\0b"}), "keyboard_type cannot type '\\x00'."),
+            (
+                "keyboard_type",
+                json!({"text": "a\0b"}),
+                "keyboard_type cannot type \"\\u0000\" (U+0000).",
+            ),
             (
                 "keyboard_type",
                 json!({"text": "a\0b", "method": "unicode"}),
@@ -2502,7 +2443,7 @@ mod tests {
         for method in ["keys", "unicode"] {
             let (result, _, sent) =
                 session.done("keyboard_type", json!({"text": "", "method": method}));
-            assert_eq!((&result["chars"], &result["echo"]), (&json!(0), &json!("''")));
+            assert_eq!((&result["chars"], &result["echo"]), (&json!(0), &json!("\"\"")));
             assert!(sent.is_empty(), "{method}: {sent:?}");
         }
     }
@@ -2637,9 +2578,9 @@ mod tests {
             Answer::Report(json!([kcalc([100, 100, 400, 300], D1), twin]))
         });
         let error = invalid(focus(&kwin, json!({"app_id": "kcalc"})));
-        assert!(error.starts_with("2 windows match {app_id='kcalc'}: "), "{error}");
+        assert!(error.starts_with("2 windows match {app_id=\"kcalc\"}: "), "{error}");
         let error = invalid(focus(&kwin, json!({"app_id": "nope"})));
-        assert_eq!(error, "No window matches {app_id='nope'}.\nList windows with window_list.");
+        assert_eq!(error, "No window matches {app_id=\"nope\"}.\nList windows with window_list.");
         assert_eq!(kwin.scripts(), ["windows", "windows"]);
     }
 
@@ -2731,7 +2672,7 @@ mod tests {
 
         // Only an id may name no window; any other selector has to match.
         let error = invalid(close(&kwin, json!({"app_id": "nope"}), CloseConsent::Accepted));
-        assert_eq!(error, "No window matches {app_id='nope'}.\nList windows with window_list.");
+        assert_eq!(error, "No window matches {app_id=\"nope\"}.\nList windows with window_list.");
     }
 
     #[test]
@@ -2851,9 +2792,9 @@ mod tests {
         assert!(kwin.scripts().is_empty());
 
         let error = refused(json!({"window": {"app_id": "kcalc"}}));
-        assert!(error.starts_with("2 windows match {app_id='kcalc'}: "), "{error}");
+        assert!(error.starts_with("2 windows match {app_id=\"kcalc\"}: "), "{error}");
         let error = refused(json!({"window": {"app_id": "nope"}}));
-        assert!(error.starts_with("No window matches {app_id='nope'}."), "{error}");
+        assert!(error.starts_with("No window matches {app_id=\"nope\"}."), "{error}");
         assert_eq!(kwin.scripts(), ["windows", "windows"]);
     }
 

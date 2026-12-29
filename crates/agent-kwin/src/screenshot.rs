@@ -32,9 +32,9 @@ use crate::kwin::{KWin, KWinWindow};
 use crate::models::{Frame, ImageMapping, Point, Rect};
 use crate::process::{check_sleep, close_descriptors, os_error, temp_dir};
 use crate::progress;
-use crate::pyfmt::fmt_g;
 use crate::session::{RunningInfo, runtime_dir};
 use crate::supervisor::RUNTIME_DIR_VARIABLE;
+use crate::text::fmt_g;
 use crate::topology::{
     self, FrameMapping, IntRect, Layout, OutputGeometry, Version, WorkspaceTopology,
 };
@@ -2006,8 +2006,9 @@ mod tests {
     #[test]
     fn an_image_that_cannot_be_written_ends_the_chain() {
         let unwritten = || save_png(Path::new("/dev/full"), &solid(4, 4, MARKER)).map(|()| 0_u8);
-        let full =
-            Err(Error::Unwritable("[Errno 28] No space left on device: '/dev/full'".to_owned()));
+        let full = Err(Error::Unwritable(
+            "No space left on device (os error 28): \"/dev/full\"".to_owned(),
+        ));
         let unexpected = || -> Result<u8> { panic!("a later backend ran") };
         let x11 = run_chain("", Some(":99".to_owned()), |_| unwritten(), unexpected, unexpected);
         assert_eq!(x11, full);
@@ -2066,10 +2067,7 @@ mod tests {
         let burst =
             |delay| capture_frame_burst(&RunningInfo::default(), &[0, delay], true, None, 0);
         for delay in [9_223_372_036_855, 9_000_000_000_000_000, i64::MAX] {
-            assert_eq!(
-                burst(delay).unwrap_err().to_string(),
-                "timestamp out of range for platform time_t"
-            );
+            assert_eq!(burst(delay).unwrap_err().to_string(), "The time to wait is too long.");
         }
     }
 

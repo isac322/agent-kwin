@@ -7,12 +7,12 @@ priority = "P1"
 tests = ["tests/integration/test_app_launch_log.py::test_an_app_has_a_log_a_group_and_no_input"]
 
 [QA-APP-002]
-title = "shlex split: empty/whitespace/unbalanced/NUL are errors; quoted args preserved"
+title = "The command is split into words: empty/whitespace/unbalanced/NUL are errors; quoted args preserved"
 priority = "P1"
 tests = [
     "tests/integration/test_app_launch_log.py::test_no_shell_reads_a_command",
     "crates/agent-kwin/src/engine.rs::app_launch_checks_its_arguments_before_the_session",
-    "crates/agent-kwin/src/engine.rs::commands_split_like_shlex",
+    "crates/agent-kwin/src/text.rs::words_follow_the_quotes_of_a_shell_and_nothing_else",
 ]
 
 [QA-APP-003]
@@ -227,7 +227,8 @@ tests = [
     "tests/integration/test_cli_surface.py::test_errors_keep_the_session_and_the_end_of_input_stops_it",
     "tests/unit/test_repl_replies.py::test_a_mistyped_command_prints_one_error_line_and_the_next_one_runs",
     "tests/unit/test_repl_replies.py::test_a_failed_operation_prints_one_error_line",
-    "tests/unit/test_repl_replies.py::test_only_the_first_line_of_a_validation_error_has_the_prefix",
+    "tests/unit/test_repl_replies.py::test_only_the_first_line_of_an_error_has_the_prefix",
+    "tests/unit/test_repl_replies.py::test_one_line_names_every_invalid_argument",
     "tests/integration/test_cli_surface.py::test_a_signal_ends_a_wait_and_stops_the_session",
     "tests/integration/test_session_exit.py::test_a_signal_during_a_stop_cannot_skip_an_app",
     "tests/unit/test_repl_signals.py::test_a_shutdown_signal_ends_the_repl",
@@ -710,7 +711,7 @@ tests = ["tests/unit/test_unknown_args.py::test_removed_tool_names_point_to_repl
 [QA-GATE-009]
 title = "Unknown argument keys rejected with replacement/closest-name remedy"
 priority = "P0"
-tests = ["tests/unit/test_unknown_args.py::test_remedy_table_and_difflib"]
+tests = ["tests/unit/test_unknown_args.py::test_remedy_table_and_close_names"]
 
 [QA-GATE-010]
 title = "Nested objects forbid extra keys (Target/ElementAddress arms, Locator, Capture, Wait, Retention, WindowSelector)"
@@ -723,7 +724,7 @@ priority = "P0"
 tests = ["crates/agent-kwin/src/mcp.rs::nobody_is_asked_about_a_close_that_cannot_happen"]
 
 [QA-GATE-012]
-title = "Wrong JSON types and missing required fields are validation errors"
+title = "Wrong JSON types and missing required fields are errors that name the argument"
 priority = "P0"
 tests = ["tests/unit/test_unknown_args.py::test_a_wrong_argument_is_named"]
 
@@ -1292,10 +1293,10 @@ tests = [
 ]
 
 [QA-MCP-004]
-title = "Echo and size fragments in text: repr<=200 else <N characters>; (<size_kb> KB) per frame"
+title = "Echo and size fragments in text: quoted up to 200 characters, else <N characters>; (<size_kb> KB) per frame"
 priority = "P1"
 tests = [
-    "crates/agent-kwin/src/pyfmt.rs::text_echo_is_bounded_by_characters_not_bytes",
+    "crates/agent-kwin/src/text.rs::text_echo_is_bounded_by_characters_not_bytes",
     "crates/agent-kwin/src/models.rs::actions_render_and_serialize",
     "crates/agent-kwin/src/models.rs::frames_and_escape_hatches_render_and_serialize",
 ]

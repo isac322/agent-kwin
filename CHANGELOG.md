@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+The texts of results and errors no longer imitate the Python program that kwin-mcp was until 0.12. Structured output has the same fields; `echo` and `warnings` in it are texts too, so their wording changes as well.
+
+### Changed
+
+- Strings in results and errors are JSON strings: `query="OK", states=["focused"]` instead of `query='OK', states=['focused']`. Booleans are `true` and `false`, and a missing value is `unknown` instead of `None`.
+- Invalid arguments are named in one line, for example `Invalid arguments for pointer_click: target.y is required; count must be at most 3`. For an argument that takes several forms, the error explains the form that was meant, or lists the forms.
+- The text of a tool error is only the message, without `Error executing tool <name>: ` before it.
+- System errors read `No such file or directory (os error 2): "/path"` instead of `[Errno 2] No such file or directory: '/path'`.
+- Characters that `keyboard_type` cannot type are named with their code point, such as `"é" (U+00E9)`.
+- `dbus_call` writes the text of a reply without escaping non-ASCII characters. Dictionary keys that are booleans or large and small doubles are written as in JSON, also in the structured output: `"true"` instead of `"True"`, `"1e16"` instead of `"1e+16"`. Its errors no longer repeat a refused value of a dictionary.
+- The `help` of the REPL describes types in words (`string (optional)`) instead of Python annotations (`str | None = None`).
+- `agent-kwin mcp` prints a usage error before the usage line, and the REPL repeats a line that starts with `!` like any other.
+- The control characters U+001C to U+001F no longer count as line ends in `app_log` or as spaces in the names that `element_query` and `element_act` match.
+- Temporary files go to the first usable directory of `TMPDIR`, `/tmp` and `/var/tmp`. `TEMP`, `TMP`, `/usr/tmp` and the working directory are no longer tried.
+
+### Removed
+
+- Number spellings that only Python has: `1_000` as an integer or a `double` of `dbus_call`, and `"7.0"` as the text of an integer argument.
+- In the REPL, the spelling `from_` for the argument `from`, and the command `EOF`. The end of input still ends the REPL.
+
 ## [1.1.0] - 2026-12-28
 
 ### Added

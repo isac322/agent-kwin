@@ -29,7 +29,7 @@ use zbus::{Array, Dict, DynamicType, ObjectPath, Signature, Variant};
 
 use crate::error::{Error, Result};
 use crate::models::{DbusArg, TypedArg};
-use crate::pyfmt::{repr_list, repr_str};
+use crate::text::{quoted, quoted_list};
 
 /// A parsed argument. Its `value_signature()` is the complete type it is sent as; an
 /// explicit `variant` is `Variant::Variant`. A `Variant::Signature` holds a list of complete
@@ -84,7 +84,7 @@ fn parse_int<T: TryFrom<i128> + Display>(value: &str, name: &str, lo: T, hi: T) 
         && digits.chars().all(|c| c.is_digit(radix))
         && (radix == 16 || digits == "0" || !digits.starts_with('0'));
     if !well_formed {
-        return Err(err(format_args!("invalid {name} value {}", repr_str(value))));
+        return Err(err(format_args!("invalid {name} value {}", quoted(value))));
     }
     let number = i128::from_str_radix(digits, radix)
         .ok()
@@ -98,34 +98,22 @@ fn parse_int<T: TryFrom<i128> + Display>(value: &str, name: &str, lo: T, hi: T) 
     })
 }
 
-/// Python's `float()` grammar: surrounding whitespace, and `_` between digits.
 fn parse_double(value: &str) -> Result<f64> {
-    let invalid = || err(format_args!("invalid double value {}", repr_str(value)));
-    let trimmed = value.trim();
-    let bytes = trimmed.as_bytes();
-    let digit_at = |index: usize| bytes.get(index).is_some_and(u8::is_ascii_digit);
-    let separators_ok = bytes
-        .iter()
-        .enumerate()
-        .filter(|(_, byte)| **byte == b'_')
-        .all(|(index, _)| index > 0 && digit_at(index - 1) && digit_at(index + 1));
-    if !separators_ok {
-        return Err(invalid());
-    }
-    trimmed.replace('_', "").parse().map_err(|_| invalid())
+    let number = value.trim().parse();
+    number.map_err(|_| err(format_args!("invalid double value {}", quoted(value))))
 }
 
 fn string(value: &str) -> Result<Parsed> {
     // libdbus refuses these too; the bus would drop the connection over one.
     if value.contains('\0') {
-        return Err(Error::invalid("embedded null byte"));
+        return Err(err("a string cannot contain a NUL"));
     }
     Ok(Variant::Str(value.to_owned().into()))
 }
 
 fn object_path(value: &str) -> Result<Parsed> {
     if !value.starts_with('/') {
-        return Err(err(format_args!("objpath must start with '/', got {}", repr_str(value))));
+        return Err(err(format_args!("objpath must start with '/', got {}", quoted(value))));
     }
     validate_object_path(value).map_err(Error::Invalid)?;
     let path = ObjectPath::try_from(value.to_owned());
@@ -138,7 +126,7 @@ fn signature(value: &str) -> Result<Parsed> {
         .filter(|value| value.len() <= usize::from(u8::MAX))
         .and_then(|value| Signature::from_message_body_bytes(value.as_bytes()).ok())
         .map(Variant::Signature)
-        .ok_or_else(|| Error::invalid("Corrupt type signature"))
+        .ok_or_else(|| err(format_args!("invalid signature {}", quoted(value))))
 }
 
 fn parse_basic(name: &str, value: &str) -> Result<Parsed> {
@@ -152,7 +140,7 @@ fn parse_basic(name: &str, value: &str) -> Result<Parsed> {
             _ => {
                 return Err(err(format_args!(
                     "boolean must be 'true' or 'false', got {}",
-                    repr_str(value)
+                    quoted(value)
                 )));
             }
         }),
@@ -169,7 +157,7 @@ fn parse_basic(name: &str, value: &str) -> Result<Parsed> {
 }
 
 fn unknown_type(name: &str) -> Error {
-    err(format_args!("unknown type {}", repr_str(name)))
+    err(format_args!("unknown type {}", quoted(name)))
 }
 
 fn boxed(value: Parsed) -> Parsed {
@@ -262,7 +250,7 @@ impl Serialize for Wire<'_> {
 
 fn split_type(text: &str) -> Result<(&str, &str)> {
     text.split_once(':')
-        .ok_or_else(|| err(format_args!("expected 'type:value' format, got {}", repr_str(text))))
+        .ok_or_else(|| err(format_args!("expected 'type:value' format, got {}", quoted(text))))
 }
 
 fn parse_text(text: &str) -> Result<Parsed> {
@@ -317,7 +305,7 @@ fn peel_element(text: &str) -> Result<Element<'_>> {
 }
 
 fn bad_dict_key(name: &str) -> Error {
-    err(format_args!("dict key type must be basic, got {}", repr_str(name)))
+    err(format_args!("dict key type must be basic, got {}", quoted(name)))
 }
 
 fn parse_array(rest: &str) -> Result<Parsed> {
@@ -336,7 +324,7 @@ fn parse_dict(rest: &str) -> Result<Parsed> {
     let key_signature = basic_signature(key_type).ok_or_else(|| bad_dict_key(key_type))?;
     let (value_type, values) = split_type(after_key)?;
     let value_signature = dict_value_signature(value_type).ok_or_else(|| {
-        err(format_args!("dict value type must be basic or variant, got {}", repr_str(value_type)))
+        err(format_args!("dict value type must be basic or variant, got {}", quoted(value_type)))
     })?;
     if values.is_empty() {
         return Ok(Variant::Dict(Dict::new(&key_signature, &value_signature)));
@@ -345,7 +333,7 @@ fn parse_dict(rest: &str) -> Result<Parsed> {
     if !items.len().is_multiple_of(2) {
         return Err(err(format_args!(
             "dict entries must alternate key,value separated by ',', got {}",
-            repr_str(values)
+            quoted(values)
         )));
     }
     let entries = items.as_chunks::<2>().0.iter().map(|entry| {
@@ -369,7 +357,7 @@ fn parse_variant_basic(spec: &str) -> Result<Parsed> {
     if basic_signature(name).is_none() {
         return Err(err(format_args!(
             "dict variant value must have a basic type, got {}",
-            repr_str(name)
+            quoted(name)
         )));
     }
     parse_basic(name, value).map(boxed)
@@ -377,44 +365,27 @@ fn parse_variant_basic(spec: &str) -> Result<Parsed> {
 
 // -- Typed arguments ---------------------------------------------------------
 
-/// Whether Python reads this JSON number as a `float`. Unlike `is_f64`, true for `1e999`.
+/// Whether this JSON number is written with a fraction or an exponent. Unlike `is_f64`, true for
+/// `1e999`.
 fn is_float(number: &Number) -> bool {
     number.as_str().contains(['.', 'e', 'E'])
 }
 
-/// The Python type name of a JSON value, as the error texts show it.
+/// What a JSON value is, for the error texts.
 fn type_name(value: &Value) -> &'static str {
     match value {
-        Value::Null => "NoneType",
-        Value::Bool(_) => "bool",
-        Value::Number(number) if is_float(number) => "float",
-        Value::Number(_) => "int",
-        Value::String(_) => "str",
-        Value::Array(_) => "list",
-        Value::Object(_) => "dict",
+        Value::Null => "null",
+        Value::Bool(_) => "a boolean",
+        Value::Number(number) if is_float(number) => "a floating-point number",
+        Value::Number(_) => "an integer",
+        Value::String(_) => "a string",
+        Value::Array(_) => "an array",
+        Value::Object(_) => "an object",
     }
 }
 
-/// `repr()` of the Python value a JSON value decodes to.
-fn repr_json(value: &Value) -> String {
-    match value {
-        Value::Null => "None".to_owned(),
-        Value::Bool(true) => "True".to_owned(),
-        Value::Bool(false) => "False".to_owned(),
-        Value::Number(number) => number.to_string(),
-        Value::String(text) => repr_str(text),
-        Value::Array(items) => {
-            format!("[{}]", items.iter().map(repr_json).collect::<Vec<_>>().join(", "))
-        }
-        Value::Object(map) => {
-            let entries = map.iter().map(|(k, v)| format!("{}: {}", repr_str(k), repr_json(v)));
-            format!("{{{}}}", entries.collect::<Vec<_>>().join(", "))
-        }
-    }
-}
-
-fn repr_option(value: Option<&str>) -> String {
-    value.map_or_else(|| "None".to_owned(), repr_str)
+fn quoted_or_none(value: Option<&str>) -> String {
+    value.map_or_else(|| "none".to_owned(), quoted)
 }
 
 fn coerce_basic(name: &str, value: &Value) -> Result<Parsed> {
@@ -424,22 +395,22 @@ fn coerce_basic(name: &str, value: &Value) -> Result<Parsed> {
     match name {
         "string" | "objpath" | "signature" => match value {
             Value::String(text) => parse_basic(name, text),
-            _ => wrong("str"),
+            _ => wrong("a string"),
         },
         "boolean" => match value {
             Value::Bool(flag) => Ok(Variant::Bool(*flag)),
-            _ => wrong("bool"),
+            _ => wrong("a boolean"),
         },
         "double" => match value {
             Value::Number(number) if is_float(number) || number.as_f64().is_some() => {
                 parse_basic(name, number.as_str())
             }
-            Value::Number(_) => Err(Error::invalid("int too large to convert to float")),
-            _ => wrong("number"),
+            Value::Number(_) => Err(err("double value out of range")),
+            _ => wrong("a number"),
         },
         _ => match value {
             Value::Number(number) if !is_float(number) => parse_basic(name, number.as_str()),
-            _ if basic_signature(name).is_some() => wrong("int"),
+            _ if basic_signature(name).is_some() => wrong("an integer"),
             _ => Err(unknown_type(name)),
         },
     }
@@ -450,15 +421,15 @@ fn typed_variant_payload(value: &Value) -> Result<Parsed> {
     let (Some(name), Some(payload)) = (value.get("type"), value.get("value")) else {
         return Err(err(format_args!(
             "typed-JSON dict with value_type 'variant' needs values shaped \
-             {{\"type\": <basic>, \"value\": ...}}; got {}",
-            repr_json(value)
+             {{\"type\": <basic>, \"value\": ...}}, got {}",
+            type_name(value)
         )));
     };
     match name.as_str() {
         Some(name) if basic_signature(name).is_some() => coerce_basic(name, payload).map(boxed),
         _ => Err(err(format_args!(
             "typed-JSON variant payload type must be basic, got {}",
-            repr_json(name)
+            name.as_str().map_or_else(|| type_name(name).to_owned(), quoted)
         ))),
     }
 }
@@ -472,7 +443,7 @@ fn required_basic<'t>(
     name.and_then(|name| Some((name, basic_signature(name)?))).ok_or_else(|| {
         err(format_args!(
             "typed-JSON {kind} requires '{field}' = a basic type name; got {}",
-            repr_option(name)
+            quoted_or_none(name)
         ))
     })
 }
@@ -493,7 +464,7 @@ fn parse_typed(arg: &TypedArg) -> Result<Parsed> {
         .collect();
         return Err(err(format_args!(
             "typed-JSON arg must have 'type' and 'value' keys; got keys {}",
-            repr_list(&keys)
+            quoted_list(&keys)
         )));
     }
     match name.as_str() {
@@ -502,7 +473,7 @@ fn parse_typed(arg: &TypedArg) -> Result<Parsed> {
                 required_basic("array", "element_type", element_type.as_deref())?;
             let Value::Array(items) = value else {
                 return Err(err(format_args!(
-                    "typed-JSON array 'value' must be a list, got {}",
+                    "typed-JSON array 'value' must be an array, got {}",
                     type_name(value)
                 )));
             };
@@ -518,12 +489,12 @@ fn parse_typed(arg: &TypedArg) -> Result<Parsed> {
                 return Err(err(format_args!(
                     "typed-JSON dict requires 'value_type' = a basic type name or 'variant'; \
                      got {}",
-                    repr_option(value_name)
+                    quoted_or_none(value_name)
                 )));
             };
             let Value::Object(map) = value else {
                 return Err(err(format_args!(
-                    "typed-JSON dict 'value' must be a dict, got {}",
+                    "typed-JSON dict 'value' must be an object, got {}",
                     type_name(value)
                 )));
             };
@@ -543,11 +514,11 @@ fn parse_typed(arg: &TypedArg) -> Result<Parsed> {
             coerce_basic(name, value).map(boxed)
         }
         name if basic_signature(name).is_some() => coerce_basic(name, value),
-        name => Err(err(format_args!("unknown typed-JSON type {}", repr_str(name)))),
+        name => Err(err(format_args!("unknown typed-JSON type {}", quoted(name)))),
     }
 }
 
-/// Check an object path, with dbus-python's error texts.
+/// Check an object path. The error says which rule it breaks.
 pub fn validate_object_path(path: &str) -> Result<(), String> {
     let fail = |why: &str| Err(format!("Invalid object path '{path}': {why}"));
     let Some(rest) = path.strip_prefix('/') else {
@@ -623,7 +594,7 @@ mod tests {
             ("int64:-9223372036854775808", Variant::I64(i64::MIN)),
             ("uint64:18446744073709551615", Variant::U64(u64::MAX)),
             ("byte:255", Variant::U8(255)),
-            ("double: 1_000.5 ", Variant::F64(1000.5)),
+            ("double: 1000.5 ", Variant::F64(1000.5)),
             ("boolean:TRUE", Variant::Bool(true)),
             ("boolean:False", Variant::Bool(false)),
             ("objpath:/org/kde/KWin", object_path("/org/kde/KWin").unwrap()),
@@ -703,44 +674,44 @@ mod tests {
     #[test]
     fn text_errors() {
         for (arg, expected) in [
-            ("hello", "expected 'type:value' format, got 'hello'"),
-            ("foo:1", "unknown type 'foo'"),
-            ("array:foo:1", "unknown type 'foo'"),
-            ("int32:12x3", "invalid int32 value '12x3'"),
-            ("int32:0b11", "invalid int32 value '0b11'"),
-            ("int32:010", "invalid int32 value '010'"),
-            ("int32:1_000", "invalid int32 value '1_000'"),
-            ("int32: 1", "invalid int32 value ' 1'"),
-            ("int32:", "invalid int32 value ''"),
+            ("hello", "expected 'type:value' format, got \"hello\""),
+            ("foo:1", "unknown type \"foo\""),
+            ("array:foo:1", "unknown type \"foo\""),
+            ("int32:12x3", "invalid int32 value \"12x3\""),
+            ("int32:0b11", "invalid int32 value \"0b11\""),
+            ("int32:010", "invalid int32 value \"010\""),
+            ("int32:1_000", "invalid int32 value \"1_000\""),
+            ("int32: 1", "invalid int32 value \" 1\""),
+            ("int32:", "invalid int32 value \"\""),
             ("int32:2147483648", "int32 value 2147483648 out of range [-2147483648, 2147483647]"),
-            ("int32:1.5", "invalid int32 value '1.5'"),
-            ("int64:abc", "invalid int64 value 'abc'"),
+            ("int32:1.5", "invalid int32 value \"1.5\""),
+            ("int64:abc", "invalid int64 value \"abc\""),
             ("byte:256", "byte value 256 out of range [0, 255]"),
             ("int16:70000", "int16 value 70000 out of range [-32768, 32767]"),
             ("uint32:-1", "uint32 value -1 out of range [0, 4294967295]"),
-            ("double:1__0", "invalid double value '1__0'"),
-            ("double:abc", "invalid double value 'abc'"),
-            ("boolean:1", "boolean must be 'true' or 'false', got '1'"),
-            ("objpath:a", "objpath must start with '/', got 'a'"),
+            ("double:1__0", "invalid double value \"1__0\""),
+            ("double:abc", "invalid double value \"abc\""),
+            ("boolean:1", "boolean must be 'true' or 'false', got \"1\""),
+            ("objpath:a", "objpath must start with '/', got \"a\""),
             (
                 "dict:string:string:a,b,c",
-                "dict entries must alternate key,value separated by ',', got 'a,b,c'",
+                "dict entries must alternate key,value separated by ',', got \"a,b,c\"",
             ),
             (
                 "dict:string:string:keyonly",
-                "dict entries must alternate key,value separated by ',', got 'keyonly'",
+                "dict entries must alternate key,value separated by ',', got \"keyonly\"",
             ),
             // The key:value pair form is not dbus-send syntax.
             (
                 "dict:string:string:k1:v1",
-                "dict entries must alternate key,value separated by ',', got 'k1:v1'",
+                "dict entries must alternate key,value separated by ',', got \"k1:v1\"",
             ),
-            ("dict:array:string:a", "dict key type must be basic, got 'array'"),
-            ("array:dict:array:string:x:y", "dict key type must be basic, got 'array:string'"),
-            ("dict:string:array:x", "dict value type must be basic or variant, got 'array'"),
+            ("dict:array:string:a", "dict key type must be basic, got \"array\""),
+            ("array:dict:array:string:x:y", "dict key type must be basic, got \"array:string\""),
+            ("dict:string:array:x", "dict value type must be basic or variant, got \"array\""),
             (
                 "dict:string:variant:a,array:string",
-                "dict variant value must have a basic type, got 'array'",
+                "dict variant value must have a basic type, got \"array\"",
             ),
         ] {
             assert_eq!(message(text(arg)), format!("dbus-send arg: {expected}"), "{arg}");
@@ -751,9 +722,11 @@ mod tests {
         );
         let long = format!("signature:{}", "s".repeat(256));
         for corrupt in ["signature:a", "signature:sa", "signature:(s", &long] {
-            assert_eq!(message(text(corrupt)), "Corrupt type signature");
+            let value = corrupt.trim_start_matches("signature:");
+            let expected = format!("dbus-send arg: invalid signature \"{value}\"");
+            assert_eq!(message(text(corrupt)), expected);
         }
-        assert_eq!(message(text("string:a\0b")), "embedded null byte");
+        assert_eq!(message(text("string:a\0b")), "dbus-send arg: a string cannot contain a NUL");
     }
 
     #[test]
@@ -801,14 +774,15 @@ mod tests {
             typed(serde_json::from_str(&arg).unwrap())
         };
         for literal in ["1.0", "1e20", "1e999"] {
-            let expected = "dbus-send arg: uint64 value must be int, got float";
+            let expected =
+                "dbus-send arg: uint64 value must be an integer, got a floating-point number";
             assert_eq!(message(number("uint64", literal)), expected);
         }
         assert_eq!(number("double", "1e999"), Ok(Variant::F64(f64::INFINITY)));
         assert_eq!(number("double", "18446744073709551616"), Ok(Variant::F64(2f64.powi(64))));
         assert_eq!(
             message(number("double", &"9".repeat(400))),
-            "int too large to convert to float"
+            "dbus-send arg: double value out of range"
         );
     }
 
@@ -859,45 +833,68 @@ mod tests {
         for (arg, expected) in [
             (
                 json!({"type": "string", "key_type": "string"}),
-                "typed-JSON arg must have 'type' and 'value' keys; got keys ['key_type', 'type']",
+                "typed-JSON arg must have 'type' and 'value' keys; got keys [\"key_type\", \"type\"]",
             ),
-            (json!({"type": "foo", "value": 1}), "unknown typed-JSON type 'foo'"),
-            (json!({"type": "string", "value": 1}), "string value must be str, got int"),
-            (json!({"type": "int32", "value": "1"}), "int32 value must be int, got str"),
-            (json!({"type": "int32", "value": true}), "int32 value must be int, got bool"),
-            (json!({"type": "int32", "value": 1.5}), "int32 value must be int, got float"),
+            (json!({"type": "foo", "value": 1}), "unknown typed-JSON type \"foo\""),
+            (
+                json!({"type": "string", "value": 1}),
+                "string value must be a string, got an integer",
+            ),
+            (
+                json!({"type": "int32", "value": "1"}),
+                "int32 value must be an integer, got a string",
+            ),
+            (
+                json!({"type": "int32", "value": true}),
+                "int32 value must be an integer, got a boolean",
+            ),
+            (
+                json!({"type": "int32", "value": 1.5}),
+                "int32 value must be an integer, got a floating-point number",
+            ),
             (json!({"type": "byte", "value": 256}), "byte value 256 out of range [0, 255]"),
-            (json!({"type": "boolean", "value": 1}), "boolean value must be bool, got int"),
-            (json!({"type": "double", "value": false}), "double value must be number, got bool"),
+            (
+                json!({"type": "boolean", "value": 1}),
+                "boolean value must be a boolean, got an integer",
+            ),
+            (
+                json!({"type": "double", "value": false}),
+                "double value must be a number, got a boolean",
+            ),
             (
                 json!({"type": "array", "value": []}),
-                "typed-JSON array requires 'element_type' = a basic type name; got None",
+                "typed-JSON array requires 'element_type' = a basic type name; got none",
             ),
             (
                 json!({"type": "array", "element_type": "string", "value": "a"}),
-                "typed-JSON array 'value' must be a list, got str",
+                "typed-JSON array 'value' must be an array, got a string",
             ),
             (
                 json!({"type": "dict", "key_type": "string", "value_type": "array", "value": {}}),
                 "typed-JSON dict requires 'value_type' = a basic type name or 'variant'; \
-                 got 'array'",
+                 got \"array\"",
             ),
             (
                 json!({"type": "dict", "key_type": "string", "value_type": "string",
                        "value": []}),
-                "typed-JSON dict 'value' must be a dict, got list",
+                "typed-JSON dict 'value' must be an object, got an array",
             ),
             (
                 json!({"type": "dict", "key_type": "string", "value_type": "variant",
                        "value": {"a": {"x": [1, null, true]}}}),
                 "typed-JSON dict with value_type 'variant' needs values shaped \
-                 {\"type\": <basic>, \"value\": ...}; got {'x': [1, None, True]}",
+                 {\"type\": <basic>, \"value\": ...}, got an object",
             ),
             (
                 json!({"type": "dict", "key_type": "string", "value_type": "variant",
                        "value": {"k": 7}}),
                 "typed-JSON dict with value_type 'variant' needs values shaped \
-                 {\"type\": <basic>, \"value\": ...}; got 7",
+                 {\"type\": <basic>, \"value\": ...}, got an integer",
+            ),
+            (
+                json!({"type": "dict", "key_type": "string", "value_type": "variant",
+                       "value": {"k": {"type": "array", "value": []}}}),
+                "typed-JSON variant payload type must be basic, got \"array\"",
             ),
         ] {
             let shown = arg.to_string();

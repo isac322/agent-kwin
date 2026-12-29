@@ -1661,8 +1661,11 @@ pub mod tests {
     #[test]
     fn letters_missing_from_the_layout_are_shortcuts_only() {
         let (mut backend, fake) = setup_desktop(2);
-        assert!(refusal(backend.keyboard_type("/a")).contains("cannot type 'a' with"));
-        assert!(refusal(backend.keyboard_key("keyboard_press", "a")).contains("no key for 'a'"));
+        assert!(refusal(backend.keyboard_type("/a")).contains("cannot type \"a\" (U+0061) with"));
+        assert!(
+            refusal(backend.keyboard_key("keyboard_press", "a"))
+                .contains("no key for \"a\" (U+0061)")
+        );
         assert!(fake.take().is_empty());
         backend.keyboard_key("keyboard_press", "ctrl+a").unwrap();
         assert_eq!(fake.take()[1], Key(KEY_A, true));
@@ -2075,7 +2078,7 @@ pub mod tests {
         let (mut backend, fake) = setup();
         let waypoints = [(10, 0, 9_000_000_000_000_000)];
         let drag = backend.mouse_drag(0, 0, 20, 0, Left, &[], &waypoints, 0);
-        assert_eq!(refusal(drag), "timestamp out of range for platform time_t");
+        assert_eq!(refusal(drag), "The time to wait is too long.");
         assert_eq!(fake.take().last(), Some(&Button(BTN_LEFT, false)));
     }
 

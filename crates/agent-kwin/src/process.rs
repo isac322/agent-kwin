@@ -27,10 +27,10 @@ use rustix::process::{
 
 use crate::error::{Error, Result};
 use crate::mounts::unmount_services;
-use crate::pyfmt::{repr_list, repr_str};
 use crate::remove::remove_tree;
 use crate::session::AccessibilityClaim;
 use crate::supervisor::SERVICE_DIR_PREFIX;
+use crate::text::{quoted, quoted_list};
 
 /// Time between SIGTERM and SIGKILL for launched apps, shared across all of them.
 pub const TERM_GRACE: Duration = Duration::from_secs(3);
@@ -75,16 +75,16 @@ pub fn close_descriptors(command: &mut Command) -> &mut Command {
     unsafe { command.pre_exec(close) }
 }
 
-/// Refuse a sleep that would never end, at the limit of Python's `time.sleep` and with its words.
+/// Refuse a sleep that would never end: one of more than 292 years.
 pub fn check_sleep(duration: Duration) -> Result<()> {
     if i64::try_from(duration.as_nanos()).is_err() {
-        return Err(Error::invalid("timestamp out of range for platform time_t"));
+        return Err(Error::invalid("The time to wait is too long."));
     }
     Ok(())
 }
 
-/// The directory for temporary files: the first one in which a file can be written, in the order
-/// of Python's `tempfile.gettempdir()`. The choice stands for the life of this process.
+/// The directory for temporary files: the first of `TMPDIR`, `/tmp` and `/var/tmp` in which a
+/// file can be written. The choice stands for the life of this process.
 pub fn temp_dir() -> Result<&'static Path> {
     static CHOSEN: OnceLock<PathBuf> = OnceLock::new();
     if let Some(chosen) = CHOSEN.get() {
@@ -97,15 +97,14 @@ pub fn temp_dir() -> Result<&'static Path> {
 /// Like [`temp_dir`], but chosen anew, for files that need not be with the others: the directory
 /// of this process may have become full.
 pub fn usable_temp_dir() -> Result<PathBuf> {
-    first_usable(temp_dir_candidates(|name| env::var_os(name)))
+    first_usable(temp_dir_candidates(env::var_os("TMPDIR")))
 }
 
-fn temp_dir_candidates(variable: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
-    let configured = ["TMPDIR", "TEMP", "TMP"].into_iter().filter_map(variable);
-    let fixed = ["/tmp", "/var/tmp", "/usr/tmp", "."].map(OsString::from);
+fn temp_dir_candidates(configured: Option<OsString>) -> Vec<PathBuf> {
     configured
+        .into_iter()
         .filter(|value| !value.is_empty())
-        .chain(fixed)
+        .chain(["/tmp", "/var/tmp"].map(OsString::from))
         // Fails for a relative path below a working directory that is gone.
         .filter_map(|directory| absolute(directory).ok())
         .collect()
@@ -121,7 +120,7 @@ fn first_usable(candidates: Vec<PathBuf>) -> Result<PathBuf> {
         Some(index) => Ok(candidates.into_iter().nth(index).expect("the index is in range")),
         None => Err(Error::Runtime(format!(
             "No usable temporary directory found in {}",
-            repr_list(
+            quoted_list(
                 &candidates.iter().map(|path| path.display().to_string()).collect::<Vec<_>>()
             )
         ))),
@@ -143,8 +142,8 @@ impl Child {
     }
 }
 
-/// A program to execute the way Python's `subprocess` does. [`Command`] uses `execvp`, which gives
-/// a file that the kernel does not recognize, such as a script without `#!`, to `/bin/sh`.
+/// A program to execute as it is. [`Command`] uses `execvp`, which gives a file that the kernel
+/// does not recognize, such as a script without `#!`, to `/bin/sh`.
 pub struct Exec {
     /// Where the program may be, in the order to try.
     paths: Vec<CString>,
@@ -471,17 +470,9 @@ impl Registry {
     }
 }
 
-/// The text Python's `str(OSError)` gives, e.g. `[Errno 2] No such file or directory: 'foo'`.
+/// `error` with the path that it is about.
 pub(crate) fn os_error(error: &io::Error, path: &Path) -> Error {
-    let text = error.to_string();
-    let path = repr_str(&path.to_string_lossy());
-    Error::Runtime(match error.raw_os_error() {
-        Some(code) => {
-            let reason = text.strip_suffix(&format!(" (os error {code})")).unwrap_or(&text);
-            format!("[Errno {code}] {reason}: {path}")
-        }
-        None => format!("{text}: {path}"),
-    })
+    Error::Runtime(format!("{error}: {}", quoted(&path.to_string_lossy())))
 }
 
 /// Whether any of the process groups has a live member.
@@ -608,24 +599,20 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_program_reads_like_python() {
+    fn the_error_of_a_missing_program_names_it() {
         let error = Registry::new().spawn(&mut Command::new("agent-kwin-no-such")).unwrap_err();
-        assert_eq!(error.to_string(), "[Errno 2] No such file or directory: 'agent-kwin-no-such'");
+        let expected = r#"No such file or directory (os error 2): "agent-kwin-no-such""#;
+        assert_eq!(error.to_string(), expected);
     }
 
     #[test]
-    fn temporary_files_go_where_python_puts_them() {
-        let candidates = |set: &[(&str, &str)]| {
-            temp_dir_candidates(|name| {
-                let value = set.iter().find(|(known, _)| *known == name);
-                value.map(|(_, value)| value.into())
-            })
-        };
+    fn temporary_files_go_to_the_first_usable_directory() {
+        let candidates = |configured: Option<&str>| temp_dir_candidates(configured.map(Into::into));
         let here = env::current_dir().unwrap();
-        let fixed = ["/tmp".into(), "/var/tmp".into(), "/usr/tmp".into(), here.clone()];
-        assert_eq!(candidates(&[]), fixed);
-        let set = candidates(&[("TMP", "/c"), ("TEMP", ""), ("TMPDIR", "a")]);
-        assert_eq!(set, [&[here.join("a"), "/c".into()][..], &fixed].concat());
+        let fixed: [PathBuf; 2] = ["/tmp".into(), "/var/tmp".into()];
+        assert_eq!(candidates(None), fixed);
+        assert_eq!(candidates(Some("")), fixed);
+        assert_eq!(candidates(Some("a")), [&[here.join("a")][..], &fixed].concat());
 
         let root = tempfile::tempdir().unwrap();
         let [missing, file, good, late] =
@@ -639,7 +626,7 @@ mod tests {
         let error = first_usable(vec![missing.clone()]).unwrap_err().to_string();
         assert_eq!(
             error,
-            format!("No usable temporary directory found in ['{}']", missing.display())
+            format!("No usable temporary directory found in [\"{}\"]", missing.display())
         );
     }
 
@@ -685,7 +672,7 @@ mod tests {
     }
 
     #[test]
-    fn programs_are_found_and_refused_like_python() {
+    fn programs_are_found_in_path_and_never_given_to_a_shell() {
         let root = tempfile::tempdir().unwrap();
         // The shell writes the files: one that this process has open for writing may be inherited
         // by the child of another test, and could not be executed then.
@@ -713,12 +700,13 @@ mod tests {
         // A later directory may still have a program that runs.
         assert_eq!(run("tool", &["plain", "good"]), Ok(Some(5)));
 
-        let exec_format = |name: &str| Err(format!("[Errno 8] Exec format error: '{name}'"));
+        let exec_format = |name: &str| Err(format!("Exec format error (os error 8): \"{name}\""));
         assert_eq!(run("only", &["plain", "good"]), exec_format("only"));
         assert_eq!(run(&dir("plain/only"), &[]), exec_format(&dir("plain/only")));
-        let missing = Err("[Errno 2] No such file or directory: 'tool'".to_owned());
+        let missing = Err(r#"No such file or directory (os error 2): "tool""#.to_owned());
         assert_eq!(run("tool", &["file", "empty"]), missing);
-        assert_eq!(run("", &["good"]), Err("[Errno 13] Permission denied: ''".to_owned()));
+        let denied = Err(r#"Permission denied (os error 13): """#.to_owned());
+        assert_eq!(run("", &["good"]), denied);
     }
 
     #[test]

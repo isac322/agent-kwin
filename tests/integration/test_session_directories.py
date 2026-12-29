@@ -144,10 +144,10 @@ def test_nothing_behind_a_mount_is_deleted(outside: Path) -> None:
             wait_until((home / "ready").exists, "the app could not mount")
 
             (warning,) = server.session_stop().warnings
-            assert str(home) in warning and f"'{home}/a mount' is a mount point" in warning
+            assert str(home) in warning and f'"{home}/a mount" is a mount point' in warning
             assert not Path(info.artifacts_dir).exists()
             stderr = server.leave()
-            assert f"agent-kwin: Cannot remove {home}: '{home}/a mount' is a mount" in stderr
+            assert f'agent-kwin: Cannot remove {home}: "{home}/a mount" is a mount' in stderr
     finally:
         # The mount went with the namespace.
         shutil.rmtree(home, ignore_errors=True)

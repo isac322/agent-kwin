@@ -25,8 +25,8 @@ def test_a_usage_error_ends_the_server() -> None:
     )
     assert result.returncode == 2
     assert result.stdout == ""
-    assert result.stderr.startswith("usage: agent-kwin mcp "), result.stderr
-    assert "agent-kwin mcp: error: " in result.stderr
+    assert result.stderr.startswith("error: "), result.stderr
+    assert "\n\nusage: agent-kwin mcp " in result.stderr
 
 
 @pytest.mark.qa("QA-MCP-021")
