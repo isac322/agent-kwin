@@ -3,8 +3,10 @@
 //! The released versions of the CHANGELOG and the finished milestones of the ROADMAP are history.
 //! Error texts are not checked, because the answer to a removed name repeats it.
 
+use std::fs;
 use std::path::Path;
-use std::{fs, iter};
+
+use serde_json::Value;
 
 use crate::migration;
 use crate::program::{Server, name, printed, read, repository};
@@ -47,7 +49,8 @@ fn current_lines<'a>(document: &str, text: &'a str) -> impl Iterator<Item = (usi
     let (changelog, roadmap) = (document == "CHANGELOG.md", document == "ROADMAP.md");
     let mut history = false;
     (1..).zip(text.lines()).filter(move |(_, line)| {
-        let level = line.find(|c| c != '#').filter(|_| line.contains("# ")).unwrap_or(0);
+        let text = line.trim_start_matches('#');
+        let level = if text.starts_with(' ') { line.len() - text.len() } else { 0 };
         if changelog && (1..=2).contains(&level) {
             history = line.starts_with("## [") && !line.starts_with("## [Unreleased]");
         } else if roadmap && (1..=3).contains(&level) {
@@ -74,6 +77,16 @@ fn documents_in(directory: &Path, found: &mut Vec<String>) {
     }
 }
 
+/// Every string in a JSON value.
+fn strings(value: &Value, found: &mut impl FnMut(&str)) {
+    match value {
+        Value::String(text) => found(text),
+        Value::Array(items) => items.iter().for_each(|item| strings(item, found)),
+        Value::Object(fields) => fields.values().for_each(|field| strings(field, found)),
+        _ => {}
+    }
+}
+
 #[test]
 fn no_text_names_a_removed_tool() {
     let mut server = Server::start(&["--default-live-session"]);
@@ -85,19 +98,20 @@ fn no_text_names_a_removed_tool() {
     DIRECTORIES.iter().for_each(|directory| documents_in(Path::new(directory), &mut documents));
     assert!(documents.iter().any(|path| path.ends_with("kwin-desktop-automation/SKILL.md")));
 
-    let texts =
-        iter::once(("instructions".into(), server.initialized["instructions"].to_string()))
-            .chain(tools.iter().map(|tool| (name(tool).to_owned(), format!("{tool:#}"))))
-            .chain([&["--help"][..], &["mcp", "--help"], &["repl", "--help"]].map(|arguments| {
-                (format!("agent-kwin {}", arguments.join(" ")), printed(arguments))
-            }))
-            .chain(documents.into_iter().map(|path| {
-                let text = read(&path);
-                (path, text)
-            }));
+    let mut texts = Vec::new();
+    for tool in &tools {
+        strings(tool, &mut |text| texts.push((name(tool).to_owned(), text.to_owned())));
+    }
+    strings(&server.initialized["instructions"], &mut |text| {
+        texts.push(("instructions".to_owned(), text.to_owned()));
+    });
+    for arguments in [&["--help"][..], &["mcp", "--help"], &["repl", "--help"]] {
+        texts.push((format!("agent-kwin {}", arguments.join(" ")), printed(arguments)));
+    }
+    texts.extend(documents.into_iter().map(|path| (path.clone(), read(&path))));
     let mut found = Vec::new();
-    for (source, text) in texts {
-        for (number, line) in current_lines(&source, &text) {
+    for (source, text) in &texts {
+        for (number, line) in current_lines(source, text) {
             found.extend(stale(line, &removed).map(|name| format!("{source}:{number}: {name}")));
         }
     }

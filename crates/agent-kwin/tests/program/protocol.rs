@@ -118,7 +118,8 @@ fn the_server_has_a_name_a_version_and_an_icon() {
     let tools = server.tools();
     let sized: Vec<&str> = tools
         .iter()
-        .filter(|tool| tool["_meta"]["anthropic/maxResultSizeChars"].as_u64() > Some(0))
+        .filter(|tool| !tool["_meta"]["anthropic/maxResultSizeChars"].is_null())
+        .inspect(|tool| assert!(tool["_meta"]["anthropic/maxResultSizeChars"].as_u64() > Some(0)))
         .map(name)
         .collect();
     assert_eq!(sized, ["app_log", "element_query"]);

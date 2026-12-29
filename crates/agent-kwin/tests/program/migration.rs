@@ -19,7 +19,7 @@ fn tables() -> (String, String) {
     (tools.to_owned(), parameters.to_owned())
 }
 
-/// The cells of every row, without the code marks of the first one, which is a name.
+/// The cells of every row that starts with a name.
 fn rows(table: &str) -> Vec<Vec<&str>> {
     let lines = table.lines().filter_map(|line| line.strip_prefix("| ")?.strip_suffix(" |"));
     lines.filter(|line| line.starts_with('`')).map(|line| line.split(" | ").collect()).collect()
@@ -30,26 +30,23 @@ fn code(cell: &str) -> impl Iterator<Item = &str> {
     cell.split('`').skip(1).step_by(2)
 }
 
-/// Every tool of 0.12 with the tool of 1.0 that does the same.
-pub fn tools() -> Vec<(String, String)> {
-    let (tools, _) = tables();
-    let rows = rows(&tools).into_iter().map(|cells| {
-        let call = code(cells[1]).next().unwrap();
-        (code(cells[0]).next().unwrap().to_owned(), call.split('(').next().unwrap().to_owned())
-    });
-    rows.collect()
+fn first_code(cell: &str) -> String {
+    code(cell).next().unwrap().to_owned()
 }
 
-/// Every parameter that 1.0 replaced: the tool of 0.12, the parameter, and the first word of the
-/// replacement.
+/// Every tool of 0.12 with the call of 1.0 that does the same.
+pub fn tools() -> Vec<(String, String)> {
+    let (tools, _) = tables();
+    rows(&tools).iter().map(|cells| (first_code(cells[0]), first_code(cells[1]))).collect()
+}
+
+/// Every parameter that 1.0 replaced: the tool of 0.12, the parameter and the replacement.
 pub fn parameters() -> Vec<(String, String, String)> {
     let (_, parameters) = tables();
     let mut all = Vec::new();
     for cells in rows(&parameters) {
-        let tool = code(cells[0]).next().unwrap();
-        let replacement = code(cells[2]).next().unwrap();
-        let word = replacement.split(['=', '(']).next().unwrap();
-        all.extend(code(cells[1]).map(|old| (tool.to_owned(), old.to_owned(), word.to_owned())));
+        let (tool, replacement) = (first_code(cells[0]), first_code(cells[2]));
+        all.extend(code(cells[1]).map(|old| (tool.clone(), old.to_owned(), replacement.clone())));
     }
     all
 }

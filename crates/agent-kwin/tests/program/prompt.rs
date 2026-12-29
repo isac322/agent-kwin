@@ -4,17 +4,17 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::PermissionsExt;
-use std::process::{Child, Stdio};
+use std::process::Stdio;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use rustix::event::{PollFd, PollFlags, Timespec, poll};
+use rustix::event::{PollFd, PollFlags, poll};
 use rustix::fs::{Mode, OFlags, open};
 use rustix::process::{Pid, Signal, kill_process};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::tcgetattr;
 
-use crate::program::{agent_kwin, listing, name, output};
+use crate::program::{Process, agent_kwin, listing, name, output, start};
 
 /// The replies and the errors of a prompt that reads `lines` from a pipe.
 fn repl(lines: &[&str]) -> (String, String) {
@@ -29,6 +29,7 @@ fn a_mistake_prints_one_error_and_the_next_command_runs() {
         "keyboard_type text='unterminated",
         "screen_capture max_edge=abc",
         "clipboard_write nope=1",
+        "keyboard_type text=héllo€!",
         r#"pointer_click target='{"x":"a","y":1}' count=4"#,
         "session_info",
     ]);
@@ -39,6 +40,8 @@ fn a_mistake_prints_one_error_and_the_next_command_runs() {
          Error: Invalid command: a quote is not closed\n\
          Error: Invalid value for max_edge: expected an integer, got 'abc'\n\
          Error: Unknown argument \"nope\" for clipboard_write.\nValid arguments: text.\n\
+         Error: keyboard_type cannot type \"é\" (U+00E9), \"€\" (U+20AC).\n\
+         Retry with method=\"unicode\".\n\
          Error: Invalid arguments for pointer_click: target.x must be an integer; \
          count must be at most 3\n"
     );
@@ -83,7 +86,7 @@ fn a_mistyped_boolean_starts_nothing() {
 
 #[test]
 fn the_commands_are_the_tools() {
-    let (text, _) = repl(&["help", "launch_app", "nosuchtool", "quit", "nosuchtool"]);
+    let (text, _) = repl(&["help", "launch_app command=kcalc", "nosuchtool", "quit", "nosuchtool"]);
     let [title, commands, rest] = text.split("\n\n").collect::<Vec<_>>()[..] else {
         panic!("{text}")
     };
@@ -124,6 +127,7 @@ fn the_help_of_a_tool_types_every_argument() {
         for argument in schema["properties"].as_object().unwrap().keys() {
             let (documented, r#type) = arguments.next().unwrap_or_else(|| panic!("{text}"));
             assert_eq!(documented, argument, "{text}");
+            assert!(!r#type.starts_with(' '), "{argument} has no type: {text}");
             let must = required.contains(&argument.as_str().into());
             assert_eq!(r#type.ends_with(" (required)"), must, "{argument}: {text}");
             assert!(must || r#type.ends_with(" (optional)") || r#type.contains(" = "), "{text}");
@@ -133,10 +137,10 @@ fn the_help_of_a_tool_types_every_argument() {
 }
 
 /// The exit code of a process that ends by itself.
-fn exit_code(process: &mut Child) -> Option<i32> {
+fn exit_code(process: &mut Process) -> Option<i32> {
     let start = Instant::now();
     loop {
-        if let Some(status) = process.try_wait().unwrap() {
+        if let Some(status) = process.child.try_wait().unwrap() {
             return status.code();
         }
         assert!(start.elapsed() < Duration::from_secs(10), "it still runs");
@@ -148,15 +152,15 @@ fn exit_code(process: &mut Child) -> Option<i32> {
 fn a_shutdown_signal_ends_the_prompt() {
     for signal in [Signal::TERM, Signal::HUP, Signal::INT] {
         let mut command = agent_kwin(&["repl"]);
-        let mut process = command.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-        let mut stdin = process.stdin.take().unwrap();
-        let mut stdout = BufReader::new(process.stdout.take().unwrap());
+        let mut process = start(command.stdin(Stdio::piped()).stdout(Stdio::piped()));
+        let mut stdin = process.child.stdin.take().unwrap();
+        let mut stdout = BufReader::new(process.child.stdout.take().unwrap());
         stdin.write_all(b"session_info\n").unwrap();
         // The answer proves that the signal handlers are installed.
         let mut text = String::new();
         stdout.read_line(&mut text).unwrap();
         assert_eq!(text, "No session running.\n");
-        kill_process(Pid::from_child(&process), signal).unwrap();
+        kill_process(Pid::from_child(&process.child), signal).unwrap();
         assert_eq!(exit_code(&mut process), Some(0), "{signal:?}");
         stdout.read_to_string(&mut text).unwrap();
         assert!(text.contains("Interrupted."), "{signal:?}: {text}");
@@ -165,7 +169,7 @@ fn a_shutdown_signal_ends_the_prompt() {
 
 /// `agent-kwin repl` on a terminal of its own.
 struct Terminal {
-    process: Child,
+    process: Process,
     keyboard: File,
     line: File,
     /// The settings of the terminal before the start.
@@ -185,7 +189,7 @@ impl Terminal {
         let mut command = agent_kwin(&["repl"]);
         command.args(flags).envs(term.map(|term| ("TERM", term)));
         let end = || Stdio::from(line.try_clone().unwrap());
-        let process = command.stdin(end()).stdout(end()).stderr(end()).spawn().unwrap();
+        let process = start(command.stdin(end()).stdout(end()).stderr(end()));
         let (unread, greeting) = (Vec::new(), String::new());
         let mut terminal = Self { process, keyboard: main.into(), line, mode, unread, greeting };
         terminal.greeting = terminal.read_until("> ");
@@ -198,16 +202,16 @@ impl Terminal {
 
     /// The output up to and including `text`. What follows stays for the next call.
     fn read_until(&mut self, text: &str) -> String {
+        let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             let found = self.unread.windows(text.len()).position(|part| part == text.as_bytes());
             if let Some(at) = found {
                 let shown = self.unread.drain(..at + text.len()).collect();
                 return String::from_utf8(shown).unwrap();
             }
-            let timeout = Timespec { tv_sec: 10, tv_nsec: 0 };
-            let ready =
-                poll(&mut [PollFd::new(&self.keyboard, PollFlags::IN)], Some(&timeout)).unwrap();
-            assert_ne!(ready, 0, "no {text:?} in {:?}", String::from_utf8_lossy(&self.unread));
+            let left = deadline.saturating_duration_since(Instant::now()).try_into().unwrap();
+            let ready = poll(&mut [PollFd::new(&self.keyboard, PollFlags::IN)], Some(&left));
+            assert_ne!(ready, Ok(0), "no {text:?} in {:?}", String::from_utf8_lossy(&self.unread));
             let mut buffer = [0; 4096];
             let read = self.keyboard.read(&mut buffer).unwrap();
             self.unread.extend(&buffer[..read]);
@@ -217,8 +221,8 @@ impl Terminal {
 
 impl Drop for Terminal {
     fn drop(&mut self) {
-        self.process.kill().unwrap();
-        self.process.wait().unwrap();
+        self.process.child.kill().unwrap();
+        self.process.child.wait().unwrap();
     }
 }
 
@@ -272,7 +276,7 @@ fn the_editor_leaves_the_terminal_as_it_was() {
         assert_ne!(mode(&terminal.line), terminal.mode, "the editor changes nothing");
         terminal.type_keys(keys);
         if let Some(signal) = signal {
-            kill_process(Pid::from_child(&terminal.process), signal).unwrap();
+            kill_process(Pid::from_child(&terminal.process.child), signal).unwrap();
         }
         assert_eq!(exit_code(&mut terminal.process), Some(0), "{name}");
         assert_eq!(mode(&terminal.line), terminal.mode, "{name}");

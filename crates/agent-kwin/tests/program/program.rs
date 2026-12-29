@@ -4,6 +4,11 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::thread;
+use std::time::Duration;
+
+use rustix::process::{Pid, Signal, kill_process};
 
 use serde_json::{Value, json};
 
@@ -25,16 +30,30 @@ pub fn agent_kwin(arguments: &[&str]) -> Command {
     without_desktop(env!("CARGO_BIN_EXE_agent-kwin"), arguments)
 }
 
+/// A started process. It is killed after a minute, so that a test which waits for it fails.
+pub struct Process {
+    pub child: Child,
+    _ended: Sender<()>,
+}
+
+pub fn start(command: &mut Command) -> Process {
+    let child = command.spawn().unwrap();
+    let pid = Pid::from_child(&child);
+    let (_ended, ended) = channel();
+    thread::spawn(move || {
+        if ended.recv_timeout(Duration::from_secs(60)) == Err(RecvTimeoutError::Timeout) {
+            let _ = kill_process(pid, Signal::KILL);
+        }
+    });
+    Process { child, _ended }
+}
+
 /// Run `command` to its end with `input` on its standard input.
 pub fn run(command: &mut Command, input: impl AsRef<[u8]>) -> Output {
-    let mut process = command
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    process.stdin.take().unwrap().write_all(input.as_ref()).unwrap();
-    process.wait_with_output().unwrap()
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let Process { mut child, _ended } = start(command);
+    child.stdin.take().unwrap().write_all(input.as_ref()).unwrap();
+    child.wait_with_output().unwrap()
 }
 
 /// The standard output and the standard error of a `command` that succeeds.
@@ -51,7 +70,7 @@ pub fn printed(arguments: &[&str]) -> String {
 
 /// A client of one `agent-kwin mcp`. It can ask the user, and the user cancels every question.
 pub struct Server {
-    process: Child,
+    process: Process,
     stdin: Option<ChildStdin>,
     stdout: BufReader<ChildStdout>,
     last_id: u64,
@@ -65,10 +84,10 @@ impl Server {
     }
 
     pub fn of(command: &mut Command) -> Self {
-        let command = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        let mut process = command.spawn().unwrap();
-        let stdin = process.stdin.take();
-        let stdout = BufReader::new(process.stdout.take().unwrap());
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        let mut process = start(command);
+        let stdin = process.child.stdin.take();
+        let stdout = BufReader::new(process.child.stdout.take().unwrap());
         let initialized = Value::Null;
         let mut server = Self { process, stdin, stdout, last_id: 0, initialized, questions: 0 };
         let hello = json!({
@@ -131,7 +150,7 @@ impl Drop for Server {
     fn drop(&mut self) {
         // The end of its input ends the server.
         self.stdin = None;
-        self.process.wait().unwrap();
+        self.process.child.wait().unwrap();
     }
 }
 

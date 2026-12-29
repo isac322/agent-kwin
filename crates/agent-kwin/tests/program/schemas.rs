@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
-use crate::program::{Server, listing, name, samples};
+use crate::program::{NO_SESSION, Server, listing, name, samples};
 
 /// The keywords of the published schemas. All of them have a counterpart in the dialects of
 /// function calling into which the clients translate the schemas.
@@ -65,7 +65,7 @@ fn resolve<'a>(root: &'a Value, schema: &'a Value) -> Option<&'a Value> {
 fn scalar_type(name: &Value) -> Option<fn(&Value) -> bool> {
     match name.as_str()? {
         "string" => Some(Value::is_string),
-        "integer" => Some(|value| value.is_i64() || value.is_u64()),
+        "integer" => Some(|value| value.as_f64().is_some_and(|number| number.fract() == 0.0)),
         "number" => Some(Value::is_number),
         "boolean" => Some(Value::is_boolean),
         _ => None,
@@ -106,7 +106,7 @@ fn accepts(root: &Value, schema: &Value, value: &Value) -> bool {
         "additionalProperties" => value.as_object().is_none_or(|fields| {
             let mut others =
                 fields.iter().filter(|(key, _)| schema["properties"].get(key).is_none());
-            others.all(|(_, field)| rule.is_object() && accepts(root, rule, field))
+            others.all(|(_, field)| rule.as_bool().unwrap_or_else(|| accepts(root, rule, field)))
         }),
         _ => panic!("unknown keyword: {keyword}"),
     })
@@ -200,6 +200,9 @@ fn the_server_accepts_what_the_schemas_accept() {
         for sample in samples["valid"][tool].as_array().unwrap() {
             assert!(accepts(schema, schema, sample), "{tool} {sample}");
             assert_eq!(refusal(&mut server, tool, sample), None, "{tool} {sample}");
+            if !tool.starts_with("session_") {
+                assert_eq!(server.error(tool, sample), NO_SESSION, "{tool} {sample}");
+            }
             for (mutated, may_be_lax) in mutations(sample, schema) {
                 checked += 1;
                 let refusal = refusal(&mut server, tool, &mutated);

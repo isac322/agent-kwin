@@ -1,26 +1,33 @@
 //! Calls that the server refuses before it looks for a session, and how it explains them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 
 use crate::migration;
 use crate::program::{Server, name, samples};
 
+fn words(text: &str) -> BTreeSet<&str> {
+    text.split(|c: char| !c.is_alphanumeric() && c != '_').filter(|word| !word.is_empty()).collect()
+}
+
+/// The answers may leave out arguments that the tables of the CHANGELOG list, but not differ.
 #[test]
 fn a_removed_tool_names_its_replacement() {
     let mut server = Server::start(&[]);
     let tools = server.tools();
     let mut removed = 0;
-    for (old, new) in migration::tools() {
+    for (old, call) in migration::tools() {
         if tools.iter().any(|tool| tool["name"] == *old) {
             continue;
         }
         removed += 1;
         // The name counts before the arguments of the old tool.
         let text = server.error(&old, &json!({"x": 1}));
-        let start = format!("Unknown tool: {old}. Removed in kwin-mcp 1.0; use {new}(");
-        assert!(text.starts_with(&start) && text.ends_with(").") && !text.contains('\n'), "{text}");
+        let start = format!("Unknown tool: {old}. Removed in kwin-mcp 1.0; use ");
+        let answer = text.strip_prefix(&start).and_then(|rest| rest.strip_suffix(").")).unwrap();
+        assert_eq!(answer.split('(').next(), call.split('(').next(), "{text}");
+        assert!(words(answer).is_subset(&words(&call)) && !answer.contains('\n'), "{text}: {call}");
     }
     assert_eq!(removed, 28);
     assert_eq!(server.error("no_such_tool", &json!({})), "Unknown tool: no_such_tool");
@@ -33,8 +40,8 @@ fn a_removed_argument_names_its_replacement() {
     let successors: BTreeMap<_, _> = migration::tools().into_iter().collect();
     let mut removed = 0;
     for (tool, argument, replacement) in migration::parameters() {
-        let tool = &successors[&tool];
-        let schema = &tools.iter().find(|entry| entry["name"] == **tool).unwrap()["inputSchema"];
+        let tool = successors[&tool].split('(').next().unwrap();
+        let schema = &tools.iter().find(|entry| entry["name"] == *tool).unwrap()["inputSchema"];
         if schema["properties"].get(&argument).is_some() {
             continue; // Only its type or its default changed.
         }
@@ -43,7 +50,7 @@ fn a_removed_argument_names_its_replacement() {
         let text = server.error(tool, &json!({&argument: 1}));
         let (error, remedy) = text.split_once('\n').unwrap();
         assert_eq!(error, format!("Unknown argument \"{argument}\" for {tool}."));
-        assert!(remedy.contains(&replacement) && remedy.ends_with(" instead."), "{text}");
+        assert!(words(&replacement).is_subset(&words(remedy)), "{text}: {replacement}");
     }
     assert!(removed > 60, "{removed}");
 }
@@ -93,9 +100,8 @@ fn a_wrong_argument_is_named() {
     assert!(wrong.len() > 60, "{}", wrong.len());
     for (tool, arguments, field) in &wrong {
         let text = server.error(tool, arguments);
-        let mut words = text.split(|c: char| !c.is_alphanumeric() && c != '_');
         assert!(text.contains("Invalid arguments"), "{tool} {arguments}: {text}");
-        assert!(words.any(|word| word == *field), "{tool} {arguments}: {text}");
+        assert!(words(&text).contains(field), "{tool} {arguments}: {text}");
     }
     // None of them started a session.
     assert_eq!(server.call("session_info", &json!({})), (false, "No session running.".into()));

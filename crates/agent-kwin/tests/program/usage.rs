@@ -19,16 +19,18 @@ fn the_usage_lists_every_flag() {
         usage.trim_end().ends_with("Documentation: https://github.com/isac322/agent-kwin#readme")
     );
     let (first, rest) = usage.split_once("\n\n").unwrap();
-    for flag in [
+    let flags = [
         "--default-live-session",
         "--screenshot-images",
         "--screenshot-max-edge N",
         "--live-consent {elicit,refuse}",
-    ] {
-        let name = flag.split(' ').next().unwrap();
-        assert!(first.contains(name) && rest.contains(flag), "{flag}");
+    ];
+    let words = first.split(|c: char| !c.is_ascii_lowercase() && c != '-');
+    let names = flags.iter().map(|flag| flag.split(' ').next().unwrap());
+    assert!(words.filter(|word| word.starts_with("--")).eq(names), "{first}");
+    for flag in flags {
+        assert!(rest.contains(&format!("  {flag}")), "{flag}");
     }
-    assert_eq!(first.matches("--").count(), 4, "{first}");
     assert!(rest.contains("-h, --help"), "{rest}");
 }
 

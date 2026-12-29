@@ -182,6 +182,7 @@ crates/agent-kwin/               # The program: MCP server, one-shot commands, R
         +-- xdisplay.rs          # X display of a virtual session: number, sockets and key
         +-- dbus_call.rs         # The dbus_call tool (over dbus_args.rs)
         # Smaller modules omitted here: D-Bus client, Wayland globals, progress, text formatting
+  +-- tests/program/             # The program without a desktop, from outside
 docker/
   +-- e2e.Dockerfile             # Test images of all distributions, and the wheels
   +-- e2e-environment.py         # Prints what an image contains, for environment.json
@@ -196,7 +197,7 @@ scripts/
 tests/
   +-- conftest.py                # Session fixtures, strict skips, sharing tests among containers
   +-- qa_trace.toml              # QA items and the tests that check them
-  +-- unit/                      # The published schemas of all 29 tools, repository tooling, docs
+  +-- unit/                      # The documents, the scripts and the test tools
   +-- integration/               # The program against scripted peers and the KWin of one distribution
   +-- e2e/                       # What depends on the distribution
   +-- support/                   # Oracles, probe applications, fakes, and

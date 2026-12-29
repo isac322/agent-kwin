@@ -179,12 +179,14 @@ class McpTestClient:
         if not self._schemas:
             listing = await self._client.list_tools()
             assert listing.next_cursor is None, listing.next_cursor
+            for tool in listing.tools:
+                for schema in (tool.input_schema, tool.output_schema):
+                    validators.validator_for(schema).check_schema(schema)
             self._schemas = {tool.name: tool.output_schema for tool in listing.tools}
         schema = self._schemas[name]
         assert schema is not None, f"{name} publishes no outputSchema"
-        validator_cls = validators.validator_for(schema)
-        validator_cls.check_schema(schema)
-        errors = sorted(validator_cls(schema).iter_errors(structured), key=str)
+        validator = validators.validator_for(schema)(schema)
+        errors = sorted(validator.iter_errors(structured), key=str)
         assert not errors, f"{name} structuredContent violates outputSchema: {errors[0]}"
         rendered = render_structured(name, structured)
         assert text == rendered, f"{name} text differs from render():\n{text}\n---\n{rendered}"

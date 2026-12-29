@@ -145,6 +145,7 @@ jobs:
       - run: uv build packaging/agent-kwin --out-dir sdist
       - run: uvx twine check sdist/*.tar.gz
       - run: python3 scripts/check_uvx_listing.py sdist/kwin_mcp-*.whl
+      - run: uvx --from sdist/kwin_mcp-*.whl kwin-mcp-cli --help
       - uses: actions/upload-artifact@v7
         with:
           name: sdist

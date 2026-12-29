@@ -2,14 +2,13 @@
 //! `agent-kwin`.
 
 use std::fs;
-use std::io::Read;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::Stdio;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use crate::program::{Server, listing, output, without_desktop};
+use crate::program::{Server, listing, output, start, without_desktop};
 
 const KWIN_MCP: &str = env!("CARGO_BIN_EXE_kwin-mcp");
 
@@ -44,25 +43,25 @@ fn the_former_environment_names_still_work() {
             let mut command = without_desktop(KWIN_MCP, &[]);
             command.envs(former.map(|value| (format!("KWIN_MCP_{name}"), value)));
             command.envs(current.map(|value| (&new, value)));
-            let mut process = command.stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+            let process = start(command.stdin(Stdio::piped()).stdout(Stdio::null()));
 
             // The launcher replaces itself, so the process keeps its id. For a moment during that,
             // the new program is there and its environment is not.
-            let start = Instant::now();
-            let directory = format!("/proc/{}", process.id());
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let directory = format!("/proc/{}", process.child.id());
             let program = fs::canonicalize(env!("CARGO_BIN_EXE_agent-kwin")).unwrap();
-            let mut environment = String::new();
-            while fs::read_link(format!("{directory}/exe")).unwrap() != program
-                || environment.is_empty()
-            {
-                assert!(start.elapsed() < Duration::from_secs(10), "it did not start agent-kwin");
+            let environment = loop {
+                if fs::read_link(format!("{directory}/exe")).unwrap() == program {
+                    let environment = fs::read_to_string(format!("{directory}/environ")).unwrap();
+                    if !environment.is_empty() {
+                        break environment;
+                    }
+                }
+                assert!(Instant::now() < deadline, "it did not start agent-kwin");
                 sleep(Duration::from_millis(5));
-                environment.clear();
-                let mut file = fs::File::open(format!("{directory}/environ")).unwrap();
-                file.read_to_string(&mut environment).unwrap();
-            }
-            drop(process.stdin.take());
-            assert!(process.wait().unwrap().success());
+            };
+            // This closes its input, which ends it.
+            assert!(process.child.wait_with_output().unwrap().status.success());
 
             let mut entries = environment.split('\0').filter_map(|entry| entry.split_once('='));
             let received = entries.find(|(name, _)| *name == new).map(|(_, value)| value);

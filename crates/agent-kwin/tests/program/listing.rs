@@ -23,7 +23,8 @@ fn the_listing_equals_the_snapshot() {
     let tools = server.tools();
     // Always the same, so nothing has to announce a change of it.
     assert_eq!(server.tools(), tools);
-    assert_ne!(server.initialized["capabilities"]["tools"]["listChanged"], true);
+    let capability = &server.initialized["capabilities"]["tools"];
+    assert!(capability.is_object() && capability["listChanged"] != true, "{capability}");
 
     let mut current = Vec::new();
     let formatter = PrettyFormatter::with_indent(b" ");
@@ -69,7 +70,8 @@ fn only_the_live_flag_changes_what_a_model_reads() {
     );
 
     for flags in [
-        &["--screenshot-images"][..],
+        &[][..],
+        &["--screenshot-images"],
         &["--live-consent=refuse"],
         &["--screenshot-max-edge", "640"],
         &["--screenshot-images", "--live-consent=refuse"],
@@ -147,8 +149,9 @@ fn a_description_names_null_only_where_the_schema_allows_it() {
         match schema {
             Value::Object(fields) => {
                 let words = schema["description"].as_str().unwrap_or_default();
-                let names_null =
-                    words.split(|c: char| !c.is_alphanumeric()).any(|word| word == "null");
+                let names_null = words
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|word| word.eq_ignore_ascii_case("null"));
                 let arms = schema["anyOf"].as_array();
                 let allows_null = schema["type"] == "null"
                     || arms.is_some_and(|arms| arms.contains(&json!({"type": "null"})));
