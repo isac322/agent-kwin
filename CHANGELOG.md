@@ -7,7 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-The texts of results and errors no longer imitate the Python program that kwin-mcp was until 0.12. Structured output has the same fields; `echo` and `warnings` in it are texts too, so their wording changes as well.
+The texts of results and errors no longer imitate the Python program that kwin-mcp was until 0.12. Structured output keeps its fields; `echo` and `warnings` in it are texts too, so their wording changes as well.
+
+### Added
+
+- A session whose KWin crashed or exited says so. The call that notices it adds, for example, `The session ended: KWin died (signal: 11 (SIGSEGV)).` to its error, and every later call says the same instead of `No session running.` until `session_stop` or the next `session_start`. This also applies to the one-shot commands. `session_info` has the new field `ended`. ([#240](https://github.com/isac322/agent-kwin/issues/240))
+- `session_start` warns when KWin runs without a renderer, in which case a capture would crash it.
 
 ### Changed
 
@@ -26,6 +31,10 @@ The texts of results and errors no longer imitate the Python program that kwin-m
 
 - Number spellings that only Python has: `1_000` as an integer or a `double` of `dbus_call`, and `"7.0"` as the text of an integer argument.
 - In the REPL, the spelling `from_` for the argument `from`, and the command `EOF`. The end of input still ends the REPL.
+
+### Fixed
+
+- Virtual sessions with KWin 6.8 or later work without a GPU and without `/dev/udmabuf`, for example in a container. KWin ran without a renderer there: `screen_capture` and a `touch_swipe` with three or more fingers crashed it, and GTK windows never got the size that `window_place` asked for. Now KWin renders with Mesa's software renderer. ([#240](https://github.com/isac322/agent-kwin/issues/240))
 
 ## [1.1.0] - 2026-12-28
 

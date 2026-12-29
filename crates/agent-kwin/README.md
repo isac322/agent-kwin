@@ -230,7 +230,7 @@ agent-kwin session list
 agent-kwin session stop --all
 ```
 
-**Socket.** The daemon listens on `$XDG_RUNTIME_DIR/agent-kwin/<NAME>.sock`, or below `/run/user/<UID>` when `XDG_RUNTIME_DIR` is not set. The directory must be accessible only to you (mode 0700), and both sides reject a peer that runs as another user. `<NAME>.log` next to the socket holds the daemon's error output while it runs.
+**Socket.** The daemon listens on `$XDG_RUNTIME_DIR/agent-kwin/<NAME>.sock`, or below `/run/user/<UID>` when `XDG_RUNTIME_DIR` is not set. The directory must be accessible only to you (mode 0700), and both sides reject a peer that runs as another user. `<NAME>.log` next to the socket holds the daemon's error output while it runs. `<NAME>.ended` says how KWin ended if it crashed or exited; commands report that until `session stop` or the next `session start` or `session connect`.
 
 **Lifetime.** The daemon exits, and cleans up its session, when:
 

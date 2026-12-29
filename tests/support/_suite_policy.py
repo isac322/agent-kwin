@@ -19,7 +19,7 @@ REQUIRE_ENV: Final = "AGENT_KWIN_TEST_REQUIRE"
 
 # A container without /dev/fuse and SYS_ADMIN; CI requires the "fuse" capability.
 HOST_FUSE_SKIP_PREFIX: Final = "the container cannot mount FUSE filesystems"
-# KWin renders a virtual session without a GPU from 6.8 on, and then needs /dev/udmabuf.
+# KWin renders a virtual session without a GPU from 6.8 on.
 CAPTURE_SKIP_PREFIX: Final = "known KWin limit: no screen capture of a virtual session"
 # From 6.8 on, KWin has X11 windows as outputs only on an X server with DRI3, which Xvfb lacks.
 NESTED_X11_SKIP_PREFIX: Final = "known KWin limit: no X11 windowed outputs without DRI3"

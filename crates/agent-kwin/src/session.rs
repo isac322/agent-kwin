@@ -29,7 +29,7 @@ use crate::models::{AppEntry, AppLogResult, HomeMode, KeptPaths, Retention, Sess
 use crate::process::{self, Child, Exec, KILL_GRACE, Registry, TERM_GRACE};
 use crate::progress;
 use crate::sound;
-use crate::supervisor::{DATA_DIR, Options, RUNTIME_DIR_VARIABLE, SERVICE_DIR_PREFIX};
+use crate::supervisor::{DATA_DIR, DEATH_FILE, Options, RUNTIME_DIR_VARIABLE, SERVICE_DIR_PREFIX};
 use crate::text::quoted;
 use crate::xdisplay;
 
@@ -224,6 +224,14 @@ impl Session {
         match self {
             Self::Virtual(session) => session.is_running(),
             Self::Live(session) => !session.stopped,
+        }
+    }
+
+    /// How a virtual session ended without `stop`, as far as its supervisor tells.
+    pub fn death(&mut self) -> Option<String> {
+        match self {
+            Self::Virtual(session) => session.death(),
+            Self::Live(_) => None,
         }
     }
 
@@ -425,7 +433,9 @@ impl VirtualSession {
 
         // stderr goes to a file, not a pipe: once nobody drains a pipe, a descendant blocks on
         // it forever. The file is also the diagnostic source when startup fails.
-        let mut stderr = tempfile::tempfile_in(&host.temp_dir)?;
+        // The supervisor cuts it when it gets long, hence `append`.
+        let mut stderr =
+            tempfile::Builder::new().append(true).tempfile_in(&host.temp_dir)?.into_file();
         let vars = compositor_vars(
             env::vars_os().collect(),
             self.info.home_dir.as_deref(),
@@ -498,7 +508,17 @@ impl VirtualSession {
     }
 
     fn is_running(&mut self) -> bool {
-        self.supervisor.as_mut().is_some_and(|child| self.registry.poll(child).is_none())
+        self.supervisor.is_some() && self.death().is_none()
+    }
+
+    fn death(&mut self) -> Option<String> {
+        // Asked first: a supervisor that has exited has written the file, or never will.
+        let unsupervised = self.registry.poll(self.supervisor.as_mut()?).is_some();
+        let service_dir = self.info.service_dir.as_ref()?;
+        match fs::read_to_string(service_dir.join(DEATH_FILE)) {
+            Ok(death) => Some(death),
+            Err(_) => unsupervised.then(|| "its supervisor exited".to_owned()),
+        }
     }
 
     fn stop(&mut self) -> Stopped {
@@ -1655,6 +1675,7 @@ mod tests {
                 assert!(Instant::now() < deadline, "the supervisor did not die");
                 thread::sleep(Duration::from_millis(20));
             }
+            assert_eq!(session.death().unwrap(), "its supervisor exited");
             assert!(test_kill_process(descendant).is_ok());
 
             if exit_path {
@@ -1667,6 +1688,20 @@ mod tests {
             assert!(!process::any_group_alive(&[leader]), "exit path: {exit_path}");
             assert_only_retained_dirs_exist(&harness, Retention::default(), "killed");
         }
+    }
+
+    #[test]
+    fn a_recorded_death_ends_the_session_before_its_supervisor() {
+        let harness = Harness::new();
+        let mut session = harness.start(HomeMode::Host, Retention::default());
+        assert!(session.is_running());
+        let service_dir = session.info.service_dir.clone().unwrap();
+        fs::write(service_dir.join(DEATH_FILE), "KWin died").unwrap();
+        assert!(!session.is_running());
+        assert_eq!(session.death().as_deref(), Some("KWin died"));
+        session.stop();
+        assert_eq!(session.death(), None);
+        assert!(!service_dir.exists());
     }
 
     #[test]

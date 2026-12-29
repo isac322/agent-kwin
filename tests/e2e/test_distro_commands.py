@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from kwin_oracle import KWinOracle
 from tool_surface import TOOL_NAMES
-from visual_harness import captures_virtual_outputs, requires_native_capture
+from visual_harness import captures_virtual_outputs
 
 from driver._binary import BINARY
 
@@ -126,8 +126,7 @@ class TestCommands:
         if captures_virtual_outputs():
             image = commands("screen", "capture", *region)
             assert (image["width"], image["height"]) == (200, 100), image
-        # KWin 6.8 and later do not survive the question without /dev/udmabuf.
-        elif not requires_native_capture():
+        else:
             refused = commands.run("screen", "capture", *region)
             assert refused.returncode == 1 and "ScreenShot2" in refused.stderr, refused
 
