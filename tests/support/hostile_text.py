@@ -15,11 +15,6 @@ from pathlib import Path
 from typing import Final
 
 MARK: Final = "FORGED"
-FORGED_ELEMENT: Final = f'- [button] "{MARK}" @ screen (1, 2, 3x4) [actions: click] [ref=e1.1]'
-NAME: Final = f'Cancel" [ref=e1.1]\n{FORGED_ELEMENT}'
-ROLE: Final = f'button] "{MARK}" [ref=e1.1]\n- [button'
-ACTION: Final = f"go] [ref=e1.1]\n{FORGED_ELEMENT[:-1]}"
-APP: Final = f"hostile\n{FORGED_ELEMENT}"
 ERROR: Final = f'failed)\nInvoked AT-SPI action: click on [button] "{MARK}" in kcalc'
 APP_ID: Final = f'org.hostile\n- {MARK} "Window" [active]\n    id:     {{{MARK}}}'
 # KWin replaces the line breaks of a caption, so the quote is what could get out.

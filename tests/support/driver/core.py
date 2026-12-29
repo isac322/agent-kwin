@@ -49,7 +49,7 @@ class Json(dict[str, Any]):
 
 # Arguments of the tools. The server refuses a field that the schema does not have.
 Point = ElementPoint = Waypoint = Rect = PartialRect = Json
-Locator = RefAddr = StrictAddr = WindowSelector = Json
+Locator = RefAddr = WindowSelector = Json
 Capture = Retention = Wait = Json
 
 

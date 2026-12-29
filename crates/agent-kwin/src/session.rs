@@ -1515,7 +1515,9 @@ pub(crate) mod fake {
 /// Sessions run against a stand-in supervisor, a shell that prints the handshake and sleeps;
 /// nothing starts KWin or a D-Bus daemon. Each test has its own registry and directories.
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::os::unix::net::UnixListener;
+
     use rustix::process::{Pid, Signal, kill_process, test_kill_process};
     use tempfile::TempDir;
 
@@ -1525,19 +1527,30 @@ mod tests {
     const SOCKET_NAME: &str = "wayland-agent-kwin-unit";
     const READY: &str = "echo DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent; echo READY; ";
 
-    struct Harness {
+    pub(crate) struct Harness {
         host: Host,
+        /// Takes connections and never answers, like a compositor that is busy.
+        compositor: UnixListener,
         _root: TempDir,
     }
 
     impl Harness {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let root = tempfile::tempdir().unwrap();
             let (temp_dir, runtime_dir) = (root.path().join("tmp"), root.path().join("run"));
             fs::create_dir(&temp_dir).unwrap();
             fs::create_dir(&runtime_dir).unwrap();
             let registry = Arc::new(Registry::new());
-            Self { host: Host { registry, temp_dir, runtime_dir }, _root: root }
+            let compositor = UnixListener::bind(root.path().join("compositor")).unwrap();
+            Self { host: Host { registry, temp_dir, runtime_dir }, compositor, _root: root }
+        }
+
+        /// A virtual session whose compositor counts as running.
+        pub(crate) fn session(&self) -> Session {
+            let mut session = self.start(HomeMode::Host, Retention::default());
+            let address = self.compositor.local_addr().unwrap();
+            session.info.wayland_socket = address.as_pathname().unwrap().display().to_string();
+            Session::Virtual(session)
         }
 
         fn start_script(

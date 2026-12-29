@@ -6,35 +6,26 @@ The structured content must keep those strings exactly; the text must keep each 
 
 from __future__ import annotations
 
-import re
 import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
-from elements_fakes import FakeApp, Node, button
-from elements_support import observed_session, refusal
+from elements_support import observed_session
 from hostile_text import (
-    ACTION,
-    APP,
     APP_ID,
     CAPTION,
-    ERROR,
     MARK,
-    NAME,
-    ROLE,
     assert_contained,
     outside_quotes,
     window_command,
 )
 
-from driver.core import Locator, PartialRect, RefAddr, StrictAddr, Wait, WindowSelector
+from driver.core import PartialRect, WindowSelector
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from elements_support import Session
-
-HOSTILE = Locator(app="hostile")
 
 
 class TestHostileText:
@@ -43,67 +34,6 @@ class TestHostileText:
     def session(cls) -> Iterator[Session]:
         with observed_session() as session:
             yield session
-
-    @pytest.mark.qa("QA-ELEM-043")
-    def test_element_strings_stay_in_their_fields(self, session: Session) -> None:
-        engine = session.engine
-        children = [Node(NAME, role=ROLE, actions=[ACTION, "Press"]), button("plain")]
-        with FakeApp(session.info.dbus_address, APP, children):
-            found = engine.element_query(HOSTILE)
-            text = found.tool_text
-
-        app, hostile, plain = found.elements
-        assert (app.name, app.app, hostile.name, hostile.role) == (APP, APP, NAME, ROLE)
-        assert hostile.actions == [ACTION, "Press"]
-        assert_contained(text, 2 + len(found.elements))
-        refs = re.findall(r"\[ref=([^],]+)", outside_quotes(text))
-        assert refs == [element.ref for element in found.elements], text
-        # Ordinary strings keep their plain form.
-        assert f'- [button] "plain" (enabled, visible) @ unavailable ({plain.unavailable})' in text
-        assert "[actions: Press]" in text
-
-    @pytest.mark.qa("QA-ELEM-043")
-    def test_action_results_and_refusals_keep_app_strings_in_their_fields(
-        self, session: Session
-    ) -> None:
-        engine = session.engine
-        bus = session.info.dbus_address
-        hostile = Node(NAME, role=ROLE, actions=[ACTION], fault="DoAction", error=ERROR)
-        everything = StrictAddr(strict=Locator(app="hostile", query="Cancel"))
-        with FakeApp(bus, APP, [hostile, hostile]):
-            # Two candidates, then none.
-            assert_contained(refusal(engine, everything, ACTION), 2)
-            assert_contained(refusal(engine, everything, "Nope"), 2)
-            ref = RefAddr(ref=engine.element_query(HOSTILE).elements[1].ref)
-            assert_contained(refusal(engine, ref, "Nope"), 2)
-            sent = engine.element_act(ref, ACTION)
-            assert sent.dispatch == "sent_unconfirmed"
-            assert sent.dispatch_error is not None and ERROR in sent.dispatch_error
-            assert_contained(sent.tool_text, 2)
-        with FakeApp(bus, APP, [Node(NAME, role=ROLE, actions=[ACTION])]):
-            assert_contained(engine.element_act(everything, ACTION).tool_text, 2)
-        unreadable = Node(NAME, actions=["Press"], fault="Name", error=ERROR)
-        with FakeApp(bus, APP, [unreadable]):
-            assert_contained(
-                refusal(engine, StrictAddr(strict=Locator(app="hostile", query="x")), "Press"), 2
-            )
-            assert_contained(refusal(engine, StrictAddr(strict=Locator(role="button")), "Press"), 2)
-
-    @pytest.mark.qa("QA-ELEM-043")
-    def test_notes_on_an_incomplete_result_keep_app_strings_in_their_fields(
-        self, session: Session
-    ) -> None:
-        engine = session.engine
-        once = Wait(until="absent", timeout_ms=0)
-        with FakeApp(session.info.dbus_address, APP, [Node(NAME, role=ROLE)]) as app:
-            renamed = engine.element_query(
-                Locator(app="hostile", query="Cancel", role="x"), wait=once
-            )
-            assert_contained(renamed.tool_text, 3)
-            app.set_delay(5.0)  # longer than any answer is waited for
-            silent = engine.element_query(HOSTILE, wait=once)
-        assert [unanswered.app for unanswered in silent.unanswered] == [APP]
-        assert_contained(silent.tool_text, 3)
 
     def test_window_strings_stay_in_their_fields(self, session: Session) -> None:
         engine = session.engine

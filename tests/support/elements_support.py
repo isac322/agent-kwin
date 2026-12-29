@@ -12,7 +12,7 @@ from atspi_oracle import AtspiOracle
 from kwin_oracle import KWinOracle
 from session_harness import session_of, virtual_session
 
-from driver.core import AutomationEngine, Json, Locator, RefAddr, StrictAddr, Wait
+from driver.core import AutomationEngine, Json, Locator, RefAddr, Wait
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -64,13 +64,10 @@ def placed(engine: AutomationEngine, locator: Locator) -> Json:
     return only(engine.element_query(locator))
 
 
-def refusal(
-    engine: AutomationEngine, address: StrictAddr | RefAddr | str, action: str = "Press"
-) -> str:
-    """The error text of an action that must be refused; a string is a ref."""
-    target = RefAddr(ref=address) if isinstance(address, str) else address
+def refusal(engine: AutomationEngine, ref: str, action: str = "Press") -> str:
+    """The error text of an action that must be refused."""
     with pytest.raises(RuntimeError) as failure:
-        engine.element_act(target, action)
+        engine.element_act(RefAddr(ref=ref), action)
     return str(failure.value)
 
 

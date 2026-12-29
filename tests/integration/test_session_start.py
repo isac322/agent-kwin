@@ -30,7 +30,6 @@ from session_support import (
     group,
     install_program,
     neighbour,
-    run_cli,
     supervisor,
     tagged,
     traces,
@@ -155,18 +154,6 @@ def test_two_sessions_share_nothing(engine: AutomationEngine) -> None:
         assert not opens(second, key=first)
         other.session_stop()
         assert opens(first, key=first) and streams(first)
-
-
-def test_a_missing_program_is_named(tmp_path: Path) -> None:
-    for name, options in (
-        ("kwin_wayland", ()),
-        ("dbus-daemon", ()),
-        ("Xwayland", ("--enable-xwayland",)),
-    ):
-        failed = run_cli("session", "start", *options, env={"PATH": str(tmp_path)})
-        assert failed.returncode == 1
-        assert f"{name} not found. Install {name} (e.g. 'sudo pacman -S " in failed.stderr
-        (tmp_path / name).symlink_to("/bin/true")
 
 
 # -- A KWin that fails -------------------------------------------------------------------

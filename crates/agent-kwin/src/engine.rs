@@ -1724,6 +1724,8 @@ fn no_such_window(window_id: String) -> WindowCloseResult {
 
 #[cfg(test)]
 mod tests {
+    use std::process::{Command, Stdio};
+
     use serde_json::json;
 
     use super::*;
@@ -1731,9 +1733,10 @@ mod tests {
     use crate::input::tests::{Event, FakeClient, setup as input_setup};
     use crate::kwin::RelatedWindow;
     use crate::kwin::fake::{Answer, FakeKWin, record};
-    use crate::models::{ElementPoint, ImageMapping, WindowKind};
+    use crate::models::{AppEntry, ElementPoint, ImageMapping, WindowKind};
     use crate::schema::parse_call;
     use crate::screenshot::fake::{FakeScreen, Shot};
+    use crate::session::tests::Harness;
     use crate::topology::{OutputGeometry, WorkspaceTopology};
 
     const WINDOW_ID: &str = "{k1}";
@@ -1757,8 +1760,7 @@ mod tests {
     }
 
     fn execute(tool: &str, arguments: serde_json::Value) -> Result<ToolResult> {
-        let call = parse_call(tool, arguments.as_object().unwrap()).unwrap();
-        Engine::new(0).unwrap().execute(call, CloseConsent::NotRequired)
+        Engine::new(0).unwrap().call(tool, arguments)
     }
 
     // -- Targets --
@@ -1937,6 +1939,159 @@ mod tests {
             assert_eq!(invalid(result), expected);
         }
         assert_eq!(runtime(execute("app_launch", json!({"command": "kcalc"}))), NO_SESSION_TEXT);
+    }
+
+    /// An engine in a virtual session. The harness has to outlive it.
+    fn in_virtual_session(harness: &Harness) -> Engine {
+        Engine { session: Some(harness.session()), ..Engine::new(0).unwrap() }
+    }
+
+    fn launch(engine: &mut Engine, command: &str, env: &[(&str, &str)]) -> Result<AppLaunchResult> {
+        let env: BTreeMap<_, _> = env.iter().copied().collect();
+        match engine.call("app_launch", json!({"command": command, "env": env}))? {
+            ToolResult::AppLaunchResult(app) => Ok(app),
+            other => panic!("not a launch: {other:?}"),
+        }
+    }
+
+    /// The whole log of an app, once `done` accepts the app and its lines.
+    fn log_when(
+        engine: &mut Engine,
+        pid: i64,
+        done: impl Fn(&AppEntry, &[String]) -> bool,
+    ) -> Vec<String> {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let entry = engine.session_info().apps.into_iter().find(|app| app.pid == pid).unwrap();
+            let log = engine.app_log(AppLogParams { pid, last_n_lines: 0 }).unwrap();
+            if done(&entry, &log.lines) {
+                return log.lines;
+            }
+            assert!(Instant::now() < deadline, "{entry:?} printed {:?}", log.lines);
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Everything that `command` prints until it ends.
+    fn output(engine: &mut Engine, command: &str, env: &[(&str, &str)]) -> Vec<String> {
+        let pid = launch(engine, command, env).unwrap().pid;
+        log_when(engine, pid, |app, _| !app.running)
+    }
+
+    const DISPLAY: &str = ":4242";
+
+    /// Whether this process has the display and the input of a server, which apps must not get.
+    /// If not, `test` runs in one that has.
+    fn in_server_process(test: &str) -> bool {
+        const SERVER: &str = "AGENT_KWIN_TEST_SERVER";
+        if std::env::var_os(SERVER).is_some() {
+            return true;
+        }
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("engine::tests::{test}")])
+            .envs([(SERVER, "1"), ("DISPLAY", DISPLAY)])
+            .stdin(Stdio::piped())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}");
+        false
+    }
+
+    #[test]
+    fn an_app_has_a_log_a_group_and_no_input() {
+        if !in_server_process("an_app_has_a_log_a_group_and_no_input") {
+            return;
+        }
+        let harness = Harness::new();
+        let mut engine = in_virtual_session(&harness);
+        let command = "sh -c 'read x; echo rc=$?; echo err >&2; exec sleep 60'";
+        let app = launch(&mut engine, command, &[]).unwrap();
+        assert_eq!(app.command, command);
+        assert_eq!(app.log_uri, format!("kwin://apps/{}/log", app.pid));
+        let lines = log_when(&mut engine, app.pid, |app, lines| app.running && lines.len() == 2);
+        assert_eq!(lines, ["rc=1", "err"]);
+        assert_eq!(fs::read_to_string(&app.log_path).unwrap(), "rc=1\nerr\n");
+        let artifacts_dir = engine.session_info().session.unwrap().artifacts_dir;
+        assert_eq!(Path::new(&app.log_path).parent(), Some(Path::new(&artifacts_dir)));
+        let pid = rustix::process::Pid::from_raw(app.pid.try_into().unwrap());
+        assert_eq!(rustix::process::getpgid(pid).ok(), pid);
+        let stdin = fs::read_link(format!("/proc/{}/fd/0", app.pid)).unwrap();
+        assert_eq!(stdin, Path::new("/dev/null"));
+        engine.session_stop();
+    }
+
+    #[test]
+    fn env_reaches_one_app_and_a_display_only_apps_on_a_desktop() {
+        if !in_server_process("env_reaches_one_app_and_a_display_only_apps_on_a_desktop") {
+            return;
+        }
+        let environment = |engine: &mut Engine, env: &[(&str, &str)]| -> BTreeMap<String, String> {
+            // NUL ends an entry: a value may have several lines.
+            let text = output(engine, "env -0", env).join("\n");
+            let entries = text.split('\0').filter_map(|entry| entry.split_once('='));
+            entries.map(|(name, value)| (name.to_owned(), value.to_owned())).collect()
+        };
+
+        let harness = Harness::new();
+        let mut engine = in_virtual_session(&harness);
+        let info = engine.session_info().session.unwrap();
+        let env = [("DISPLAY", ":9"), ("WAYLAND_DISPLAY", "wayland-other"), ("FOO", "bar")];
+        let bus = "DBUS_SESSION_BUS_ADDRESS";
+        let first = environment(&mut engine, &[&env[..], &[(bus, "unix:path=/other")]].concat());
+        for (name, value) in env {
+            assert_eq!(first[name], value, "{name}");
+        }
+        assert_eq!(first[bus], info.dbus_address);
+        let second = environment(&mut engine, &[]);
+        assert!(!second.contains_key("FOO") && !second.contains_key("DISPLAY"), "{second:?}");
+        assert_eq!(second["WAYLAND_DISPLAY"], info.wayland_socket);
+        engine.session_stop();
+
+        let directory = tempfile::tempdir().unwrap();
+        engine.session = Some(Session::connect_live(
+            "unix:path=/nonexistent".to_owned(),
+            "wayland-live".to_owned(),
+            directory.path().to_owned(),
+            Retention::default(),
+        ));
+        let live = environment(&mut engine, &[]);
+        assert_eq!((&*live["DISPLAY"], &*live["WAYLAND_DISPLAY"]), (DISPLAY, "wayland-live"));
+    }
+
+    #[test]
+    fn no_shell_reads_a_command() {
+        let harness = Harness::new();
+        let mut engine = in_virtual_session(&harness);
+        let directory = tempfile::tempdir().unwrap();
+        let marker = directory.path().join("marker");
+        let marker_text = path_text(&marker);
+        let command = format!(r"printf '%s\n' 'a b' ';' touch {marker_text} '*' $HOME");
+        let expected = ["a b", ";", "touch", &marker_text, "*", "$HOME"];
+        assert_eq!(output(&mut engine, &command, &[]), expected);
+        let error = runtime(launch(&mut engine, &format!("$(touch {marker_text})"), &[]));
+        assert!(error.contains(r#"No such file or directory (os error 2): "$(touch""#), "{error}");
+        assert!(!marker.exists());
+        engine.session_stop();
+    }
+
+    #[test]
+    fn a_failed_launch_keeps_the_session() {
+        let harness = Harness::new();
+        let mut engine = in_virtual_session(&harness);
+        assert_eq!(output(&mut engine, "echo before", &[]), ["before"]);
+        let before = engine.session_info();
+        let too_long = format!("echo {}", "a".repeat(300_000));
+        for (command, code) in [("/nonexistent/app", libc::ENOENT), (&*too_long, libc::E2BIG)] {
+            let error = runtime(launch(&mut engine, command, &[]));
+            let (why, advice) = error.rsplit_once('\n').unwrap();
+            assert!(why.starts_with("Failed to launch "), "{}", &why[..100]);
+            assert!(why.contains(&format!("(os error {code}): ")), "{}", &why[why.len() - 100..]);
+            assert_eq!(advice, "The session is still running; call session_stop to roll back.");
+            assert_eq!(engine.session_info(), before);
+        }
+        assert_eq!(output(&mut engine, "echo ok", &[]), ["ok"]);
+        engine.session_stop();
     }
 
     #[test]
@@ -2365,8 +2520,7 @@ mod tests {
         }
 
         fn call(&mut self, tool: &str, arguments: serde_json::Value) -> Result<ToolResult> {
-            let call = parse_call(tool, arguments.as_object().unwrap())?;
-            self.engine.execute(call, CloseConsent::NotRequired)
+            self.engine.call(tool, arguments)
         }
 
         /// The structured result, the text, and what was sent.
@@ -2613,6 +2767,30 @@ mod tests {
                 Retention::default(),
             ));
             engine
+        }
+
+        /// An engine in a live session on this bus, whose elements `a11y` reads.
+        pub(crate) fn with_elements(
+            dbus_address: &str,
+            wayland_socket: &Path,
+            a11y: Accessibility,
+        ) -> Self {
+            let session = Session::connect_live(
+                dbus_address.to_owned(),
+                path_text(wayland_socket),
+                PathBuf::from("/nonexistent"),
+                Retention::default(),
+            );
+            Self { session: Some(session), a11y, ..Self::new(0).unwrap() }
+        }
+
+        pub(crate) fn call(
+            &mut self,
+            tool: &str,
+            arguments: serde_json::Value,
+        ) -> Result<ToolResult> {
+            let call = parse_call(tool, arguments.as_object().unwrap())?;
+            self.execute(call, CloseConsent::NotRequired)
         }
     }
 

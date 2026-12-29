@@ -1,4 +1,4 @@
-"""``FakeApp``: an accessible application whose reads and actions fail on request."""
+"""``FakeApp``: an accessible application that logs its presses and is slow on request."""
 
 from __future__ import annotations
 
@@ -16,23 +16,14 @@ from _asserts import wait_until
 ROOT_PATH = "/org/a11y/atspi/accessible/root"
 # AtspiRole and AtspiStateType values.
 ROLES = {"panel": 39, "button": 43, "application": 75}
-EXTENDED_ROLE = 70
 ENABLED_VISIBLE = (1 << 8) | (1 << 30)
 
 
 @dataclass
 class Node:
-    """One element. ``role`` is a role name of the application's own.
-
-    ``fault`` is a method or property that answers with the D-Bus error ``error``.
-    """
-
     name: str
     children: list[Node] = field(default_factory=list)
     actions: list[str] = field(default_factory=list)
-    role: str = ""
-    fault: str = ""
-    error: str = ""
 
     def to_json(self) -> dict[str, Any]:
         return {**vars(self), "children": [child.to_json() for child in self.children]}
@@ -148,7 +139,7 @@ def _serve(root: dict[str, Any]) -> None:
     def role(node: dict[str, Any]) -> str:
         if node["path"] == ROOT_PATH:
             return "application"
-        return node["role"] or ("button" if node["actions"] else "panel")
+        return "button" if node["actions"] else "panel"
 
     def properties(node: dict[str, Any]) -> dict[str, object]:
         return {
@@ -167,7 +158,7 @@ def _serve(root: dict[str, Any]) -> None:
             case "Set":
                 return "", None
             case "GetRole":
-                return "u", ROLES.get(role(node), EXTENDED_ROLE)
+                return "u", ROLES[role(node)]
             case "GetRoleName":
                 return "s", role(node)
             case "GetState":
@@ -191,13 +182,11 @@ def _serve(root: dict[str, Any]) -> None:
         time.sleep(delay)
         member, arguments = message.get_member(), message.get_args_list()
         try:
-            if node["fault"] == (arguments[1] if member == "Get" else member):
-                raise RuntimeError(node["error"])
             signature, value = answer(node, member, arguments)
             reply = dbus.lowlevel.MethodReturnMessage(message)
             if signature:
                 reply.append(value, signature=signature)
-        except (KeyError, RuntimeError) as error:
+        except KeyError as error:
             text = str(error)
             reply = dbus.lowlevel.ErrorMessage(message, "org.agentkwin.Fake.Failed", text)
         connection.send_message(reply)

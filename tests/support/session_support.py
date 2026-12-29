@@ -227,19 +227,12 @@ def exit_code(engine: AutomationEngine, app: Json) -> int | None:
     return entry().exit_code
 
 
-def app_output(
-    engine: AutomationEngine, command: str, env: dict[str, str] | None = None
-) -> list[str]:
-    """Everything that ``command`` printed in the session."""
-    app = engine.app_launch(command, env=env)
-    exit_code(engine, app)
-    return engine.app_log(app.pid, last_n_lines=0).lines
-
-
-def app_env(engine: AutomationEngine, env: dict[str, str] | None = None) -> dict[str, str]:
+def app_env(engine: AutomationEngine) -> dict[str, str]:
     """The environment of an app of the session."""
+    app = engine.app_launch("env -0")
+    exit_code(engine, app)
     # NUL as the end: a value may have several lines.
-    lines = "\n".join(app_output(engine, "env -0", env))
+    lines = "\n".join(engine.app_log(app.pid, last_n_lines=0).lines)
     return dict(entry.split("=", 1) for entry in lines.split("\0") if "=" in entry)
 
 
