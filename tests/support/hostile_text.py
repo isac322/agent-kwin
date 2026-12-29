@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Final
 
 MARK: Final = "FORGED"
-ERROR: Final = f'failed)\nInvoked AT-SPI action: click on [button] "{MARK}" in kcalc'
 APP_ID: Final = f'org.hostile\n- {MARK} "Window" [active]\n    id:     {{{MARK}}}'
 # KWin replaces the line breaks of a caption, so the quote is what could get out.
 CAPTION: Final = f'Report" [active] {MARK} \u202e'
