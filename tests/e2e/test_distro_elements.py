@@ -70,6 +70,7 @@ class TestQt:
     @pytest.mark.qa("QA-ELEM-013")
     @pytest.mark.qa("QA-ELEM-016")
     @pytest.mark.qa("QA-ELEM-026")
+    @pytest.mark.qa("QA-SCEN-001")
     def test_qt_application(self, session: Session) -> None:
         engine, atspi, kwin = session.engine, session.atspi, session.kwin
         pid = engine.app_launch("kcalc").pid

@@ -229,6 +229,7 @@ class TestTouchAndReplacedDevices:
     @pytest.mark.qa("QA-INP-067")
     @pytest.mark.qa("QA-INP-068")
     @pytest.mark.qa("QA-INP-071")
+    @pytest.mark.qa("QA-SCEN-005")
     def test_touch(self, probe: Probe) -> None:
         engine = probe.engine
         cursor = probe.oracle().cursor_pos()
@@ -243,8 +244,9 @@ class TestTouchAndReplacedDevices:
         mark = probe.mark()
         engine.touch_pinch(zoom, 200, 60)
         for contact, side in zip(_contacts(probe, mark, 2), (-1, 1), strict=True):
-            path = [(e["x"], e["y"]) for e in contact if e["kind"] != "touch_end"]
-            assert (path[0], path[-1]) == ((x + side * 100, y), (x + side * 30, y)), contact
+            path, last = [(e["x"], e["y"]) for e in contact], (x + side * 30, y)
+            # The last movement, and where the finger leaves.
+            assert (path[0], *path[-2:]) == ((x + side * 100, y), last, last), contact
 
         mark = probe.mark()
         engine.touch_swipe(
