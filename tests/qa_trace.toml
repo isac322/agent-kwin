@@ -4,13 +4,13 @@
 [QA-APP-001]
 title = "app_launch returns pid, command, log_path and log_uri"
 priority = "P1"
-tests = ["tests/integration/test_app_launch_log.py::test_an_app_has_a_log_a_group_and_no_input"]
+tests = ["crates/agent-kwin/src/engine.rs::an_app_has_a_log_a_group_and_no_input"]
 
 [QA-APP-002]
 title = "The command is split into words: empty/whitespace/unbalanced/NUL are errors; quoted args preserved"
 priority = "P1"
 tests = [
-    "tests/integration/test_app_launch_log.py::test_no_shell_reads_a_command",
+    "crates/agent-kwin/src/engine.rs::no_shell_reads_a_command",
     "crates/agent-kwin/src/engine.rs::app_launch_checks_its_arguments_before_the_session",
     "crates/agent-kwin/src/text.rs::words_follow_the_quotes_of_a_shell_and_nothing_else",
 ]
@@ -19,7 +19,7 @@ tests = [
 title = "env applied after DISPLAY handling, before DBUS forcing; WAYLAND_DISPLAY override pinned; bad names/NUL refused"
 priority = "P0"
 tests = [
-    "tests/integration/test_app_launch_log.py::test_env_reaches_only_one_app",
+    "crates/agent-kwin/src/engine.rs::env_reaches_one_app_and_a_display_only_apps_on_a_desktop",
     "crates/agent-kwin/src/session.rs::apps_cannot_leave_a_virtual_session_by_accident",
     "crates/agent-kwin/src/engine.rs::app_launch_checks_its_arguments_before_the_session",
 ]
@@ -27,27 +27,27 @@ tests = [
 [QA-APP-004]
 title = "stdin /dev/null, own process group, log captures stdout+stderr"
 priority = "P1"
-tests = ["tests/integration/test_app_launch_log.py::test_an_app_has_a_log_a_group_and_no_input"]
+tests = ["crates/agent-kwin/src/engine.rs::an_app_has_a_log_a_group_and_no_input"]
 
 [QA-APP-005]
 title = "Live launch keeps DISPLAY"
 priority = "P1"
-tests = ["tests/integration/test_app_launch_log.py::test_an_app_on_a_desktop_keeps_its_display"]
+tests = ["crates/agent-kwin/src/engine.rs::env_reaches_one_app_and_a_display_only_apps_on_a_desktop"]
 
 [QA-APP-006]
 title = "No shell: metacharacters are literal argv"
 priority = "P0"
-tests = ["tests/integration/test_app_launch_log.py::test_no_shell_reads_a_command"]
+tests = ["crates/agent-kwin/src/engine.rs::no_shell_reads_a_command"]
 
 [QA-APP-007]
 title = "Failed launch keeps the session; the error names session_stop"
 priority = "P0"
-tests = ["tests/integration/test_app_launch_log.py::test_a_failed_launch_keeps_the_session"]
+tests = ["crates/agent-kwin/src/engine.rs::a_failed_launch_keeps_the_session"]
 
 [QA-APP-008]
 title = "Huge command line (E2BIG) is an error; session stays"
 priority = "P2"
-tests = ["tests/integration/test_app_launch_log.py::test_a_failed_launch_keeps_the_session"]
+tests = ["crates/agent-kwin/src/engine.rs::a_failed_launch_keeps_the_session"]
 
 [QA-APP-009]
 title = "app_log tail semantics: default 50, N, 0 = whole log"
