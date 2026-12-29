@@ -63,6 +63,9 @@ xkbcommon-dl = "0.4"
 zbus = { version = "6.8", default-features = false, features = ["tokio"] }
 
 [dev-dependencies]
+jsonschema = { version = "0.68", default-features = false }
+rustix = { version = "1.1", features = ["pty"] }
+sha2 = "0.11"
 tokio = { version = "1.55", features = ["test-util"] }
 
 [profile.release]
