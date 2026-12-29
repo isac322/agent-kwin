@@ -157,7 +157,7 @@ crates/agent-kwin/               # The program: MCP server, one-shot commands, R
   +-- src/
         +-- main.rs              # Entry point: dispatches to the CLI, the MCP server and the internal helper processes
         +-- bin/kwin-mcp.rs      # The kwin-mcp and kwin-mcp-cli commands of the PyPI package
-        +-- tools.json           # The 29 tool definitions: source of the MCP listing, the CLI flags and the help texts
+        +-- tools.json           # Defines all 29 tools: source of the MCP listing, the CLI flags and the help texts
         +-- schema.rs            # Argument validation and the typed calls
         +-- models.rs            # Shared argument types and result models, with their text rendering
         +-- engine.rs            # The automation engine: one method per tool, independent of MCP and the CLI
