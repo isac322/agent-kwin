@@ -241,16 +241,18 @@ RUN zypper --non-interactive install --no-recommends $SYSTEM_PACKAGES \
 
 # The official image has no arm64 build, and no maintained Arch-family arm64 image has current
 # packages. On an arm64 host, build it with `--platform linux/amd64`.
-FROM archlinux:base-20260920.0.596911@sha256:f3691b4dde62ba4c4b6f0ae2c1fbf28e8c0c8c4b9a35c7e06dc1f70e21aa29f6 AS packages-archlinux
-ARG ARCH_ARCHIVE_DATE=2026/09/26
+FROM archlinux:base-20261227.0.654923@sha256:2ae190ae22928877ca9c8c3b6f4843db3462597fea2c376958402e05715f731c AS packages-archlinux
+ARG ARCH_ARCHIVE_DATE=2026/12/27
 # `-Syyuu` moves the base packages to exactly that day. pacman's download sandbox restricts
-# syscalls with seccomp, which fails under qemu-user emulation.
+# syscalls with seccomp, which fails under qemu-user emulation. No test uses the files that are not
+# extracted; WebEngine, a dependency of a dependency of Spectacle, is the largest package.
 RUN printf 'Server = https://archive.archlinux.org/repos/%s/$repo/os/$arch\n' \
         "${ARCH_ARCHIVE_DATE}" > /etc/pacman.d/mirrorlist \
     && sed -i \
         -e 's/^#DisableSandboxSyscalls/DisableSandboxSyscalls/' \
         -e 's/^ParallelDownloads.*/ParallelDownloads = 2/' \
         -e '/^\[options\]/a DisableDownloadTimeout' \
+        -e '/^\[options\]/a NoExtract = usr/include/* usr/lib/*.a usr/lib/libQt6WebEngine*' \
         /etc/pacman.conf \
     && pacman -Syyuu --noconfirm \
     && pacman -Scc --noconfirm
