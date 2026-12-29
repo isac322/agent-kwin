@@ -100,56 +100,53 @@ def _assert_same_place(shown: Rect, element: Rect) -> None:
     assert all(0 <= size <= 12 for size in border), (shown, element)
 
 
-class TestLiveDesktop:
-    @pytest.fixture(scope="class", params=["x11-scrot", "screenshot2"])
-    def visual(self, request: pytest.FixtureRequest) -> Iterator[NestedVisualKWin]:
-        with nested_visual_kwin(
-            backend=request.param, scale=SCALE, screen_size=SCALED_SCREEN
-        ) as visual:
-            yield visual
+@pytest.fixture(params=["x11-scrot", "screenshot2"])
+def visual(request: pytest.FixtureRequest) -> Iterator[NestedVisualKWin]:
+    with nested_visual_kwin(
+        backend=request.param, scale=SCALE, screen_size=SCALED_SCREEN
+    ) as visual:
+        yield visual
 
-    @pytest.fixture(scope="class")
-    def probe(
-        self, visual: NestedVisualKWin, tmp_path_factory: pytest.TempPathFactory
-    ) -> Iterator[Probe]:
-        engine = AutomationEngine()
-        connect_to(engine, visual)
-        yield launch_probe(engine, tmp_path_factory.mktemp("probe"))
-        engine.session_stop()
-        engine.close()
 
-    @pytest.mark.qa("QA-CAP-006")
-    @pytest.mark.qa("QA-INP-010")
-    def test_what_an_image_shows_is_a_click_target(
-        self, visual: NestedVisualKWin, probe: Probe
-    ) -> None:
-        frame, button = _wait_for_button(probe.engine)
-        [(_, scale, output)] = _outputs(visual.dbus_address)
-        assert scale == pytest.approx(SCALE)
-        assert (frame.width, frame.height) == (output.width, output.height)
-        assert frame.mapping == ImageMapping(scale=1.0, origin=Point(x=0, y=0))
-        assert coordinate_spaces(frame.render()) == [
-            CoordinateSpace((0, 0), (output.width, output.height), visual.capture_backend, "full")
-        ]
-        _assert_same_place(button, _button(probe))
-        assert not _clicked(probe)
-        probe.engine.pointer_click(_center(button))
-        wait_until(lambda: _clicked(probe), "the click", 5)
+@pytest.fixture
+def probe(visual: NestedVisualKWin, tmp_path: Path) -> Iterator[Probe]:
+    engine = AutomationEngine()
+    connect_to(engine, visual)
+    yield launch_probe(engine, tmp_path)
+    engine.session_stop()
+    engine.close()
 
-    @pytest.mark.qa("QA-CAP-002")
-    @pytest.mark.qa("QA-INP-014")
-    def test_include_cursor_draws_the_pointer_where_it_is(self, probe: Probe) -> None:
-        output = _wait_for_button(probe.engine)[0]
-        # The empty right edge of the screen.
-        at = Point(x=output.width - 60, y=output.height // 2)
-        probe.engine.pointer_move(at)
-        without = probe.engine.screen_capture(max_edge=0)
-        drawn = probe.engine.screen_capture(max_edge=0, include_cursor=True)
-        around = (at.x - 40, at.y - 40, at.x + 40, at.y + 40)
-        changed = difference(without.path, drawn.path).crop(around)
-        assert sum(changed.histogram()[11:]) >= 20
-        again = probe.engine.screen_capture(max_edge=0)
-        assert difference(without.path, again.path).crop(around).getbbox() is None
+
+@pytest.mark.qa("QA-CAP-006")
+@pytest.mark.qa("QA-INP-010")
+def test_what_an_image_shows_is_a_click_target(visual: NestedVisualKWin, probe: Probe) -> None:
+    frame, button = _wait_for_button(probe.engine)
+    [(_, scale, output)] = _outputs(visual.dbus_address)
+    assert scale == pytest.approx(SCALE)
+    assert (frame.width, frame.height) == (output.width, output.height)
+    assert frame.mapping == ImageMapping(scale=1.0, origin=Point(x=0, y=0))
+    assert coordinate_spaces(frame.render()) == [
+        CoordinateSpace((0, 0), (output.width, output.height), visual.capture_backend, "full")
+    ]
+    _assert_same_place(button, _button(probe))
+    assert not _clicked(probe)
+    probe.engine.pointer_click(_center(button))
+    wait_until(lambda: _clicked(probe), "the click", 5)
+
+
+@pytest.mark.qa("QA-CAP-002")
+@pytest.mark.qa("QA-INP-014")
+def test_include_cursor_draws_the_pointer_where_it_is(probe: Probe) -> None:
+    without = _wait_for_button(probe.engine)[0]
+    # The empty right edge of the screen.
+    at = Point(x=without.width - 60, y=without.height // 2)
+    probe.engine.pointer_move(at)
+    drawn = probe.engine.screen_capture(max_edge=0, include_cursor=True)
+    around = (at.x - 40, at.y - 40, at.x + 40, at.y + 40)
+    changed = difference(without.path, drawn.path).crop(around)
+    assert sum(changed.histogram()[11:]) >= 20
+    again = probe.engine.screen_capture(max_edge=0)
+    assert difference(without.path, again.path).crop(around).getbbox() is None
 
 
 def test_a_virtual_session_is_captured_exactly_or_not_at_all(

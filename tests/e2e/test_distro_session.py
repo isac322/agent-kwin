@@ -151,7 +151,9 @@ def test_an_x11_app_works_like_any_other(engine: AutomationEngine, tmp_path: Pat
     button = next(e for e in engine.element_query(locator=save).elements if e.name == "Save")
     assert button.ref is not None
     engine.pointer_click(ElementPoint(ref=button.ref))
-    wait_until(lambda: document.read_text().strip() == "to X11 한글", "the text did not arrive")
+    # As bytes: kwrite may be in the middle of writing them.
+    text = "to X11 한글".encode()
+    wait_until(lambda: document.read_bytes().strip() == text, "the text did not arrive")
 
     engine.window_close(KWRITE)
     wait_until(lambda: not engine.window_list(filter=KWRITE).windows, "kwrite did not close")
