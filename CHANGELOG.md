@@ -16,7 +16,7 @@ The texts of results and errors no longer imitate the Python program that kwin-m
 - The text of a tool error is only the message, without `Error executing tool <name>: ` before it.
 - System errors read `No such file or directory (os error 2): "/path"` instead of `[Errno 2] No such file or directory: '/path'`.
 - Characters that `keyboard_type` cannot type are named with their code point, such as `"é" (U+00E9)`.
-- `dbus_call` writes the text of a reply without escaping non-ASCII characters. Dictionary keys that are booleans or large and small doubles are written as in JSON, also in the structured output: `"true"` instead of `"True"`, `"1e16"` instead of `"1e+16"`. Its errors no longer repeat a refused value of a dictionary.
+- `dbus_call` writes the text of a reply without escaping non-ASCII characters. Dictionary keys that are booleans or large and small doubles are written as in JSON, also in the structured output: `"true"` instead of `"True"`, `"1e16"` instead of `"1e+16"`. Infinite and undefined doubles are `inf` and `NaN` in the text, and still `null` in the structured output. Its errors no longer repeat a refused value of a dictionary.
 - The `help` of the REPL describes types in words (`string (optional)`) instead of Python annotations (`str | None = None`).
 - `agent-kwin mcp` prints a usage error before the usage line, and the REPL repeats a line that starts with `!` like any other.
 - The control characters U+001C to U+001F no longer count as line ends in `app_log` or as spaces in the names that `element_query` and `element_act` match.
