@@ -23,12 +23,11 @@ from elements_support import wait_for
 from PIL import Image, ImageChops, ImageFilter
 from session_support import processes
 
-from driver.models import Locator, Rect, WindowSelector
+from driver.core import AutomationEngine, Locator, Rect, WindowSelector
 
 if TYPE_CHECKING:
     from collections.abc import Generator
 
-    from driver.core import AutomationEngine
 
 WAIT_TIMEOUT_S: Final = 5.0
 # The formats of a transient text, the last of which tells clipboard managers to forget it.

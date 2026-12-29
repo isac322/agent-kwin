@@ -11,7 +11,7 @@ from elements_support import observed_session, only, oracle_shape, shape, wait_f
 from window_zoo import APP_ID, DEEP_BUTTON, DEEP_LABELS
 from windows_support import zoo_in
 
-from driver.models import Locator, Wait, WindowSelector
+from driver.core import Locator, Wait, WindowSelector
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -40,11 +40,11 @@ class TestDesktop:
         assert shape(tree.elements) == oracle_shape(nodes)
         assert [e.child_count for e in tree.elements] == [n.child_count for n in nodes]
         assert [e.actions for e in tree.elements] == [list(n.actions) for n in nodes]
-        assert f"# Accessibility Tree ({len(nodes)} elements)" in tree.render().splitlines()
+        assert f"# Accessibility Tree ({len(nodes)} elements)" in tree.tool_text.splitlines()
 
         (nameless,) = [e for e in tree.elements if (e.depth, e.name) == (0, "")]
         assert nameless.child_count == 0
-        assert '- [application] "(unnamed)"' in tree.render()
+        assert '- [application] "(unnamed)"' in tree.tool_text
 
         active = session.kwin.active_window()
         assert active is not None
@@ -72,14 +72,13 @@ class TestDesktop:
             engine.element_query(Locator(app=APP_ID, query="Deep Label"), max_depth=15),
         ):
             labels = [e.name for e in cut.elements if e.name in (shallow, deep)]
-            assert labels == [shallow], cut.render()[:2000]
-            assert cut.depth_limit is not None
-            assert (cut.depth_limit.max_depth, cut.depth_limit.unsearched_subtrees) == (15, 1)
+            assert labels == [shallow], cut.tool_text[:2000]
+            assert cut.depth_limit == {"max_depth": 15, "unsearched_subtrees": 1}
 
         # An absence is only as good as the search for it.
         absent = Wait(until="absent", timeout_ms=0)
         still = engine.element_query(button, wait=absent)
-        assert still.wait is not None and not still.wait.satisfied, still.render()
+        assert not still.wait.satisfied, still
 
     @pytest.mark.qa("QA-ELEM-025")
     def test_huge_locator(self, session: Session) -> None:

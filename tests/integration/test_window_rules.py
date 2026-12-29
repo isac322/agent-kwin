@@ -19,7 +19,7 @@ from windows_support import (
     zoo_in,
 )
 
-from driver.models import PartialRect, WindowSelector
+from driver.core import WindowSelector
 
 # Force (2) a position, one size and no close button, on an exact (1) class and title.
 RULE = f"""\
@@ -53,7 +53,6 @@ maxsizerule=2
 def test_restrictions_are_reported_and_respected() -> None:
     with virtual_session(home="isolated") as engine, zoo_in(engine) as zoo:
         oracle, session = oracle_of(engine), session_of(engine)
-        assert session.home_dir is not None
         open_window(oracle, zoo, "same-caption", MAIN_CAPTION)
         open_window(oracle, zoo, "undeletable", "Zoo Undeletable")
         config = Path(session.home_dir) / ".config"
@@ -77,9 +76,7 @@ def test_restrictions_are_reported_and_respected() -> None:
 
         # Whether a scripted frame overrides the rule is KWin's decision.
         requested = {"x": 100, "width": 450}
-        placed = engine.window_place(
-            WindowSelector(id=fixed.id), frame=PartialRect.model_validate(requested)
-        )
+        placed = engine.window_place(WindowSelector(id=fixed.id), frame=requested)
         assert (placed.before.moveable, placed.before.resizeable) == (False, False), placed
         assert_readback_is_consistent(placed, requested)
 

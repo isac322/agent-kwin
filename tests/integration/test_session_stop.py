@@ -28,13 +28,11 @@ from session_support import (
     traces,
 )
 
-from driver.core import EngineError
-from driver.models import HeldInput
+from driver.core import AutomationEngine, EngineError
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from driver.core import AutomationEngine
 
 # Between SIGTERM and SIGKILL for all launched apps together.
 APP_GRACE_S = 3
@@ -65,8 +63,7 @@ def test_nothing_of_a_killed_session_is_left(victim: str, engine: AutomationEngi
     engine.session_start(enable_xwayland=True)
     # Starts Xwayland, which KWin does only for the first client.
     engine.app_launch("xprop -root -spy")
-    assert engine._server is not None
-    leader = supervisor(engine._server.pid)
+    leader = supervisor(engine.process.pid)
     wait_until(lambda: "Xwayland" in group(leader), "no Xwayland")
     os.kill(leader if victim == "supervisor" else group(leader)[victim], signal.SIGKILL)
 
@@ -101,7 +98,7 @@ def test_a_live_stop_releases_input_and_ends_only_its_own_apps(
         launched = engine.app_launch("sleep infinity")
         mark = probe.park()
         engine.pointer_hold("press", probe.center("Click Target"), "left")
-        held = HeldInput(buttons=["left"], keys=["shift"])
+        held = {"buttons": ["left"], "keys": ["shift"]}
         assert engine.keyboard_hold("press", "shift").held == held
         presses = [("button_press", "left"), ("key_press", "Shift_L")]
         wait_until(lambda: steps(mark) == presses, "the presses did not arrive")

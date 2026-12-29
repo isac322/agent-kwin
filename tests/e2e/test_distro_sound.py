@@ -137,8 +137,7 @@ class TestSound:
 
         PipeWire asks the portal first, so the limit comes a moment after the start.
         """
-        assert session._server is not None
-        leader = supervisor(session._server.pid)
+        leader = supervisor(session.process.pid)
         kwin = group(leader)["kwin_wayland"]
         born = int(Path(f"/proc/{kwin}/stat").read_text().rpartition(")")[2].split()[19])
         settled = born / os.sysconf("SC_CLK_TCK") + 3

@@ -25,20 +25,13 @@ from session_support import (
     traces,
 )
 
-from driver.core import EngineError
-from driver.models import Capture, Point
+from driver.core import AutomationEngine, Capture, EngineError, Point
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from driver.core import AutomationEngine
 
 NEXT_STEP = "Call session_start to begin a new one."
-
-
-def _leader(engine: AutomationEngine) -> int:
-    assert engine._server is not None
-    return supervisor(engine._server.pid)
 
 
 def _refusal(engine: AutomationEngine) -> str:
@@ -52,7 +45,7 @@ def _refusal(engine: AutomationEngine) -> str:
 def test_every_tool_tells_how_kwin_died(engine: AutomationEngine, signum: signal.Signals) -> None:
     before = traces()
     engine.session_start()
-    os.kill(group(_leader(engine))["kwin_wayland"], signum)
+    os.kill(group(supervisor(engine.process.pid))["kwin_wayland"], signum)
     death = f"KWin died (signal: {signum.value} ({signum.name})"
 
     # At once, while the supervisor still ends the rest.
@@ -63,10 +56,10 @@ def test_every_tool_tells_how_kwin_died(engine: AutomationEngine, signum: signal
     # A clipboard that is off is no longer what matters.
     with pytest.raises(EngineError, match=r"^The session ended: KWin died"):
         engine.clipboard_read()
-    info, text = engine.call_tool("session_info")
-    assert info["session"] is None
-    assert info["ended"].startswith(death)
-    assert text.startswith(f"The session ended: {death}")
+    info = engine.session_info()
+    assert info.session is None
+    assert info.ended.startswith(death)
+    assert info.tool_text.startswith(f"The session ended: {death}")
 
     stopped = engine.session_stop()
     assert stopped.stopped
@@ -79,7 +72,7 @@ def test_every_tool_tells_how_kwin_died(engine: AutomationEngine, signum: signal
 
 def test_info_alone_notices_the_death(engine: AutomationEngine) -> None:
     engine.session_start()
-    os.kill(group(_leader(engine))["kwin_wayland"], signal.SIGKILL)
+    os.kill(group(supervisor(engine.process.pid))["kwin_wayland"], signal.SIGKILL)
     death = "KWin died (signal: 9 (SIGKILL))"
     wait_until(lambda: engine.session_info().ended == death, "info does not tell")
 
@@ -101,7 +94,7 @@ def test_a_kwin_that_exits_by_itself(
 def test_a_call_during_which_kwin_dies(engine: AutomationEngine) -> None:
     """The input was sent, so the call succeeds, and its warning tells why there is no image."""
     oracle = KWinOracle(engine.session_start().dbus_address)
-    kwin = group(_leader(engine))["kwin_wayland"]
+    kwin = group(supervisor(engine.process.pid))["kwin_wayland"]
 
     def kill_after_the_move() -> None:
         wait_until(lambda: oracle.cursor_pos() == (9, 9), "the pointer did not move")
@@ -109,24 +102,22 @@ def test_a_call_during_which_kwin_dies(engine: AutomationEngine) -> None:
 
     with ThreadPoolExecutor(1) as pool:
         killed = pool.submit(kill_after_the_move)
-        moved, _ = engine.call_tool(
-            "pointer_move", target=Point(x=9, y=9), capture=Capture(delays_ms=[5000])
-        )
+        moved = engine.pointer_move(Point(x=9, y=9), capture=Capture(delays_ms=[5000]))
         killed.result()
-    (warning,) = [w for w in moved["warnings"] if "frame capture failed" in w]
+    (warning,) = [w for w in moved.warnings if "frame capture failed" in w]
     assert "The session ended: KWin died (signal: 9 (SIGKILL))." in warning
 
 
 def test_a_supervisor_that_dies_or_hangs(engine: AutomationEngine) -> None:
     engine.session_start()
-    leader = _leader(engine)
+    leader = supervisor(engine.process.pid)
     os.kill(leader, signal.SIGKILL)
     wait_until(lambda: is_gone(leader), "the supervisor lives")
     with pytest.raises(EngineError, match=r"^The session ended: its supervisor exited"):
         engine.window_list()
 
     engine.session_start()
-    leader = _leader(engine)
+    leader = supervisor(engine.process.pid)
     os.kill(leader, signal.SIGSTOP)
     try:
         os.kill(group(leader)["kwin_wayland"], signal.SIGKILL)
@@ -147,7 +138,6 @@ def test_the_kwin_of_a_connected_desktop_dies(engine: AutomationEngine) -> None:
         with pytest.raises(EngineError, match="KWin of the connected desktop is gone"):
             engine.window_list()
         info = engine.session_info()
-        assert info.session is not None
         assert info.session.kind == "live"
         assert any("KWin of the connected desktop is gone" in w for w in info.warnings)
         assert engine.session_stop().stopped

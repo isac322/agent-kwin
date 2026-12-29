@@ -17,8 +17,7 @@ if TYPE_CHECKING:
 
     from kwin_oracle import OracleWindow
 
-    from driver.core import AutomationEngine
-    from driver.models import Window, WindowPlaceResult
+    from driver.core import AutomationEngine, Json
 
 STATE_TIMEOUT_S = 15.0
 POLL_S = 0.1
@@ -97,7 +96,7 @@ def frame_of(window: OracleWindow | None) -> tuple[int, int, int, int]:
     return window.frame.as_ints()
 
 
-def assert_same(window: Window | None, expected: OracleWindow | None) -> None:
+def assert_same(window: Json | None, expected: OracleWindow | None) -> None:
     """Every field of a reported window is what KWin's scripting API says."""
     assert window is not None and expected is not None, (window, expected)
     assert expected.frame is not None and expected.client is not None, expected
@@ -106,7 +105,7 @@ def assert_same(window: Window | None, expected: OracleWindow | None) -> None:
         x, y, width, height = rect
         return {"x": x, "y": y, "width": max(1, width), "height": max(1, height)}
 
-    assert window.model_dump() == {
+    assert window == {
         "id": expected.id,
         "app_id": expected.resource_class,
         "caption": expected.caption,
@@ -122,12 +121,10 @@ def assert_same(window: Window | None, expected: OracleWindow | None) -> None:
     }
 
 
-def assert_readback_is_consistent(result: WindowPlaceResult, requested: dict[str, int]) -> None:
+def assert_readback_is_consistent(result: Json, requested: dict[str, int]) -> None:
     """``applied`` and ``pending`` follow from the frame that was read back."""
-    assert result.window is not None and result.observation_error is None, result
-    pending = [
-        field for field, value in requested.items() if getattr(result.window.frame, field) != value
-    ]
+    assert result.observation_error is None, result
+    pending = [field for field, value in requested.items() if result.window.frame[field] != value]
     assert result.pending == pending, result
     assert result.applied.frame is (not pending), result
 

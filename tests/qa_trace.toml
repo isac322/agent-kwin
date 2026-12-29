@@ -1505,7 +1505,7 @@ tests = [
 [QA-SCEN-001]
 title = "kcalc: click '7' via a11y in 3 calls"
 priority = "P1"
-tests = ["tests/integration/test_mcp_scenarios.py::test_press_a_calculator_button"]
+tests = ["tests/e2e/test_distro_elements.py::test_qt_application"]
 
 [QA-SCEN-002]
 title = "Type Korean into a text field (3 calls)"
@@ -1525,7 +1525,7 @@ tests = ["tests/integration/test_mcp_scenarios.py::test_drag_one_element_onto_an
 [QA-SCEN-005]
 title = "Two-finger pinch in one call"
 priority = "P1"
-tests = ["tests/integration/test_mcp_scenarios.py::test_pinch"]
+tests = ["tests/e2e/test_distro_input.py::test_touch"]
 
 [QA-SCEN-006]
 title = "Wait for a dialog then close it (2 calls)"

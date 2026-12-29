@@ -19,13 +19,11 @@ from elements_support import only, refusal, wait_for
 from session_harness import live_kwin
 from session_support import Process, group, is_gone, processes, supervisor
 
-from driver.models import Locator, RefAddr, Wait
+from driver.core import AutomationEngine, Json, Locator, RefAddr, Wait
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from driver.core import AutomationEngine
-    from driver.models import SessionInfo
 
 REQUEST_TIMEOUT_S = 30.0
 RETRY_PAUSE_S = 0.5
@@ -37,7 +35,7 @@ def _stale(ref: str) -> str:
     return f"Stale ref {ref} (accessibility connection restarted); re-run element_query."
 
 
-def _kcalc(info: SessionInfo) -> FakeApp:
+def _kcalc(info: Json) -> FakeApp:
     return FakeApp(info.dbus_address, "kcalc", [button("Seven")])
 
 
@@ -53,7 +51,7 @@ def _kill_accessibility_bus() -> None:
     subprocess.run(["pkill", "-KILL", "-f", "dbus-daemon.*at-spi2"], check=False)
 
 
-def _session_processes(info: SessionInfo) -> list[Process]:
+def _session_processes(info: Json) -> list[Process]:
     """Every living process of the session.
 
     The accessibility services detach from the bus that starts them, so they are found by the
@@ -68,8 +66,7 @@ def _session_processes(info: SessionInfo) -> list[Process]:
 
 def _crash(engine: AutomationEngine) -> None:
     """SIGKILL the compositor, the bus and their supervisor, without session_stop."""
-    assert engine._server is not None
-    leader = supervisor(engine._server.pid)
+    leader = supervisor(engine.process.pid)
     assert "kwin_wayland" in group(leader)
     os.killpg(leader, signal.SIGKILL)
     wait_until(lambda: not group(leader), "the session to die", 15)
@@ -77,7 +74,7 @@ def _crash(engine: AutomationEngine) -> None:
 
 @pytest.mark.qa("QA-ELEM-022")
 def test_restarted_accessibility_bus_is_followed(
-    engine: AutomationEngine, start_session: Callable[..., SessionInfo]
+    engine: AutomationEngine, start_session: Callable[..., Json]
 ) -> None:
     info = start_session()
     with _kcalc(info):
@@ -101,7 +98,7 @@ def test_restarted_accessibility_bus_is_followed(
 
 @pytest.mark.qa("QA-ELEM-034")
 def test_refs_end_with_their_session(
-    engine: AutomationEngine, start_session: Callable[..., SessionInfo]
+    engine: AutomationEngine, start_session: Callable[..., Json]
 ) -> None:
     with _kcalc(start_session()):
         old_ref = only(engine.element_query(SEVEN)).ref
@@ -116,14 +113,14 @@ def test_refs_end_with_their_session(
 
 @pytest.mark.qa("QA-ELEM-024")
 def test_accessibility_follows_the_next_session_after_a_crash(
-    engine: AutomationEngine, start_session: Callable[..., SessionInfo]
+    engine: AutomationEngine, start_session: Callable[..., Json]
 ) -> None:
     info = start_session()
     with FakeApp(info.dbus_address, "first", []):
         assert "first" in _apps(engine)
         _crash(engine)
     info = start_session()
-    assert info.render().startswith("Session started")
+    assert info.tool_text.startswith("Session started")
     with FakeApp(info.dbus_address, "second", []):
         assert _apps(engine) & {"first", "second"} == {"second"}
         _crash(engine)
@@ -141,7 +138,7 @@ def test_accessibility_follows_the_next_session_after_a_crash(
 
 
 def test_session_stop_ends_even_stopped_accessibility_processes(
-    engine: AutomationEngine, start_session: Callable[..., SessionInfo]
+    engine: AutomationEngine, start_session: Callable[..., Json]
 ) -> None:
     info = start_session()
     engine.element_query()
@@ -158,7 +155,7 @@ def test_session_stop_ends_even_stopped_accessibility_processes(
         for pid in helpers:
             os.kill(pid, signal.SIGSTOP)
         started = time.monotonic()
-        assert engine.session_stop().render() == "Session stopped."
+        assert engine.session_stop().tool_text == "Session stopped."
         assert time.monotonic() - started < 10
         wait_until(lambda: all(is_gone(process.pid) for process in found), f"{found} live", 15)
     finally:
@@ -173,14 +170,14 @@ def test_session_stop_ends_even_stopped_accessibility_processes(
 @pytest.mark.slow
 @pytest.mark.timeout(300)
 def test_wait_may_last_longer_than_a_request(
-    engine: AutomationEngine, start_session: Callable[..., SessionInfo]
+    engine: AutomationEngine, start_session: Callable[..., Json]
 ) -> None:
     with _kcalc(start_session()):
         ref = only(engine.element_query(SEVEN)).ref
         timeout_ms = round(REQUEST_TIMEOUT_S * 1000) + 1500
         wait = Wait(timeout_ms=timeout_ms, poll_interval_ms=1000)
         result = engine.element_query(Locator(query="zzz"), wait=wait)
-        assert result.wait is not None and not result.wait.satisfied
+        assert not result.wait.satisfied
         assert timeout_ms <= result.wait.elapsed_ms < timeout_ms + 10_000, result.wait
         # The connection was not given up.
         assert engine.element_act(RefAddr(ref=ref), "Press").dispatch == "confirmed"
@@ -190,7 +187,7 @@ def test_wait_may_last_longer_than_a_request(
 @pytest.mark.slow
 @pytest.mark.timeout(300)
 def test_query_that_never_ends_fails_at_its_deadline(
-    engine: AutomationEngine, start_session: Callable[..., SessionInfo]
+    engine: AutomationEngine, start_session: Callable[..., Json]
 ) -> None:
     info = start_session()
     # With SLOW_S per answer, reading the crowd takes longer than one request may.

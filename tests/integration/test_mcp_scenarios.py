@@ -20,7 +20,6 @@ from probe_session import (
     PROBE_APP,
     Probe,
     assert_interval,
-    kinds,
     launch_probe,
     of_kind,
 )
@@ -28,16 +27,20 @@ from session_harness import session_of, virtual_session
 from window_zoo import APP_ID as ZOO
 from windows_support import activate, main_window, zoo_in
 
-from driver.core import EngineError
-from driver.models import ElementPoint, Locator, PartialRect, RefAddr, WindowSelector
+from driver.core import (
+    AutomationEngine,
+    ElementPoint,
+    EngineError,
+    Locator,
+    PartialRect,
+    WindowSelector,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from kwin_oracle import OracleWindow
     from window_zoo import ZooProcess
-
-    from driver.core import AutomationEngine
 
 
 @pytest.fixture(scope="class")
@@ -89,23 +92,13 @@ class TestAgentTasks:
         activate(oracle, window.id)
         return window
 
-    @pytest.mark.qa("QA-SCEN-001")
-    @pytest.mark.usefixtures("kcalc")
-    def test_press_a_calculator_button(self, engine: AutomationEngine, bus: str) -> None:
-        seven = only(wait_for(engine, Locator(app="kcalc", query="Seven", role="button")))
-        acted = engine.element_act(RefAddr(ref=seven.ref), "Press")
-        assert acted.dispatch == "confirmed", acted.render()
-        AtspiOracle(bus).wait_for(
-            lambda nodes: any(n.role == "label" and n.name == "7" for n in nodes), app="kcalc"
-        )
-
     @pytest.mark.qa("QA-SCEN-002")
     def test_type_korean(self, engine: AutomationEngine, bus: str, probe: Probe) -> None:
         target = Locator(app=PROBE_APP, query="Keyboard Target", states=["showing"])
         entry = only(wait_for(engine, target))
         engine.pointer_click(ElementPoint(ref=entry.ref))
         typed = engine.keyboard_type("안녕하세요", method="unicode")
-        assert typed.route, typed.render()
+        assert typed.route, typed
         nodes = AtspiOracle(bus).wait_for(
             lambda nodes: any(n.text == "안녕하세요" for n in nodes), app=PROBE_APP
         )
@@ -146,23 +139,10 @@ class TestAgentTasks:
         moved = [event for event in of_kind(events, "motion") if event["held"] == ["left"]][-1]
         for event, element in ((press, source), (moved, target), (release, target)):
             rect = element.rect
-            assert rect is not None, element
             left, top = probe.to_local(rect.x, rect.y)
             assert left <= event["x"] < left + rect.width, (event, element)
             assert top <= event["y"] < top + rect.height, (event, element)
         assert_interval(moved, release, at_least_ms=300)
-
-    @pytest.mark.qa("QA-SCEN-005")
-    def test_pinch(self, engine: AutomationEngine, probe: Probe) -> None:
-        center = probe.to_global(300, 200)
-        mark = probe.mark()
-        engine.touch_pinch(center, 200, 50)
-        events = probe.wait_events(lambda ev: len(of_kind(ev, "touch_end")) == 2, since=mark)
-        # The fingers are on a horizontal line, at the same distance from the centre.
-        for kind, distance in (("touch_begin", 200), ("touch_end", 50)):
-            points = [probe.to_local(center.x + side * distance // 2, center.y) for side in (-1, 1)]
-            assert sorted((e["x"], e["y"]) for e in of_kind(events, kind)) == points, events
-        assert "touch_update" in kinds(events)
 
     @pytest.mark.qa("QA-SCEN-006")
     def test_wait_for_a_dialog_and_close_it(
@@ -176,7 +156,7 @@ class TestAgentTasks:
             opening.join()
         assert dialog.window_id not in (None, zoo_window.id), dialog
         closed = engine.window_close(WindowSelector(id=dialog.window_id))
-        assert closed.requested and closed.consent == "not_required", closed.render()
+        assert closed.requested and closed.consent == "not_required", closed
         remaining = KWinOracle(bus).wait_for_windows(
             lambda windows: all(w.id != dialog.window_id for w in windows)
         )
@@ -208,7 +188,7 @@ class TestAgentTasks:
         placed = engine.window_place(
             WindowSelector(app_id="kcalc", kind=["normal"]), frame=frame, desktop=second
         )
-        assert placed.window_id == kcalc.id, placed.render()
+        assert placed.window_id == kcalc.id, placed
 
         def is_placed(window: OracleWindow) -> bool:
             assert window.frame is not None, window

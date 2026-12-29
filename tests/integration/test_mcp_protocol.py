@@ -7,7 +7,6 @@ probe's event log shows what really reached an application.
 from __future__ import annotations
 
 import itertools
-import json
 import os
 import re
 import shlex
@@ -18,12 +17,20 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from _asserts import wait_until
-from mcp_support import ServerMessage, WireEngine
 from probe_session import BUTTON_KINDS, PROBE_APP, Probe, kinds, of_kind, probe_session
 from session_support import processes
 
-from driver.core import NO_CLIPBOARD_TEXT, NO_SESSION_TEXT, SESSION_RUNNING_TEXT
-from driver.server import published_tools
+from driver.core import (
+    NO_CLIPBOARD_TEXT,
+    NO_SESSION_TEXT,
+    SESSION_RUNNING_TEXT,
+    AutomationEngine,
+    Capture,
+    Json,
+    Locator,
+    Wait,
+    WindowSelector,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -38,7 +45,7 @@ KWIN_HEARTBEAT = re.compile(r"^Waiting for KWin \(\d+s\)$")
 Event = tuple[float, float | None, str | None]
 
 
-def _progress(messages: list[ServerMessage]) -> list[Event]:
+def _progress(messages: list[Json]) -> list[Event]:
     events: list[Event] = []
     for message in messages:
         if message.get("method") == PROGRESS:
@@ -64,13 +71,12 @@ def _pipes(pid: int) -> set[str]:
 
 @pytest.fixture(scope="class")
 def probe(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Probe]:
-    with probe_session(tmp_path_factory.mktemp("probe"), WireEngine()) as probe:
+    with probe_session(tmp_path_factory.mktemp("probe"), AutomationEngine()) as probe:
         yield probe
 
 
 @pytest.fixture(scope="class")
-def wire(probe: Probe) -> WireEngine:
-    assert isinstance(probe.engine, WireEngine)
+def wire(probe: Probe) -> AutomationEngine:
     return probe.engine
 
 
@@ -78,9 +84,10 @@ class TestOneSession:
     """Tests that leave the session as they found it."""
 
     @pytest.mark.qa("QA-MCP-024")
-    def test_overlapping_calls_run_one_after_another(self, probe: Probe, wire: WireEngine) -> None:
-        center = probe.center("Keyboard Target")
-        click = {"target": {"x": center.x, "y": center.y}, "hold_ms": 300}
+    def test_overlapping_calls_run_one_after_another(
+        self, probe: Probe, wire: AutomationEngine
+    ) -> None:
+        click = {"target": probe.center("Keyboard Target"), "hold_ms": 300}
         mark = probe.mark()
         calls = [
             wire.submit_call("pointer_click", click),
@@ -99,14 +106,14 @@ class TestOneSession:
         assert probe.entry_text() == "aaaabbbb"
 
     @pytest.mark.qa("QA-MCP-027")
-    def test_a_cancelled_call_releases_the_server(self, wire: WireEngine) -> None:
+    def test_a_cancelled_call_releases_the_server(self, wire: AutomationEngine) -> None:
         started = time.monotonic()
         wait = wire.submit_call(
             "element_query", {"locator": NEVER, "wait": {"timeout_ms": 60_000}}, token=TOKEN
         )
         time.sleep(0.4)
-        wire.cancel(wait)
-        info = wire.messages_until(wire.submit_call("session_info", {}))
+        wire.send({"method": "notifications/cancelled", "params": {"requestId": wait}})
+        info = wire.messages_until(wire.submit_call("session_info"))
         assert time.monotonic() - started < 10
         assert info[-1]["result"]["structuredContent"]["session"] is not None, info
         # A cancelled call sends nothing more, whether an error answered it or nothing did.
@@ -121,12 +128,9 @@ class TestOneSession:
     @pytest.mark.qa("QA-MCP-006")
     @pytest.mark.qa("QA-MCP-007")
     def test_progress_reaches_only_a_client_that_asked(
-        self, probe: Probe, wire: WireEngine
+        self, probe: Probe, wire: AutomationEngine
     ) -> None:
-        start, corner, end = (
-            {"x": point.x, "y": point.y}
-            for point in (probe.to_global(20, 20), probe.to_global(60, 20), probe.to_global(60, 60))
-        )
+        start, corner, end = (probe.to_global(*at) for at in ((20, 20), (60, 20), (60, 60)))
         wait = ("element_query", {"locator": NEVER, "wait": {"timeout_ms": 700}})
         drag = ("pointer_drag", {"from": start, "to": end, "waypoints": [corner]})
         ten_steps = [(float(step), 10.0) for step in range(1, 11)]
@@ -175,7 +179,7 @@ class TestOneSession:
     @pytest.mark.qa("QA-MCP-015")
     @pytest.mark.qa("QA-MCP-016")
     def test_every_error_class_is_a_tool_error_and_the_server_survives(
-        self, probe: Probe, wire: WireEngine
+        self, probe: Probe, wire: AutomationEngine
     ) -> None:
         point = {"x": 10, "y": 10}
         failures: list[tuple[str, dict[str, Any], str]] = [
@@ -221,51 +225,43 @@ class TestOneSession:
         ]
         events = len(probe.settle())
         hold = {"target": point, "button": "left"}
-        wire.call("pointer_hold", {**hold, "phase": "press"})
+        wire.pointer_hold("press", **hold)
         try:
             for tool, arguments, text in failures:
-                result = wire.call(tool, arguments)
+                result = wire.messages_until(wire.submit_call(tool, arguments))[-1].result
                 assert result["isError"] is True, (tool, result)
                 assert "structuredContent" not in result, (tool, result)
                 assert result["content"] == [{"type": "text", "text": text}]
         finally:
-            released = wire.call("pointer_hold", {**hold, "phase": "release"})
-        assert released["structuredContent"]["held"] == {"buttons": [], "keys": []}, released
+            released = wire.pointer_hold("release", **hold)
+        assert released.held == {"buttons": [], "keys": []}, released
         # The refused calls sent no input, and the session goes on.
         assert len(probe.settle()) == events
         info = wire.session_info()
         assert info.session is not None, info
-        assert len(wire.answer("tools/list")["result"]["tools"]) == 29
+        assert len(wire.listing()) == 29
 
     @pytest.mark.qa("QA-MCP-014")
     @pytest.mark.qa("QA-SURF-007")
     def test_absence_and_values_below_zero_are_no_errors(
-        self, probe: Probe, wire: WireEngine
+        self, probe: Probe, wire: AutomationEngine
     ) -> None:
-        def structured(tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
-            result = wire.call(tool, arguments)
-            assert result["isError"] is False, (tool, result)
-            return result["structuredContent"]
-
-        assert structured("element_query", {"locator": {"app": "no-such-app"}})["elements"] == []
-        assert structured("window_list", {"filter": {"app_id": "no-such-app"}})["windows"] == []
-        waited = structured("element_query", {"locator": NEVER, "wait": {"timeout_ms": 0}})
-        assert waited["wait"]["satisfied"] is False, waited
-        missing = structured("window_close", {"window": {"id": UNKNOWN_WINDOW_ID}})
-        assert (missing["requested"], missing["refusal"]) == (False, "no_window"), missing
+        assert wire.element_query(Locator(app="no-such-app")).elements == []
+        assert wire.window_list(WindowSelector(app_id="no-such-app")).windows == []
+        waited = wire.element_query(Locator(NEVER), wait=Wait(timeout_ms=0))
+        assert waited.wait.satisfied is False, waited
+        missing = wire.window_close(WindowSelector(id=UNKNOWN_WINDOW_ID))
+        assert (missing.requested, missing.refusal) == (False, "no_window"), missing
 
         start, end = probe.to_global(20, 20), probe.to_global(40, 20)
-        target = {"x": start.x, "y": start.y}
-        clicked = structured(
-            "pointer_click", {"target": target, "hold_ms": -5, "capture": {"delays_ms": []}}
-        )
-        assert clicked["frames"] == [], clicked
-        structured("pointer_drag", {"from": target, "to": {"x": end.x, "y": end.y}, "dwell_ms": -1})
-        structured("element_query", {"locator": {"app": PROBE_APP}, "max_depth": -1})
+        clicked = wire.pointer_click(start, hold_ms=-5, capture=Capture(delays_ms=[]))
+        assert clicked.frames == [], clicked
+        wire.pointer_drag(start, end, dwell_ms=-1)
+        wire.element_query(Locator(app=PROBE_APP), max_depth=-1)
 
     @pytest.mark.qa("QA-MCP-010")
     @pytest.mark.qa("QA-MCP-011")
-    def test_app_logs_are_resources_with_completed_pids(self, wire: WireEngine) -> None:
+    def test_app_logs_are_resources_with_completed_pids(self, wire: AutomationEngine) -> None:
         launched = [wire.app_launch("sh -c 'echo first; echo second'") for _ in range(2)]
         for app in launched:
             pid = app.pid
@@ -303,7 +299,7 @@ class TestOneSession:
             assert "root:" not in refused["error"]["message"], (uri, refused)
 
     @pytest.mark.qa("QA-ESC-011")
-    def test_the_wayland_filter_is_a_case_sensitive_substring(self, wire: WireEngine) -> None:
+    def test_the_wayland_filter_is_a_case_sensitive_substring(self, wire: AutomationEngine) -> None:
         every_line = wire.wayland_list().lines
         seat = wire.wayland_list(filter="wl_seat")
         assert seat.lines == [line for line in every_line if "wl_seat" in line]
@@ -311,16 +307,16 @@ class TestOneSession:
         for literal in ("WL_SEAT", ".*"):
             nothing = wire.wayland_list(filter=literal)
             assert (nothing.lines, nothing.globals) == ([], []), literal
-            assert nothing.render() == f'No protocols matching "{literal}" found.'
+            assert nothing.tool_text == f'No protocols matching "{literal}" found.'
 
     def test_no_process_of_the_session_holds_the_protocol_pipes(
-        self, wire: WireEngine, tmp_path: Path
+        self, wire: AutomationEngine, tmp_path: Path
     ) -> None:
         """A program that reads the server's stdin would swallow requests."""
         stolen = tmp_path / "stolen"
         reader = wire.app_launch(f"sh -c {shlex.quote(f'cat > {shlex.quote(str(stolen))}')}")
         wait_until(stolen.exists, "the reader did not start")
-        own, server = os.getpid(), wire.server_pid
+        own, server = os.getpid(), wire.process.pid
         transport = _pipes(server) & _pipes(own)
         assert transport
         assert [
@@ -346,8 +342,8 @@ def test_a_slow_start_and_a_stop_between_queued_calls(
     late_kwin.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
     flags = ("--default-live-session",)
-    listing = published_tools(flags)
-    engine = WireEngine(*flags)
+    listing = AutomationEngine(*flags).listing()
+    engine = AutomationEngine(*flags)
     try:
         assert engine.session_info().session is None
         start = engine.submit_call(
@@ -368,12 +364,12 @@ def test_a_slow_start_and_a_stop_between_queued_calls(
 
         calls = [
             engine.submit_call("element_query", {"locator": NEVER, "wait": {"timeout_ms": 500}}),
-            engine.submit_call("session_stop", {}),
+            engine.submit_call("session_stop"),
             engine.submit_call("keyboard_press", {"keys": "a"}),
             engine.submit("tools/list", {}),
         ]
         # The listing needs no turn on the tool thread, so its answer may come first.
-        answers: dict[int, ServerMessage] = {}
+        answers: dict[int, Json] = {}
         while set(answers) != set(calls):
             pending = next(call for call in calls if call not in answers)
             for message in engine.messages_until(pending):
@@ -385,7 +381,7 @@ def test_a_slow_start_and_a_stop_between_queued_calls(
         assert refused["isError"] is True, refused
         [content] = refused["content"]
         assert content["text"] == NO_SESSION_TEXT
-        assert json.dumps(listed["tools"]) == json.dumps(listing)
+        assert str(listed.tools) == str(listing)  # The order counts too.
         assert {message.get("method") for message in messages} == {None, PROGRESS}
     finally:
         engine.session_stop()

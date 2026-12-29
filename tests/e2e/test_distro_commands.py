@@ -12,7 +12,7 @@ from kwin_oracle import KWinOracle
 from tool_surface import TOOL_NAMES
 from visual_harness import captures_virtual_outputs
 
-from driver._binary import BINARY
+from driver.core import BINARY
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

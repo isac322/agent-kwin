@@ -17,16 +17,14 @@ from _asserts import CoordinateSpace, coordinate_spaces, frame_png, screenshot_p
 from kwin_oracle import KWinOracle
 from kwin_oracle import Rect as OracleRect
 from mcp.types import ImageContent, TextContent
-from mcp_harness import ERAS, ScriptedUser, images, render_structured, running_client, text_of
+from mcp_harness import ERAS, ScriptedUser, call_structured, images, running_client
 from PIL import Image, ImageChops
 from probe_session import Probe, launch_probe, of_kind, probe_session
 from session_harness import session_of
 from visual_harness import nested_visual_kwin, screenshot_provider_unavailable
 from window_zoo import APP_ID, ZooProcess
 
-from driver.core import AutomationEngine
-from driver.models import Capture, ImageMapping, Point, Rect
-from driver.server import published_tools
+from driver.core import AutomationEngine, Capture, Point, Rect
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -49,7 +47,7 @@ class TestCapture:
     def probe(
         self, visual: NestedVisualKWin, tmp_path_factory: pytest.TempPathFactory
     ) -> Iterator[Probe]:
-        engine = AutomationEngine(screenshot_max_edge=MAX_EDGE)
+        engine = AutomationEngine(f"--screenshot-max-edge={MAX_EDGE}")
         with pytest.MonkeyPatch.context() as patch:
             for name, value in visual.capture_env.items():
                 patch.setenv(name, value)
@@ -69,9 +67,9 @@ class TestCapture:
         assert frame.uri == f"kwin://screenshots/{path.name}"
         assert frame.size_kb == round(path.stat().st_size / 1024, 1)
         assert (frame.width, frame.height) == SCREEN
-        assert frame.mapping == ImageMapping(scale=1.0, origin=Point(x=0, y=0))
+        assert frame.mapping == {"scale": 1.0, "origin": Point(x=0, y=0)}
         assert (frame.coverage, frame.delay_ms) == ("full", None)
-        text = frame.render()
+        text = frame.tool_text
         assert screenshot_path(text) == path
         assert coordinate_spaces(text) == [
             CoordinateSpace((0, 0), SCREEN, visual.capture_backend, "full")
@@ -81,7 +79,7 @@ class TestCapture:
         # Only 100x100 of this region is on the screen.
         cut = probe.engine.screen_capture(region=Rect(x=1180, y=700, width=300, height=200))
         assert cut.path != frame.path
-        assert cut.mapping == ImageMapping(scale=1.0, origin=Point(x=1180, y=700))
+        assert cut.mapping == {"scale": 1.0, "origin": Point(x=1180, y=700)}
         with Image.open(path) as whole, Image.open(frame_png(cut)) as part:
             expected = whole.convert("RGB").crop((1180, 700, *SCREEN))
             assert ImageChops.difference(expected, part.convert("RGB")).getbbox() is None
@@ -151,7 +149,7 @@ async def _capture_with_every_tool(
     }
     published = {
         tool["name"]
-        for tool in published_tools()
+        for tool in AutomationEngine().listing()
         if "capture" in tool["inputSchema"].get("properties", {})
     }
     assert published == set(actions)
@@ -161,7 +159,8 @@ async def _capture_with_every_tool(
     async with running_client(
         era, *flags, env=visual.capture_env, elicitation_callback=user
     ) as client:
-        await client.call_structured(
+        await call_structured(
+            client,
             "session_connect",
             {"dbus_address": visual.dbus_address, "wayland_display": visual.wayland_display},
         )
@@ -171,11 +170,10 @@ async def _capture_with_every_tool(
             delays_ms = [0, 1] if name == "pointer_click" else [0]
             calls.append((name, {**args, "capture": {"delays_ms": delays_ms, "region": region}}))
         for name, arguments in calls:
-            result = await client.call_result(name, arguments)
-            assert not result.is_error, (name, text_of(result))
+            result = await client.call_tool(name, arguments)
+            assert not result.is_error, (name, result.content)
             structured = result.structured_content
             assert structured is not None
-            assert text_of(result) == render_structured(name, structured)
             frames = [structured] if name == "screen_capture" else structured["frames"]
             assert len(frames) == (2 if name == "pointer_click" else 1), (name, structured)
             files = [Path(frame["path"]).read_bytes() for frame in frames] if flags else []
@@ -186,14 +184,14 @@ async def _capture_with_every_tool(
             assert images(result) == files, name
             results[name] = _comparable(structured)
             if name in {"pointer_hold", "keyboard_hold"}:
-                await client.call_structured(name, {**actions[name], "phase": "release"})
+                await call_structured(client, name, {**actions[name], "phase": "release"})
         assert len(user.requests) == 1
 
-        failed = await client.call_result(
+        failed = await client.call_tool(
             "window_focus", {"window": {"id": "none"}, "capture": {"delays_ms": [0]}}
         )
         assert failed.is_error and images(failed) == []
-        await client.call_structured("session_stop")
+        await call_structured(client, "session_stop")
     zoo.expect("closed: Zoo Utility")
     return results
 
@@ -249,7 +247,6 @@ def test_a_failed_capture_names_each_attempt_and_keeps_the_action(
         screenshot_provider_unavailable(probe.dbus_address),
     ):
         session = session_of(engine)
-        assert engine._server is not None
         for attempt in (1, 2):
             with pytest.raises(RuntimeError) as failed:
                 engine.screen_capture()
@@ -264,11 +261,11 @@ def test_a_failed_capture_names_each_attempt_and_keeps_the_action(
             assert warning.startswith(
                 "frame capture failed after the action: Frame burst capture failed: ScreenShot2 ("
             )
-            assert f"\nWarning: {warning}" in pressed.render()
+            assert f"\nWarning: {warning}" in pressed.tool_text
             probe.wait_for_entry("a" * attempt)
             if attempt == 1:
-                threads, files = _resources(engine._server.pid)
-        after = _resources(engine._server.pid)
+                threads, files = _resources(engine.process.pid)
+        after = _resources(engine.process.pid)
         # The press was sent once each time, although its frames failed.
         assert probe.entry_text() == "aa"
         assert after[0] <= threads and after[1] <= files, (threads, files, after)

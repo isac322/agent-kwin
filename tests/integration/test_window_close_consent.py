@@ -12,11 +12,12 @@ from typing import TYPE_CHECKING, ClassVar
 import anyio
 import pytest
 from _asserts import wait_until
-from mcp_harness import ERAS, ScriptedUser, running_client
-from mcp_support import WireEngine
+from mcp_harness import ERAS, ScriptedUser, call_structured, running_client
 from session_harness import live_kwin
 from session_support import is_gone
 from windows_support import assert_nothing_closed, main_window, running_zoo
+
+from driver.core import AutomationEngine
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -38,7 +39,7 @@ def _connection(live: LiveKWin) -> dict[str, str]:
     return {"dbus_address": live.dbus_address, "wayland_display": live.wayland_display}
 
 
-class _AskedEngine(WireEngine):
+class _AskedEngine(AutomationEngine):
     capabilities: ClassVar = {"elicitation": {"form": {}}}
 
 
@@ -65,14 +66,14 @@ class TestLiveDesktop:
         oracle, user = live.oracle(), ScriptedUser()
         window = {"window": {"id": main_window(oracle, zoo).id}}
         async with running_client(era, elicitation_callback=user) as client:
-            await client.call_structured("session_connect", _connection(live))
+            await call_structured(client, "session_connect", _connection(live))
             user.answer = "decline"
-            result, _ = await client.call_structured("window_close", window)
+            result, _ = await call_structured(client, "window_close", window)
             assert (result["requested"], result["consent"]) == (False, "declined"), result
             await anyio.to_thread.run_sync(assert_nothing_closed, oracle, zoo)
 
             user.answer = "confirm"
-            result, _ = await client.call_structured("window_close", window)
+            result, _ = await call_structured(client, "window_close", window)
             assert (result["requested"], result["consent"]) == (True, "accepted"), result
             await anyio.to_thread.run_sync(zoo.expect, "closed: Zoo")
             assert len(user.requests) == 2
@@ -87,8 +88,8 @@ class TestLiveDesktop:
         client.session_connect(dbus_address=live.dbus_address, wayland_display=live.wayland_display)
         pid = client.app_launch("sleep 600").pid
         client.submit_call("window_close", {"window": {"id": main_window(oracle, zoo).id}})
-        server = client._server
-        assert server is not None and server.stdin is not None and server.stdout is not None
+        server = client.process
+        assert server.stdin is not None and server.stdout is not None
         question = json.loads(server.stdout.readline())
         assert question["method"] == "elicitation/create", question
         assert not is_gone(pid)
@@ -110,10 +111,10 @@ async def test_a_virtual_session_never_asks_even_if_live_closes_are_refused() ->
         ERAS[0], "--live-consent=refuse", elicitation_callback=user
     ) as client:
         size = {"screen_width": 1280, "screen_height": 800}
-        info, _ = await client.call_structured("session_start", size)
+        info, _ = await call_structured(client, "session_start", size)
         with running_zoo(info["dbus_address"], info["wayland_socket"]) as zoo:
-            result, _ = await client.call_structured("window_close", {"window": {"active": True}})
+            result, _ = await call_structured(client, "window_close", {"window": {"active": True}})
             assert (result["requested"], result["consent"]) == (True, "not_required"), result
             await anyio.to_thread.run_sync(zoo.expect, "closed: Zoo")
         assert user.requests == []
-        await client.call_structured("session_stop")
+        await call_structured(client, "session_stop")

@@ -26,7 +26,7 @@ from session_support import (
     traces,
 )
 
-from driver._binary import BINARY
+from driver.core import BINARY
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

@@ -27,7 +27,7 @@ from hostile_text import (
     window_command,
 )
 
-from driver.models import Locator, PartialRect, RefAddr, StrictAddr, Wait, WindowSelector
+from driver.core import Locator, PartialRect, RefAddr, StrictAddr, Wait, WindowSelector
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -50,7 +50,7 @@ class TestHostileText:
         children = [Node(NAME, role=ROLE, actions=[ACTION, "Press"]), button("plain")]
         with FakeApp(session.info.dbus_address, APP, children):
             found = engine.element_query(HOSTILE)
-            text = found.render()
+            text = found.tool_text
 
         app, hostile, plain = found.elements
         assert (app.name, app.app, hostile.name, hostile.role) == (APP, APP, NAME, ROLE)
@@ -79,9 +79,9 @@ class TestHostileText:
             sent = engine.element_act(ref, ACTION)
             assert sent.dispatch == "sent_unconfirmed"
             assert sent.dispatch_error is not None and ERROR in sent.dispatch_error
-            assert_contained(sent.render(), 2)
+            assert_contained(sent.tool_text, 2)
         with FakeApp(bus, APP, [Node(NAME, role=ROLE, actions=[ACTION])]):
-            assert_contained(engine.element_act(everything, ACTION).render(), 2)
+            assert_contained(engine.element_act(everything, ACTION).tool_text, 2)
         unreadable = Node(NAME, actions=["Press"], fault="Name", error=ERROR)
         with FakeApp(bus, APP, [unreadable]):
             assert_contained(
@@ -99,11 +99,11 @@ class TestHostileText:
             renamed = engine.element_query(
                 Locator(app="hostile", query="Cancel", role="x"), wait=once
             )
-            assert_contained(renamed.render(), 3)
+            assert_contained(renamed.tool_text, 3)
             app.set_delay(5.0)  # longer than any answer is waited for
             silent = engine.element_query(HOSTILE, wait=once)
         assert [unanswered.app for unanswered in silent.unanswered] == [APP]
-        assert_contained(silent.render(), 3)
+        assert_contained(silent.tool_text, 3)
 
     def test_window_strings_stay_in_their_fields(self, session: Session) -> None:
         engine = session.engine
@@ -115,16 +115,16 @@ class TestHostileText:
         listed = engine.window_list(WindowSelector(app_id="hostile"))
         assert [w.app_id for w in listed.windows] == [APP_ID, APP_ID]
         assert all(w.caption.startswith(CAPTION.strip("\u202e ")) for w in listed.windows)
-        assert_contained(listed.render(), 1 + 2 * 7)
+        assert_contained(listed.tool_text, 1 + 2 * 7)
         with pytest.raises(RuntimeError, match="2 windows match") as ambiguous:
             engine.window_focus(WindowSelector(app_id="hostile"))
         assert_contained(str(ambiguous.value), 2)
 
         target = WindowSelector(id=windows[0].id)
-        assert_contained(engine.window_focus(target).render(), 1 + 7)
-        placed = engine.window_place(target, frame=PartialRect(x=10, y=20)).render()
+        assert_contained(engine.window_focus(target).tool_text, 1 + 7)
+        placed = engine.window_place(target, frame=PartialRect(x=10, y=20)).tool_text
         assert MARK in placed and MARK not in outside_quotes(placed), placed
-        assert_contained(engine.window_close(target).render(), 1)
+        assert_contained(engine.window_close(target).tool_text, 1)
 
     def test_desktop_name_stays_in_its_field(self, session: Session) -> None:
         engine = session.engine
@@ -146,4 +146,4 @@ class TestHostileText:
         )
         desktops = engine.desktop_list()
         assert [desktop.name for desktop in desktops.desktops][1:] == [name]
-        assert_contained(desktops.render(), 1 + 2 * 2)
+        assert_contained(desktops.tool_text, 1 + 2 * 2)

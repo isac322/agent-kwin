@@ -42,13 +42,11 @@ from session_support import (
     traces,
 )
 
-from driver.models import ElementPoint, Locator, PartialRect, ScreenSize, WindowSelector
+from driver.core import AutomationEngine, ElementPoint, Json, Locator, PartialRect, WindowSelector
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from driver.core import AutomationEngine
-    from driver.models import SessionInfo
 
 KWRITE = WindowSelector(app_id="kwrite")
 
@@ -64,7 +62,7 @@ def test_a_session_starts_whole_and_leaves_nothing(engine: AutomationEngine) -> 
     # Neither the accessibility bus nor a sound server is missing.
     assert info.warnings == []
     assert (info.accessibility, info.input_backend) == ("on", "eis")
-    assert info.screen == ScreenSize(width=1280, height=800)
+    assert info.screen == {"width": 1280, "height": 800}
     screen = "var g = workspace.screens[0].geometry; report([g.width, g.height]);"
     assert KWinOracle(info.dbus_address).run(screen) == [1280, 800]
     assert (RUNTIME / info.wayland_socket).is_socket()
@@ -117,8 +115,7 @@ def test_the_accessibility_bus_starts_without_dbus_activation(
     assert_nothing_left(before)
 
 
-def _xprop(info: SessionInfo, name: str, key: Path) -> str:
-    assert info.x11_display is not None
+def _xprop(info: Json, name: str, key: Path) -> str:
     env = os.environ | {"DISPLAY": info.x11_display, "XAUTHORITY": str(key)}
     command = ["xprop", "-root", name]
     done = subprocess.run(command, env=env, capture_output=True, text=True, timeout=20)
@@ -149,7 +146,6 @@ def test_an_x11_app_works_like_any_other(engine: AutomationEngine, tmp_path: Pat
     # Elements report where they are, also after the move, and a click there arrives.
     save = Locator(app="kwrite", query="Save", role="button")
     button = next(e for e in engine.element_query(locator=save).elements if e.name == "Save")
-    assert button.ref is not None
     engine.pointer_click(ElementPoint(ref=button.ref))
     # As bytes: kwrite may be in the middle of writing them.
     text = "to X11 한글".encode()
@@ -281,7 +277,7 @@ def test_apps_in_an_isolated_home_share_its_settings(
     fifo = tmp_path / "go"
     os.mkfifo(fifo)
     info = engine.session_start(home="isolated")
-    assert info.home_dir is not None and info.warnings == []
+    assert info.warnings == []
 
     def python(script: str, *args: str) -> str:
         return shlex.join([sys.executable, "-c", script, *args])

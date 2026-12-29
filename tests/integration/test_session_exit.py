@@ -39,8 +39,7 @@ from session_support import (
     traces,
 )
 
-from driver._binary import BINARY
-from driver.models import Point, Retention
+from driver.core import BINARY, Point, Retention
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
@@ -80,7 +79,6 @@ def test_the_exit_releases_held_input_and_keeps_what_it_should(
     log = tmp_path / "events.jsonl"
     with Server() as server:
         info = server.session_start(home="isolated", retention=Retention(artifacts=True))
-        assert info.home_dir is not None
         # It ignores SIGTERM, so it lives to see the releases that come just before.
         command = f"sh -c {shlex.quote(f"trap '' TERM; exec {PROBE_COMMAND}")}"
         app = server.app_launch(command, env=probe_env(log))
@@ -106,12 +104,11 @@ def test_the_exit_releases_held_input_and_keeps_what_it_should(
 def test_a_busy_server_ends_the_session_as_well(before: set[str]) -> None:
     with neighbour(), Server() as server:
         info = server.session_start(home="isolated", retention=Retention(artifacts=True))
-        assert info.home_dir is not None
         # As Go does with its module cache.
         script = 'mkdir -p "$HOME/locked/inner"; chmod 0 "$HOME/locked"; echo done; exec sleep 600'
         app = server.app_launch(f"sh -c {shlex.quote(script)}")
         wait_until(lambda: server.app_log(app.pid).lines == ["done"], "the app did not start")
-        server.send_long_call()
+        server.submit_long_call()
         assert REGISTRY in server.leave()
         assert Path(app.log_path).read_text() == "done\n"
         shutil.rmtree(info.artifacts_dir)
@@ -123,7 +120,7 @@ def test_a_client_that_is_gone_does_not_delay_a_busy_exit(before: set[str]) -> N
     with Server() as server:
         server.session_start()
         server.app_launch("sleep 600")
-        server.send_long_call()
+        server.submit_long_call()
         assert server.process.stderr is not None and server.process.stdout is not None
         server.process.stderr.close()
         server.process.stdout.close()
@@ -143,7 +140,7 @@ def test_a_client_that_stopped_reading_does_not_hold_the_exit(stream: str) -> No
             while True:
                 os.write(filler, b"x")
         os.close(filler)
-        server.send_call("session_info")
+        server.submit_call("session_info")
         server.process.send_signal(signal.SIGTERM)
         assert server.process.wait(15) == 128 + signal.SIGTERM
 
@@ -152,14 +149,14 @@ def test_a_signal_amid_calls_decides_the_exit_code() -> None:
     for delay_ms in (0, 1, 2, 4, 8):
         with Server() as server:
             for _ in range(200):
-                server.send_call("session_stop")
+                server.submit_call("session_stop")
             time.sleep(delay_ms / 1000)
             server.leave(signal.SIGTERM)
 
 
 def test_an_exit_during_a_start_stops_it(before: set[str]) -> None:
     with Server() as server:
-        server.send_call("session_start")
+        server.submit_call("session_start")
         supervisor(server.process.pid)
         server.leave()
         assert_nothing_left(before)
@@ -176,7 +173,7 @@ def test_an_exit_during_a_start_kills_what_ignores_sigterm(
 ) -> None:
     _stubborn_kwin(tmp_path, monkeypatch)
     with neighbour(), Server() as server:
-        server.send_call("session_start")
+        server.submit_call("session_start")
         wait_until(lambda: tagged("stubborn-child"), "the stub did not start")
         assert REGISTRY in server.leave(signal.SIGTERM)
         assert_nothing_left(before)
@@ -195,7 +192,7 @@ def test_an_exit_interrupts_a_call_that_waits(
 ) -> None:
     with Server() as server:
         server.session_start()
-        server.send_call(tool, **arguments)
+        server.submit_call(tool, arguments)
         time.sleep(0.5)
         started = time.monotonic()
         assert SERIALIZED in server.leave(signal.SIGTERM)
@@ -208,7 +205,7 @@ def test_an_exit_does_not_wait_for_a_kwin_that_hangs(before: set[str]) -> None:
         server.session_start()
         kwin = group(supervisor(server.process.pid))["kwin_wayland"]
         wait = {"timeout_ms": 60000}
-        server.send_call("element_query", locator={"query": "absent"}, wait=wait)
+        server.submit_call("element_query", {"locator": {"query": "absent"}, "wait": wait})
         time.sleep(0.5)
         os.kill(kwin, signal.SIGSTOP)
         server.leave()
@@ -220,7 +217,7 @@ def test_no_app_of_a_burst_outlives_the_server(before: set[str]) -> None:
     with Server() as server:
         server.session_start()
         for _ in range(100):
-            server.send_call("app_launch", command="bash -c 'exec -a burst-app sleep 600'")
+            server.submit_call("app_launch", {"command": "bash -c 'exec -a burst-app sleep 600'"})
         wait_until(lambda: tagged("burst-app"), "no app started")
         server.leave()
         wait_until(lambda: not tagged("burst-app"), "an app is left")
@@ -248,11 +245,11 @@ def test_an_exit_leaves_the_desktop_as_it_was(busy: bool, live: LiveKWin) -> Non
         assert info.accessibility == "switched_on"
         apps = [server.app_launch(VERY_SLOW_APP).pid for _ in range(SLOW_APPS)]
         if busy:
-            server.send_long_call()
+            server.submit_long_call()
         else:
             # Its helper process has to end as well.
             wait = {"timeout_ms": 60000}
-            server.send_call("element_query", locator={"query": "absent"}, wait=wait)
+            server.submit_call("element_query", {"locator": {"query": "absent"}, "wait": wait})
             time.sleep(0.5)
         assert (REGISTRY if busy else SERIALIZED) in server.leave()
         assert not [pid for pid in apps if group(pid)]

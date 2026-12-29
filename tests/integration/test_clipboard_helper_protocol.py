@@ -30,7 +30,7 @@ from media_support import (
 from session_harness import live_kwin
 from session_support import group, stopped
 
-from driver._binary import BINARY
+from driver.core import BINARY
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
