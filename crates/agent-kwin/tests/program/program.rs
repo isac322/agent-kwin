@@ -3,7 +3,7 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::Duration;
@@ -104,11 +104,16 @@ impl Server {
         writeln!(self.stdin.as_ref().unwrap(), "{message}").unwrap();
     }
 
-    /// The whole response, so that a test can check a protocol error too.
-    pub fn request(&mut self, method: &str, params: Value) -> Value {
+    fn ask(&mut self, method: &str, params: Value) -> u64 {
         self.last_id += 1;
         let id = self.last_id;
         self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+        id
+    }
+
+    /// The whole response, so that a test can check a protocol error too.
+    pub fn request(&mut self, method: &str, params: Value) -> Value {
+        let id = self.ask(method, params);
         loop {
             let mut line = String::new();
             assert_ne!(self.stdout.read_line(&mut line).unwrap(), 0, "the server ended: {method}");
@@ -143,6 +148,28 @@ impl Server {
         let (failed, text) = self.call(tool, arguments);
         assert!(failed, "{tool} {arguments}: {text}");
         text
+    }
+
+    /// The structured result of a call that succeeds.
+    pub fn result(&mut self, tool: &str, arguments: &Value) -> Value {
+        let mut answer = self.request("tools/call", json!({"name": tool, "arguments": arguments}));
+        let result = &mut answer["result"];
+        assert_ne!(result["isError"], true, "{tool} {arguments}: {result}");
+        result["structuredContent"].take()
+    }
+
+    /// Call a tool without waiting for its result.
+    pub fn begin(&mut self, tool: &str, arguments: &Value) {
+        self.ask("tools/call", json!({"name": tool, "arguments": arguments}));
+    }
+
+    /// End the server by the end of its input, or by `signal`.
+    pub fn end(&mut self, signal: Option<Signal>) -> ExitStatus {
+        match signal {
+            Some(signal) => kill_process(Pid::from_child(&self.process.child), signal).unwrap(),
+            None => self.stdin = None,
+        }
+        self.process.child.wait().unwrap()
     }
 }
 

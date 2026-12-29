@@ -1,13 +1,10 @@
-"""Shared parts of the input tests: a desktop with keyboard layouts, KWin's device changes, and
-the text that a keymap makes of key events.
-"""
+"""Shared parts of the input tests: a desktop with keyboard layouts, and KWin's device changes."""
 
 from __future__ import annotations
 
-import ctypes
 import time
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Final
 
 import dbus
 import dbus.bus
@@ -20,10 +17,9 @@ from session_harness import live_kwin
 from visual_harness import set_output_scale
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterable
+    from collections.abc import Generator
     from pathlib import Path
 
-    from input_fakes import Event
     from probe_session import Probe
     from session_harness import LiveKWin
 
@@ -133,60 +129,3 @@ def replace_keyboard(probe: Probe) -> None:
 def replace_pointer(session: SessionInfo, scale: float) -> None:
     """Rescale the output through KScreen: KWin replaces the absolute pointer and touch device."""
     set_output_scale(session.dbus_address, session.wayland_socket, scale)
-
-
-# -- key events to text ------------------------------------------------------
-
-_MODIFIER_KEYSYMS: Final = frozenset(
-    {"Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Super_L", "ISO_Level3_Shift"}
-)
-_EFFECTIVE_MODIFIERS: Final = 1 << 3
-
-
-def _load_xkbcommon() -> ctypes.CDLL:
-    lib = ctypes.CDLL("libxkbcommon.so.0")
-    ptr, u32 = ctypes.c_void_p, ctypes.c_uint32
-    signatures: dict[str, tuple[Any, list[Any]]] = {
-        "xkb_context_new": (ptr, [ctypes.c_int]),
-        "xkb_context_unref": (None, [ptr]),
-        "xkb_keymap_new_from_string": (ptr, [ptr, ctypes.c_char_p, ctypes.c_int, ctypes.c_int]),
-        "xkb_keymap_unref": (None, [ptr]),
-        "xkb_state_new": (ptr, [ptr]),
-        "xkb_state_unref": (None, [ptr]),
-        "xkb_state_update_key": (ctypes.c_int, [ptr, u32, ctypes.c_int]),
-        "xkb_state_key_get_one_sym": (u32, [ptr, u32]),
-        "xkb_state_mod_name_is_active": (ctypes.c_int, [ptr, ctypes.c_char_p, ctypes.c_int]),
-        "xkb_keysym_get_name": (ctypes.c_int, [u32, ctypes.c_char_p, ctypes.c_size_t]),
-        "xkb_keysym_to_utf8": (ctypes.c_int, [u32, ctypes.c_char_p, ctypes.c_size_t]),
-    }
-    for name, (result, arguments) in signatures.items():
-        function = getattr(lib, name)
-        function.restype, function.argtypes = result, arguments
-    return lib
-
-
-def typed_with(keymap: bytes, events: Iterable[Event]) -> list[str]:
-    """What an application gets from key events: ``a``, ``Control+a``, or a dead key's name."""
-    lib = _load_xkbcommon()
-    context = lib.xkb_context_new(0)
-    compiled = lib.xkb_keymap_new_from_string(context, keymap, 1, 0)
-    assert compiled, "the keymap does not compile"
-    state = lib.xkb_state_new(compiled)
-    typed = []
-    try:
-        for event in events:
-            code, pressed = (int(value) for value in event.value)
-            keysym = lib.xkb_state_key_get_one_sym(state, code + X_KEYCODE_OFFSET)
-            text = ctypes.create_string_buffer(64)
-            lib.xkb_keysym_get_name(keysym, text, len(text))
-            if pressed and (name := text.value.decode()) not in _MODIFIER_KEYSYMS:
-                if lib.xkb_keysym_to_utf8(keysym, text, len(text)) > 0:
-                    name = text.value.decode()
-                control = lib.xkb_state_mod_name_is_active(state, b"Control", _EFFECTIVE_MODIFIERS)
-                typed.append(f"Control+{name}" if control == 1 else name)
-            lib.xkb_state_update_key(state, code + X_KEYCODE_OFFSET, pressed)
-    finally:
-        lib.xkb_state_unref(state)
-        lib.xkb_keymap_unref(compiled)
-        lib.xkb_context_unref(context)
-    return typed

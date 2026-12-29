@@ -589,42 +589,42 @@ tests = ["crates/agent-kwin/src/a11y.rs::the_least_recently_used_ref_is_evicted"
 [QA-ESC-001]
 title = "dbus_call dbus-send string args, all basic types"
 priority = "P1"
-tests = ["tests/integration/test_dbus_call.py::test_every_type_as_a_dbus_send_string"]
+tests = ["crates/agent-kwin/tests/program/dbus.rs::every_type_arrives_and_returns"]
 
 [QA-ESC-002]
 title = "dbus_call range checks and malformed args fail before send"
 priority = "P1"
 tests = [
-    "tests/integration/test_dbus_call.py::test_arguments_that_do_not_fit_send_nothing",
+    "crates/agent-kwin/tests/program/dbus.rs::arguments_that_do_not_fit_send_nothing",
     "crates/agent-kwin/src/dbus_args.rs::text_errors",
 ]
 
 [QA-ESC-003]
 title = "Typed JSON args mixable with strings"
 priority = "P1"
-tests = ["tests/integration/test_dbus_call.py::test_typed_json_arguments_mix_with_strings"]
+tests = ["crates/agent-kwin/tests/program/dbus.rs::typed_json_arguments_mix_with_strings"]
 
 [QA-ESC-004]
 title = "Introspection: Qt overload selection; mismatch lists signatures"
 priority = "P1"
-tests = ["tests/integration/test_dbus_call.py::test_the_arguments_select_the_qt_overload"]
+tests = ["crates/agent-kwin/tests/program/dbus.rs::the_arguments_select_the_qt_overload"]
 
 [QA-ESC-005]
 title = "Non-introspectable service: unmarshalled send"
 priority = "P1"
 tests = [
-    "tests/integration/test_dbus_call.py::test_a_service_without_introspection_gets_the_own_signatures",
+    "crates/agent-kwin/tests/program/dbus.rs::a_service_may_refuse_introspection",
 ]
 
 [QA-ESC-006]
 title = "Remote error text 'D-Bus error: <name>: <detail>'"
 priority = "P1"
-tests = ["tests/integration/test_dbus_call.py::test_errors_of_the_bus_and_of_the_service"]
+tests = ["crates/agent-kwin/tests/program/dbus.rs::replies_and_errors_are_those_of_the_service"]
 
 [QA-ESC-007]
 title = "Reply rendering and structured {reply, signature}"
 priority = "P1"
-tests = ["tests/integration/test_dbus_call.py::test_replies_equal_what_dbus_send_prints"]
+tests = ["crates/agent-kwin/tests/program/dbus.rs::replies_and_errors_are_those_of_the_service"]
 
 [QA-ESC-008]
 title = "dbus_call against KWin itself; works on the session bus only"
@@ -634,7 +634,7 @@ tests = ["tests/e2e/test_distro_commands.py::test_dbus_call_finds_the_methods_kw
 [QA-ESC-009]
 title = "dbus_call injection: args are typed values, never shell or script"
 priority = "P0"
-tests = ["tests/integration/test_dbus_call.py::test_arguments_never_reach_a_shell_or_another_bus"]
+tests = ["crates/agent-kwin/tests/program/dbus.rs::an_argument_never_reaches_a_shell"]
 
 [QA-ESC-010]
 title = "wayland_list: raw lines plus parsed globals[] (additive)"
@@ -900,7 +900,7 @@ tests = ["crates/agent-kwin/src/input.rs::gestures_keep_their_pace"]
 title = "Gesture failure releases what it pressed (finally)"
 priority = "P0"
 tests = [
-    "tests/integration/test_input_eis_native.py::test_server_exit_ends_a_drag",
+    "crates/agent-kwin/tests/program/input.rs::the_end_of_the_server_ends_a_drag",
     "crates/agent-kwin/src/input.rs::failed_gestures_release_what_they_pressed",
     "crates/agent-kwin/src/input.rs::aborted_holds_release_what_they_pressed",
 ]
@@ -1003,7 +1003,7 @@ tests = [
 title = "Unicode paste chord touching a held ctrl is refused before the clipboard is touched; wtype route unaffected"
 priority = "P0"
 tests = [
-    "tests/integration/test_unicode_paste.py::test_unicode_through_a_virtual_keyboard",
+    "crates/agent-kwin/tests/program/virtual_keyboard.rs::unicode_goes_to_a_virtual_keyboard",
     "crates/agent-kwin/src/input.rs::a_refused_paste_chord_ends_the_call_before_any_input",
 ]
 
@@ -1038,7 +1038,7 @@ tests = ["crates/agent-kwin/src/engine.rs::refused_input_sends_nothing_and_leave
 title = "Live hazard: held modifier released on server exit"
 priority = "P0"
 tests = [
-    "tests/integration/test_input_eis_native.py::test_server_exit_releases_everything",
+    "crates/agent-kwin/tests/program/input.rs::the_end_of_the_server_releases_everything",
     "tests/e2e/test_distro_input.py::test_server_exit_releases_what_it_held",
 ]
 
@@ -1046,7 +1046,7 @@ tests = [
 title = "EIS disconnect clears held sets eagerly with a warning; session_info revalidates"
 priority = "P0"
 tests = [
-    "tests/integration/test_input_eis_native.py::test_disconnect_fails_every_tool_fast_and_stop_is_quiet",
+    "crates/agent-kwin/tests/program/input.rs::after_a_disconnect_every_tool_fails_at_once_and_the_stop_is_quiet",
     "crates/agent-kwin/src/engine.rs::a_lost_input_connection_is_reported_by_info_and_by_stop",
 ]
 
@@ -1071,7 +1071,7 @@ tests = [
 [QA-INP-049]
 title = "Server shutdown mid-gesture releases input"
 priority = "P1"
-tests = ["tests/integration/test_input_eis_native.py::test_server_exit_ends_a_drag"]
+tests = ["crates/agent-kwin/tests/program/input.rs::the_end_of_the_server_ends_a_drag"]
 
 [QA-INP-050]
 title = "Held state: press/move/release, refusal rule, disconnect, replacement, warnings"
@@ -1151,7 +1151,7 @@ priority = "P1"
 tests = [
     "tests/e2e/test_distro_clipboard.py::test_unicode_typing_puts_every_format_back",
     "tests/integration/test_unicode_paste.py::test_repeated_pastes_leave_one_owner_and_no_trace_of_the_text",
-    "tests/integration/test_unicode_paste.py::test_unicode_through_a_virtual_keyboard",
+    "crates/agent-kwin/tests/program/virtual_keyboard.rs::unicode_goes_to_a_virtual_keyboard",
     "crates/agent-kwin/src/input.rs::a_refused_paste_chord_ends_the_call_before_any_input",
 ]
 
@@ -1228,7 +1228,7 @@ tests = [
 title = "fingers=N vertical 20 px spread, 1 to 16, others rejected"
 priority = "P1"
 tests = [
-    "tests/integration/test_input_eis_native.py::test_libeis_takes_the_most_fingers_a_swipe_can_have",
+    "crates/agent-kwin/tests/program/input.rs::a_swipe_may_use_every_contact",
     "tests/e2e/test_distro_input.py::test_swipe_that_kwin_takes_as_a_global_gesture",
     "crates/agent-kwin/src/input.rs::touch_gestures_place_and_move_every_finger",
     "crates/agent-kwin/src/engine.rs::a_swipe_has_at_most_the_fingers_kwin_takes",
@@ -1252,9 +1252,8 @@ title = "Touch EIS setup errors and fallback to the pointer slot"
 priority = "P1"
 tests = [
     "tests/integration/test_cli_surface.py::test_a_session_without_eis_names_the_remedy",
-    "tests/integration/test_input_eis_native.py::test_failed_handshake_is_reported_and_disconnected",
-    "tests/integration/test_input_eis_native.py::test_a_descriptor_that_is_no_socket_leaves_a_session_without_input",
-    "tests/integration/test_input_eis_native.py::test_no_touch_capability",
+    "crates/agent-kwin/tests/program/input.rs::a_failed_handshake_leaves_a_session_without_input",
+    "crates/agent-kwin/tests/program/input.rs::a_pointer_without_touch_refuses_a_tap",
     "crates/agent-kwin/src/eis.rs::a_seat_without_a_pointer_or_keyboard_fails_the_handshake",
     "crates/agent-kwin/src/eis.rs::a_closed_connection_fails_every_sender",
 ]
@@ -1684,7 +1683,7 @@ title = "Server exit (stdin EOF / SIGTERM) runs serialized session_stop honourin
 priority = "P0"
 tests = [
     "tests/integration/test_session_exit.py::test_the_exit_releases_held_input_and_keeps_what_it_should",
-    "tests/integration/test_input_eis_native.py::test_server_exit_releases_everything",
+    "crates/agent-kwin/tests/program/input.rs::the_end_of_the_server_releases_everything",
 ]
 
 [QA-SES-021]
@@ -2222,8 +2221,8 @@ title = "Text and shortcuts on a live desktop with a non-US layout"
 priority = "P0"
 tests = [
     "tests/e2e/test_distro_input.py::test_two_layouts_and_a_moved_modifier",
-    "tests/integration/test_input_eis_native.py::test_text_and_shortcuts_follow_the_layout",
-    "tests/integration/test_input_eis_native.py::test_modifiers_follow_the_keyboard_options",
+    "crates/agent-kwin/tests/program/input.rs::text_and_shortcuts_follow_the_layout",
+    "crates/agent-kwin/tests/program/input.rs::modifiers_follow_the_keyboard_options",
 ]
 
 [QA-INP-074]
@@ -2240,9 +2239,9 @@ tests = [
 title = "Characters without a reliable key are refused before input"
 priority = "P1"
 tests = [
-    "tests/integration/test_input_eis_native.py::test_characters_are_refused_when_the_layout_is_unknown",
+    "crates/agent-kwin/tests/program/input.rs::characters_are_refused_when_the_layout_is_unknown",
     "tests/e2e/test_distro_input.py::test_shortcuts_on_a_layout_without_latin_letters",
-    "tests/integration/test_input_eis_native.py::test_missing_libxkbcommon_refuses_characters_only",
+    "crates/agent-kwin/tests/program/input.rs::without_libxkbcommon_only_characters_are_refused",
     "crates/agent-kwin/src/input.rs::letters_missing_from_the_layout_are_shortcuts_only",
     "crates/agent-kwin/src/layout.rs::a_shortcut_letter_comes_from_the_first_layout_that_has_it",
 ]

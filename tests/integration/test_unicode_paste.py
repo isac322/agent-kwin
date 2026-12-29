@@ -22,7 +22,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 from _asserts import wait_until
-from input_fakes import VirtualKeyboardCompositor, fake_kwin
 from media_support import (
     HINT_MIME,
     TRANSIENT_MIMES,
@@ -42,7 +41,6 @@ from session_support import DIRECT_START, deny_activation, stopped
 
 from driver._binary import BINARY
 from driver.core import AutomationEngine, EngineError
-from driver.models import HeldInput
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
@@ -460,34 +458,6 @@ class TestSharedDesktop:
 
 
 # ── other routes and a replaced program ───────────────────────────────────
-
-
-@pytest.mark.qa("QA-INP-039")
-@pytest.mark.qa("QA-INP-059")
-def test_unicode_through_a_virtual_keyboard(engine: AutomationEngine, tmp_path: Path) -> None:
-    """Where a compositor, unlike KWin, has a virtual keyboard, text is typed on that alone.
-
-    The route presses none of the session's keys, so a held ctrl neither matters nor changes.
-    """
-    # More distinct characters than one keymap page holds, so the keymap is replaced once.
-    text = "한글 é\tA\n" + "".join(chr(code) for code in range(0x3041, 0x3041 + 60)) + "é"
-    compositor = VirtualKeyboardCompositor(tmp_path / "wayland")
-    try:
-        with fake_kwin(compositor.display) as kwin:
-            engine.session_connect(
-                dbus_address=kwin.dbus_address, wayland_display=compositor.display
-            )
-            engine.keyboard_hold("press", "ctrl")
-            kwin.forget()
-            typed = engine.keyboard_type(text, method="unicode")
-            assert (typed.route, typed.chars) == ("wtype", len(text))
-            assert typed.held == HeldInput(keys=["ctrl"])
-            assert compositor.typed == text
-            assert kwin.events() == []
-            engine.keyboard_hold("release", "ctrl")
-            engine.session_stop()
-    finally:
-        compositor.close()
 
 
 def test_a_running_server_survives_an_upgrade_of_its_file(
