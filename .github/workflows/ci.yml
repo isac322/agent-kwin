@@ -27,14 +27,19 @@ concurrency:
 
 jobs:
   # The Python code and the documents. `tests/unit` checks the documents, the scripts and the test
-  # tools. The applications of the tests use PyGObject and dbus-python, which have no wheels, so ty
-  # needs the headers to build them.
+  # tools. The applications of the tests use PyGObject and dbus-python, which have no wheels. uv's
+  # cache keeps those that an earlier run has built.
   lint:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
-      - run: |
+        id: uv
+        with:
+          cache-suffix: lint
+      - name: Install the headers to build them
+        if: steps.uv.outputs.cache-hit != 'true'
+        run: |
           sudo apt-get update
           sudo apt-get install -y libcairo2-dev libgirepository-2.0-dev libdbus-1-dev pkg-config
       - run: uv sync --locked --no-install-project
@@ -169,6 +174,7 @@ jobs:
       - run: python3 scripts/third_party_licenses.py --check
       # At once, because rustc uses one core for most of the time. cargo locks its output directory.
       - run: |
+          mkdir --parents "$CARGO_TARGET_DIR"
           cp --archive "$CARGO_TARGET_DIR" "$RUNNER_TEMP/target"
           CARGO_TARGET_DIR="$RUNNER_TEMP/target" uv build packaging/agent-kwin --out-dir sdist &
           uv build --out-dir sdist
