@@ -6,13 +6,10 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::fs::{self, Permissions};
-use std::io;
 use std::os::unix::fs::{FileTypeExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
-
-use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, connect, socket_with};
 
 use crate::a11y::{Accessibility, Reading};
 use crate::clipboard;
@@ -214,13 +211,12 @@ impl Engine {
             Gate::Session | Gate::Input | Gate::Clipboard => {}
         }
         self.require_session()?;
-        if gate == Gate::Input && self.input.is_none() {
-            return Err(Error::runtime(NO_INPUT_TEXT));
-        }
-        if gate == Gate::Clipboard && !self.clipboard_enabled {
-            return Err(Error::runtime(NO_CLIPBOARD_TEXT));
-        }
-        Ok(())
+        let missing = match gate {
+            Gate::Input if self.input.is_none() => NO_INPUT_TEXT,
+            Gate::Clipboard if !self.clipboard_enabled => NO_CLIPBOARD_TEXT,
+            _ => return Ok(()),
+        };
+        Err(self.explain(Error::runtime(missing)))
     }
 
     /// Whether a session exists and its compositor still runs.
@@ -950,7 +946,7 @@ impl Engine {
         check_selector(window)?;
         self.require_session()?;
         let consent = effective_consent(self.is_live(), consent);
-        let Some(target) = self.close_target(window)? else {
+        let Some(target) = self.find_close_target(window)? else {
             return Ok(no_such_window(window.id.clone().unwrap_or_default()));
         };
         let refusal = if !target.closeable {
@@ -1490,14 +1486,7 @@ fn check_wayland_display(display: &str) -> Result<(), String> {
     if !metadata.file_type().is_socket() {
         return Err(format!("{shown} is not a Unix socket"));
     }
-    // Non-blocking: a compositor whose backlog is full must not hang the call.
-    let flags = SocketFlags::NONBLOCK | SocketFlags::CLOEXEC;
-    SocketAddrUnix::new(path.as_path())
-        .and_then(|address| {
-            let probe = socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None)?;
-            connect(&probe, &address)
-        })
-        .map_err(|errno| io::Error::from(errno).to_string())
+    clipboard::connect_at_once(&path).map(drop).map_err(|error| error.to_string())
 }
 
 /// Apply `enable` and read the desktop's accessibility switch.

@@ -200,6 +200,15 @@ impl Paths {
         fs::read_to_string(ours.then_some(&self.death)?).ok()
     }
 
+    fn record_death(&self, death: &str) -> io::Result<()> {
+        // Renamed, so that nobody reads half of it.
+        let draft = self.death.with_extension("ended.new");
+        let mut file =
+            File::options().create(true).truncate(true).write(true).mode(0o600).open(&draft)?;
+        file.write_all(death.as_bytes())?;
+        fs::rename(draft, &self.death)
+    }
+
     /// Wait until no other client starts or forgets this session.
     fn lock(&self) -> Result<File> {
         let lock = File::options()
@@ -295,11 +304,6 @@ pub fn request(session: &str, request: &Request) -> Result<Reply> {
     if starts_session(&request.tool) {
         return start(session, &paths, request);
     }
-    let mut forgetting = None;
-    if request.tool == "session_stop" && paths.death().is_some() {
-        // Not the end of a session that somebody else starts now.
-        forgetting = Some(paths.lock()?);
-    }
     if let Some(stream) = connect(&paths)? {
         if let Some(reply) = exchange(stream, request)? {
             return Ok(reply);
@@ -309,10 +313,13 @@ pub fn request(session: &str, request: &Request) -> Result<Reply> {
             return Err(died(session, &paths));
         }
     }
+    let forgets = request.tool == "session_stop" && paths.death().is_some();
+    // So that it is not the end of a session that somebody else starts now.
+    let _lock = if forgets { Some(paths.lock()?) } else { None };
     // No daemon means no session, and an engine without one gives the right answer.
     let mut engine = paths.death().map_or_else(|| Engine::new(0), Engine::after)?;
     let reply = call(&mut engine, request);
-    if forgetting.is_some() {
+    if forgets {
         let _ = fs::remove_file(&paths.death);
     }
     Ok(reply)
@@ -597,7 +604,7 @@ impl Daemon {
         let own = self.socket.is_some() && self.socket == file_id(&self.paths.socket);
         if own && !self.retired.swap(true, Ordering::SeqCst) {
             if let Some(death) = death
-                && let Err(error) = fs::write(&self.paths.death, death)
+                && let Err(error) = self.paths.record_death(death)
             {
                 eprintln!("agent-kwin daemon: cannot record that {death}: {error}");
             }

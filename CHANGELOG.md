@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-The texts of results and errors no longer imitate the Python program that kwin-mcp was until 0.12. Structured output has the same fields; `echo` and `warnings` in it are texts too, so their wording changes as well.
+The texts of results and errors no longer imitate the Python program that kwin-mcp was until 0.12. Structured output keeps its fields; `echo` and `warnings` in it are texts too, so their wording changes as well.
 
 ### Added
 

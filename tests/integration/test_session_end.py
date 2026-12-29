@@ -9,12 +9,12 @@ from __future__ import annotations
 import os
 import shutil
 import signal
-import threading
-import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING
 
 import pytest
 from _asserts import wait_until
+from kwin_oracle import KWinOracle
 from session_harness import live_kwin
 from session_support import (
     assert_nothing_left,
@@ -39,6 +39,12 @@ NEXT_STEP = "Call session_start to begin a new one."
 def _leader(engine: AutomationEngine) -> int:
     assert engine._server is not None
     return supervisor(engine._server.pid)
+
+
+def _refusal(engine: AutomationEngine) -> str:
+    with pytest.raises(EngineError) as refused:
+        engine.clipboard_read()
+    return str(refused.value)
 
 
 @pytest.mark.qa("QA-SES-029")
@@ -94,13 +100,20 @@ def test_a_kwin_that_exits_by_itself(
 
 def test_a_call_during_which_kwin_dies(engine: AutomationEngine) -> None:
     """The input was sent, so the call succeeds, and its warning tells why there is no image."""
-    engine.session_start()
+    oracle = KWinOracle(engine.session_start().dbus_address)
     kwin = group(_leader(engine))["kwin_wayland"]
-    timer = threading.Timer(1, os.kill, (kwin, signal.SIGKILL))
-    timer.start()
-    clicked = engine.pointer_click(Point(x=9, y=9), capture=Capture(delays_ms=[3000]))
-    timer.join()
-    (warning,) = [w for w in clicked.warnings if "frame capture failed" in w]
+
+    def kill_after_the_move() -> None:
+        wait_until(lambda: oracle.cursor_pos() == (9, 9), "the pointer did not move")
+        os.kill(kwin, signal.SIGKILL)
+
+    with ThreadPoolExecutor(1) as pool:
+        killed = pool.submit(kill_after_the_move)
+        moved, _ = engine.call_tool(
+            "pointer_move", target=Point(x=9, y=9), capture=Capture(delays_ms=[5000])
+        )
+        killed.result()
+    (warning,) = [w for w in moved["warnings"] if "frame capture failed" in w]
     assert "The session ended: KWin died (signal: 9 (SIGKILL))." in warning
 
 
@@ -117,7 +130,8 @@ def test_a_supervisor_that_dies_or_hangs(engine: AutomationEngine) -> None:
     os.kill(leader, signal.SIGSTOP)
     try:
         os.kill(group(leader)["kwin_wayland"], signal.SIGKILL)
-        time.sleep(0.2)
+        # What asks first cannot say that the clipboard is off either.
+        wait_until(lambda: "KWin is gone" in _refusal(engine), "the death goes unnoticed")
         assert engine.session_info().ended == "KWin is gone"
         with pytest.raises(EngineError, match=r"^The session ended: KWin is gone"):
             engine.window_list()
