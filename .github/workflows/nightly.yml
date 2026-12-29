@@ -67,10 +67,10 @@ jobs:
         run: >-
           docker build --file docker/e2e.Dockerfile --target environment
           --build-arg DISTRO=${{ matrix.distro }}
-          --cache-to "$CACHE:${{ matrix.distro }}-${{ runner.arch }},compression=zstd" .
+          --cache-to "$CACHE:${{ matrix.distro }}-${{ runner.arch }},compression=zstd,force-compression=true" .
 
       - name: Publish the dependencies of the program for pull requests
         if: github.ref == 'refs/heads/main' && matrix.distro == 'debian'
         run: >-
           docker build --file docker/e2e.Dockerfile --target dependencies
-          --build-arg PROFILE=dev --cache-to "$CACHE:program-${{ runner.arch }},compression=zstd" .
+          --build-arg PROFILE=dev --cache-to "$CACHE:program-${{ runner.arch }},compression=zstd,force-compression=true" .
