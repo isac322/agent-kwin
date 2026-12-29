@@ -360,8 +360,10 @@ fn remote_desktop(
 ) -> zbus::Result<Message> {
     let header = call.header();
     let reply = || Message::method_return(&header);
-    match header.member().map(|member| member.as_str()) {
+    let path = "/org/kde/KWin/EIS/RemoteDesktop";
+    match method_of(call, path, "org.kde.KWin.EIS.RemoteDesktop").as_deref() {
         Some("connectToEIS") => {
+            let _capabilities: i32 = call.body().deserialize()?;
             let (ours, theirs) = UnixStream::pair()?;
             let (sender, descriptor) = channel();
             let accept = move |eis: &mut Eis| {
@@ -385,6 +387,14 @@ fn remote_desktop(
         }
         _ => unknown_method(call),
     }
+}
+
+/// The method, if the call is for this object and interface.
+pub fn method_of(call: &Message, path: &str, interface: &str) -> Option<String> {
+    let header = call.header();
+    let here = header.path().is_some_and(|other| other.as_str() == path)
+        && header.interface().is_some_and(|other| other.as_str() == interface);
+    header.member().filter(|_| here).map(|member| member.to_string())
 }
 
 pub fn unknown_method(call: &Message) -> zbus::Result<Message> {

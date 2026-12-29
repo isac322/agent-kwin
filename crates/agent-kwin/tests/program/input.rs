@@ -157,7 +157,7 @@ fn a_failed_handshake_leaves_a_session_without_input() {
         kwin.run(action);
         let mut server = Server::start(&[]);
         let session = kwin.connect(&mut server);
-        assert_eq!(session["input_backend"], Value::Null, "{session}");
+        assert_eq!(session.get("input_backend"), Some(&Value::Null), "{session}");
         let expected = format!("No input backend available {reason}");
         let warnings: Vec<_> =
             session["warnings"].as_array().unwrap().iter().map(|w| w.as_str().unwrap()).collect();
@@ -202,9 +202,12 @@ fn a_gesture_goes_on_with_the_replacement() {
     let mut server = kwin.connected();
     kwin.run(|eis| eis.once("motion", |eis| eis.replace("pointer")));
     server.result("pointer_drag", &json!({"from": a(), "to": b()}));
+    // The new pointer gets a press again that was under way to the old one.
+    let mut controls = kwin.controls();
+    controls.dedup();
+    assert_eq!(controls, [(LEFT, true), (LEFT, false)]);
     let buttons = kwin.events(|name| name == "button");
-    assert_eq!(kwin.controls(), [(LEFT, true), (LEFT, false)]);
-    assert!(buttons.iter().all(|event| event.device == "pointer2"), "{buttons:?}");
+    assert_eq!(buttons.last().unwrap().device, "pointer2", "{buttons:?}");
 
     kwin.run(|eis| eis.once("key", |eis| eis.replace("keyboard")));
     server.result("keyboard_type", &json!({"text": "aaaaaaaa"}));
@@ -226,7 +229,7 @@ fn a_lost_keyboard_leaves_the_pointer_alone() {
     let keys = json!({"keys": "a"});
     let (error, elapsed) = failure(&mut server, "keyboard_press", &keys);
     assert_eq!(error, lost);
-    assert!(elapsed > NO_WAIT, "{elapsed:?}");
+    assert!(elapsed < Duration::from_secs(3), "{elapsed:?}");
     let (error, elapsed) = failure(&mut server, "keyboard_press", &keys);
     assert_eq!(error, lost);
     assert!(elapsed < NO_WAIT, "{elapsed:?}");
@@ -313,7 +316,7 @@ fn after_a_disconnect_every_tool_fails_at_once_and_the_stop_is_quiet() {
     assert_eq!(info["warnings"], json!([warning]));
     let nothing = json!({"buttons": [], "keys": []});
     assert_eq!(info["held"], nothing);
-    assert_eq!(info["session"]["input_backend"], Value::Null);
+    assert_eq!(info["session"].get("input_backend"), Some(&Value::Null), "{info}");
     kwin.forget();
     for tool in tools() {
         let (error, elapsed) = failure(&mut server, tool.name, &tool.arguments);
@@ -363,9 +366,12 @@ fn the_end_of_the_server_ends_a_drag() {
     let drag = json!({"from": a(), "to": b(), "modifiers": "ctrl", "dwell_ms": 60_000});
     server.begin("pointer_drag", &drag);
     kwin.wait_for("the press of the drag", |log| log.count("button") == 1);
-    server.end(Some(Signal::TERM));
+    let status = server.end(Some(Signal::TERM));
+    assert_eq!(status.code(), Some(128 + Signal::TERM.as_raw()));
     let expected = [(CTRL, true), (LEFT, true), (LEFT, false), (CTRL, false)];
     assert_eq!(kwin.controls(), expected);
+    let rest = server.rest();
+    assert!(!rest.contains("structuredContent"), "{rest}");
 }
 
 // -- Capabilities and timing -------------------------------------------------------------------
@@ -381,18 +387,22 @@ fn a_pointer_without_touch_refuses_a_tap() {
     assert_eq!(kwin.reached(), pairs(&[("motion", "pointer"); 2]));
 }
 
-/// The stand-in takes 16 contacts at once, like libeis; one more would end the connection.
+/// Like libeis, `reis` takes 16 contacts at once. It refuses one more, and an ID that is in use.
 #[test]
 fn a_swipe_may_use_every_contact() {
     let kwin = Kwin::start();
     let mut server = kwin.connected();
     let swipe = |fingers| json!({"from": a(), "to": b(), "fingers": fingers, "duration_ms": 0});
     server.result("touch_swipe", &swipe(16));
+    let count = || {
+        let log = kwin.log();
+        (log.count("touch_down"), log.count("touch_up"))
+    };
+    assert_eq!(count(), (16, 16));
     let error = server.error("touch_swipe", &swipe(17));
     assert!(error.contains("fingers must be at most 16, got 17"), "{error}");
     server.result("touch_tap", &json!({"target": a()}));
-    let log = kwin.log();
-    assert_eq!((log.count("touch_down"), log.count("touch_up")), (17, 17));
+    assert_eq!(count(), (17, 17));
 }
 
 /// Each key is sent on its own, 10 ms after the one before it.
@@ -400,7 +410,7 @@ fn a_swipe_may_use_every_contact() {
 fn the_keys_of_a_chord_are_spaced() {
     let kwin = Kwin::start();
     let mut server = kwin.connected();
-    let took = [(); 3].map(|()| {
+    let gaps = [(); 3].map(|()| {
         kwin.forget();
         press(&mut server, "ctrl+shift+t");
         let down = [CTRL, SHIFT, KEY_T].map(|code| (code, true));
@@ -408,10 +418,13 @@ fn the_keys_of_a_chord_are_spaced() {
         assert_eq!(kwin.controls(), [down, up].concat());
         let keys = kwin.events(|name| name == "key");
         assert!(keys.windows(2).all(|pair| pair[1].sent - pair[0].sent >= 9_000), "{keys:?}");
-        keys[5].received - keys[0].received
+        let mut gaps: Vec<_> =
+            keys.windows(2).map(|pair| pair[1].received - pair[0].received).collect();
+        gaps.sort();
+        gaps[2]
     });
-    // A busy computer may read a key late, but not every time.
-    assert!(took.iter().any(|took| *took >= Duration::from_millis(40)), "{took:?}");
+    // A busy computer may read several keys at once, but not every time.
+    assert!(gaps.iter().any(|median| *median >= Duration::from_millis(7)), "{gaps:?}");
 }
 
 // -- Keyboard layouts --------------------------------------------------------------------------

@@ -358,10 +358,10 @@ def test_a_signal_during_a_stop_cannot_skip_an_app(live: LiveKWin) -> None:
             f"wayland_display={live.wayland_display}",
             f"app_launch command={shlex.quote(SLOW_APP)}",
             *["app_launch command='bash -c \"exec -a repl-app sleep 600\"'"] * 3,
-            "session_stop",
         )
-        # The apps that end at once are gone, so the stop waits for the slow one.
         wait_until(lambda: len(tagged("repl-app")) == 3, "the apps did not start")
+        _type(repl, "session_stop")
+        # The apps that end at once are gone, so the stop waits for the slow one.
         wait_until(lambda: not tagged("repl-app"), "the stop did not begin")
         for _ in range(20):
             with contextlib.suppress(ProcessLookupError):

@@ -32,8 +32,9 @@ struct Compositor {
 impl Compositor {
     fn read_keys(&mut self) {
         let keys = mem::take(&mut self.keys);
-        let down = keys.iter().filter(|(_, down)| *down).count();
-        assert_eq!(2 * down, keys.len(), "the keymap changed while a key was down: {keys:?}");
+        // Each key goes up before the next goes down, and before the keymap changes.
+        let whole = |pair: &[_]| matches!(pair, [(down, true), (up, false)] if down == up);
+        assert!(keys.chunks(2).all(whole), "{keys:?}");
         if !keys.is_empty() {
             self.typed.push_str(&xkb::typed(&self.keymap, &keys).concat());
         }

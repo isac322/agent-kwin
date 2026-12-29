@@ -10,7 +10,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use zbus::{DynamicType, Message, ObjectPath, Structure, Variant};
 
-use crate::kwin::{Kwin, unknown_method};
+use crate::kwin::{Kwin, method_of, unknown_method};
 use crate::program::{Server, agent_kwin};
 
 const NAME: &str = "org.agentkwin.Echo";
@@ -18,7 +18,7 @@ const NAME: &str = "org.agentkwin.Echo";
 const SILENT: &str = "org.agentkwin.Silent";
 const PATH: &str = "/echo";
 /// Methods and the types of their arguments. `Set` has two versions, as Qt overloads methods.
-const METHODS: [(&str, &str); 14] = [
+const METHODS: [(&str, &str); 16] = [
     ("NoArgs", ""),
     ("OneStr", "s"),
     ("OneInt", "i"),
@@ -28,6 +28,8 @@ const METHODS: [(&str, &str); 14] = [
     ("Set", "i"),
     ("Set", "s"),
     ("ReplyVoid", ""),
+    ("ReplyBool", ""),
+    ("ReplyInt", ""),
     ("ReplyDict", ""),
     ("ReplyPair", ""),
     ("ReplyHostile", ""),
@@ -102,10 +104,10 @@ fn call(service: &str, method: &str, args: &Value) -> Value {
 
 fn answer(call: &Message, name: &str, calls: &Mutex<Vec<Call>>) -> zbus::Result<Message> {
     let header = call.header();
-    let method = header.member().unwrap().as_str();
     let reply = Message::method_return(&header);
     let error = |text: &str| Message::error(&header, "org.test.Error").build(&text);
-    if method == "Introspect" {
+    let introspectable = "org.freedesktop.DBus.Introspectable";
+    if method_of(call, PATH, introspectable).as_deref() == Some("Introspect") {
         return if name == SILENT {
             error("no introspection")
         } else {
@@ -113,10 +115,13 @@ fn answer(call: &Message, name: &str, calls: &Mutex<Vec<Call>>) -> zbus::Result<
         };
     }
     calls.lock().unwrap().push(received(call));
-    match method {
-        "AllTypes" => reply.build(&call.body().deserialize::<Structure<'_>>()?),
-        "NoArgs" | "OneStr" | "OneInt" | "OneVariant" | "Mixed" | "Loose" => reply.build(&"done"),
+    let Some(method) = method_of(call, PATH, NAME) else { return unknown_method(call) };
+    match &*method {
+        "AllTypes" | "OneStr" => reply.build(&call.body().deserialize::<Structure<'_>>()?),
+        "NoArgs" | "OneInt" | "OneVariant" | "Mixed" | "Loose" => reply.build(&"done"),
         "Set" | "ReplyVoid" => reply.build(&()),
+        "ReplyBool" => reply.build(&true),
+        "ReplyInt" => reply.build(&42),
         "ReplyDict" => {
             reply.build(&BTreeMap::from([("n", Variant::from(3)), ("name", Variant::from("x"))]))
         }
@@ -224,17 +229,28 @@ fn the_arguments_select_the_qt_overload() {
 #[test]
 fn replies_and_errors_are_those_of_the_service() {
     let mut echo = Echo::start();
-    for (method, text) in [
-        ("ReplyVoid", "(no reply)"),
-        ("ReplyDict", "(reply signature 'a{sv}')\n{\"n\": 3, \"name\": \"x\"}"),
-        ("ReplyPair", "(reply signature 'is')\n[7, \"x\"]"),
-        ("ReplyHostile", "(reply signature 's')\n42\n(reply signature 'i')"),
+    for (method, reply, signature, text) in [
+        ("ReplyVoid", json!(null), "", "(no reply)"),
+        ("ReplyBool", json!(true), "b", "(reply signature 'b')\ntrue"),
+        ("ReplyInt", json!(42), "i", "(reply signature 'i')\n42"),
+        (
+            "ReplyDict",
+            json!({"n": 3, "name": "x"}),
+            "a{sv}",
+            "(reply signature 'a{sv}')\n{\"n\": 3, \"name\": \"x\"}",
+        ),
+        ("ReplyPair", json!([7, "x"]), "is", "(reply signature 'is')\n[7, \"x\"]"),
+        (
+            "ReplyHostile",
+            json!(HOSTILE_REPLY),
+            "s",
+            "(reply signature 's')\n42\n(reply signature 'i')",
+        ),
     ] {
-        let reply = echo.server.call("dbus_call", &call(NAME, method, &json!([])));
-        assert_eq!(reply, (false, text.to_owned()), "{method}");
+        let answer = echo.server.answer("dbus_call", &call(NAME, method, &json!([])));
+        let expected = json!({"reply": reply, "signature": signature});
+        assert_eq!(answer, (text.to_owned(), expected), "{method}");
     }
-    let reply = echo.call(NAME, "ReplyHostile", &json!([]));
-    assert_eq!(reply, json!({"reply": HOSTILE_REPLY, "signature": "s"}));
 
     assert_eq!(echo.error("Boom", &json!([])), "D-Bus error: org.test.Error: boom");
     let hostile = echo.error("BoomHostile", &json!([]));
@@ -256,8 +272,9 @@ fn an_argument_never_reaches_a_shell() {
         format!("`touch {marker}`"),
         "A".repeat(1_000_000),
     ] {
-        echo.call(NAME, "OneStr", &json!([format!("string:{text}")]));
+        let reply = echo.call(NAME, "OneStr", &json!([format!("string:{text}")]));
         assert_eq!(echo.received(), [sent("OneStr", &text)]);
+        assert_eq!(reply, json!({"reply": text, "signature": "s"}));
     }
     assert_eq!(directory.path().read_dir().unwrap().count(), 0);
 }

@@ -1,7 +1,7 @@
 //! What the tests share: running the program, an MCP client, and the files of the repository.
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Output, Stdio};
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
@@ -152,15 +152,28 @@ impl Server {
 
     /// The structured result of a call that succeeds.
     pub fn result(&mut self, tool: &str, arguments: &Value) -> Value {
+        self.answer(tool, arguments).1
+    }
+
+    /// The text and the structured result of a call that succeeds.
+    pub fn answer(&mut self, tool: &str, arguments: &Value) -> (String, Value) {
         let mut answer = self.request("tools/call", json!({"name": tool, "arguments": arguments}));
-        let result = &mut answer["result"];
-        assert_ne!(result["isError"], true, "{tool} {arguments}: {result}");
-        result["structuredContent"].take()
+        let structured = answer["result"]["structuredContent"].take();
+        let failed = answer["result"]["isError"] == true;
+        assert!(!failed && structured.is_object(), "{tool} {arguments}: {answer}");
+        (answer["result"]["content"][0]["text"].as_str().unwrap().to_owned(), structured)
     }
 
     /// Call a tool without waiting for its result.
     pub fn begin(&mut self, tool: &str, arguments: &Value) {
         self.ask("tools/call", json!({"name": tool, "arguments": arguments}));
+    }
+
+    /// All that the server still says until it ends.
+    pub fn rest(&mut self) -> String {
+        let mut rest = String::new();
+        self.stdout.read_to_string(&mut rest).unwrap();
+        rest
     }
 
     /// End the server by the end of its input, or by `signal`.

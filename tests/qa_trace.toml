@@ -1278,6 +1278,7 @@ tests = [
     "crates/agent-kwin/src/models.rs::actions_render_and_serialize",
     "crates/agent-kwin/src/models.rs::windows_render_and_serialize",
     "crates/agent-kwin/src/models.rs::frames_and_escape_hatches_render_and_serialize",
+    "crates/agent-kwin/tests/program/dbus.rs::replies_and_errors_are_those_of_the_service",
 ]
 
 [QA-MCP-003]
