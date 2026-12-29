@@ -325,10 +325,8 @@ source = { editable = "." }
 [package.dev-dependencies]
 dev = [
     { name = "dbus-python" },
-    { name = "jsonschema" },
     { name = "mcp" },
     { name = "pillow" },
-    { name = "pydantic" },
     { name = "pygobject" },
     { name = "pytest" },
     { name = "pytest-timeout" },
@@ -336,9 +334,7 @@ dev = [
     { name = "ty" },
 ]
 test = [
-    { name = "jsonschema" },
     { name = "mcp" },
-    { name = "pydantic" },
     { name = "pytest" },
     { name = "pytest-timeout" },
 ]
@@ -348,10 +344,8 @@ test = [
 [package.metadata.requires-dev]
 dev = [
     { name = "dbus-python", specifier = ">=1.5.1" },
-    { name = "jsonschema", specifier = ">=4.26" },
     { name = "mcp", specifier = ">=2.4.1,<3" },
     { name = "pillow", specifier = ">=13.0.0" },
-    { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pygobject", specifier = ">=3.58.2" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-timeout", specifier = ">=2.4.0" },
@@ -359,9 +353,7 @@ dev = [
     { name = "ty", specifier = ">=1.5.0" },
 ]
 test = [
-    { name = "jsonschema", specifier = ">=4.26" },
     { name = "mcp", specifier = ">=2.4.1,<3" },
-    { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-timeout", specifier = ">=2.4.0" },
 ]
