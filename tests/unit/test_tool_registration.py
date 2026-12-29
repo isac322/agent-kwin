@@ -189,7 +189,7 @@ def test_no_session_text_constant() -> None:
     with Server(capabilities={"elicitation": {"form": {}}}) as server:
         for name in _SESSION_BOUND:
             text = server.error(name, MINIMAL_ARGUMENTS.get(name))
-            assert text == f"Error executing tool {name}: {NO_SESSION_TEXT}"
+            assert text == NO_SESSION_TEXT
         assert server.requests == []
 
 
@@ -218,7 +218,9 @@ def test_cli_command_set() -> None:
 def test_cli_help_types_every_parameter(name: str) -> None:
     [schema] = [tool["inputSchema"] for tool in published() if tool["name"] == name]
     text = output("repl", stdin=f"help {name}\nquit\n")
-    documented = re.findall(r"^\s+(\w+): (\S.*?)( \(required\)| = .+)$", text, re.MULTILINE)
+    documented = re.findall(
+        r"^  (\w+): (\S.*?)( \((?:required|optional)\)| = .+)$", text, re.MULTILINE
+    )
     assert [key for key, _, _ in documented] == list(schema["properties"]), text
     required = [key for key, _, ending in documented if ending == " (required)"]
     assert sorted(required) == sorted(schema.get("required", [])), text

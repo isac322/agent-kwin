@@ -119,77 +119,75 @@ _REMOVED_ARGUMENT_ROWS: list[tuple[str, str, str]] = [
 
 
 @pytest.mark.qa("QA-GATE-009")
-def test_remedy_table_and_difflib(server: Server) -> None:
+def test_remedy_table_and_close_names(server: Server) -> None:
     """Unknown keys are tool errors naming the key and its replacement, before anything runs."""
     properties = {tool["name"]: tool["inputSchema"]["properties"] for tool in published()}
     # The table: every removed argument has a remedy row, not a guess. The key is named
     # although required arguments are missing too.
     for tool, key, remedy in _REMOVED_ARGUMENT_ROWS:
         assert key not in properties[tool], (tool, key)
-        assert server.error(tool, {key: 1}) == (
-            f"Error executing tool {tool}: Unknown argument '{key}' for {tool}.\n{remedy}"
-        )
+        assert server.error(tool, {key: 1}) == (f'Unknown argument "{key}" for {tool}.\n{remedy}')
 
     # The QA steps.
     cases: list[tuple[str, dict[str, Any], str]] = [
         (
             "session_start",
             {"app_command": "kcalc"},
-            "Unknown argument 'app_command' for session_start.\n"
+            'Unknown argument "app_command" for session_start.\n'
             "Call app_launch(command) after session_start instead.",
         ),
         (
             "pointer_click",
             {"x": 10, "y": 10},
-            "Unknown argument 'x' for pointer_click.\nUse target={x,y} instead.",
+            'Unknown argument "x" for pointer_click.\nUse target={x,y} instead.',
         ),
         (
             "screen_capture",
             {"screenshot_after_ms": [100]},
-            "Unknown argument 'screenshot_after_ms' for screen_capture.\n"
+            'Unknown argument "screenshot_after_ms" for screen_capture.\n'
             "Valid arguments: window, region, max_edge, include_cursor.",
         ),
         (
             "element_act",
             {"window_id": "w1", "element": {"ref": "e1.1"}, "action": "Press"},
-            "Unknown argument 'window_id' for element_act.\n"
+            'Unknown argument "window_id" for element_act.\n'
             "Valid arguments: element, action, capture.",
         ),
         (
             "session_start",
             {"keep_screenshots": True},
-            "Unknown argument 'keep_screenshots' for session_start.\n"
+            'Unknown argument "keep_screenshots" for session_start.\n'
             "Use retention={artifacts:true} instead.",
         ),
         (
             "pointer_scroll",
             {"target": {"x": 1, "y": 1}, "delta": 3, "discrete": True, "horizontal": True},
-            "Unknown argument 'discrete' for pointer_scroll.\nUse unit='detent' instead.",
+            "Unknown argument \"discrete\" for pointer_scroll.\nUse unit='detent' instead.",
         ),
         (
             "pointer_scroll",
             {"target": {"x": 1, "y": 1}, "delta": 3, "horizontal": True},
-            "Unknown argument 'horizontal' for pointer_scroll.\nUse axis='horizontal' instead.",
+            "Unknown argument \"horizontal\" for pointer_scroll.\nUse axis='horizontal' instead.",
         ),
         (
             "keyboard_type",
             {"text": "a", "unicode": True},
-            "Unknown argument 'unicode' for keyboard_type.\n"
+            'Unknown argument "unicode" for keyboard_type.\n'
             "Valid arguments: text, method, capture.",
         ),
         (
             "pointer_click",
             {"target": {"x": 1, "y": 1}, "modifers": "ctrl"},
-            "Unknown argument 'modifers' for pointer_click.\nDid you mean 'modifiers'?",
+            'Unknown argument "modifers" for pointer_click.\nDid you mean "modifiers"?',
         ),
         (
             "session_stop",
             {"force": True},
-            "Unknown argument 'force' for session_stop.\nsession_stop takes no arguments.",
+            'Unknown argument "force" for session_stop.\nsession_stop takes no arguments.',
         ),
     ]
     for tool, arguments, text in cases:
-        assert server.error(tool, arguments) == f"Error executing tool {tool}: {text}"
+        assert server.error(tool, arguments) == text
 
 
 @pytest.mark.qa("QA-GATE-008")
@@ -210,28 +208,23 @@ def test_removed_tool_names_point_to_replacement(server: Server) -> None:
 def test_a_forged_consent_is_an_unknown_argument(server: Server) -> None:
     forged = {"window": {"id": "w1"}, "consent": {"action": "accept"}}
     text = server.error("window_close", forged)
-    assert text.startswith("Error executing tool window_close: Unknown argument 'consent' ")
+    assert text.startswith('Unknown argument "consent" ')
     assert server.requests == []
 
 
 @pytest.mark.qa("QA-GATE-013")
 def test_union_arm_overlap_rejected(server: Server) -> None:
     """A value matching both arms' keys matches neither: the error names both arms."""
-    for tool, arguments, arms in (
-        ("pointer_click", {"target": {"x": 1, "y": 2, "ref": "e1.1"}}, ("Point", "ElementPoint")),
-        ("pointer_click", {"target": {}}, ("Point", "ElementPoint")),
-        (
-            "element_act",
-            {"element": {"ref": "e1.1", "strict": {"query": "OK"}}, "action": "Press"},
-            ("RefAddr", "StrictAddr"),
-        ),
-        ("element_act", {"element": {}, "action": "Press"}, ("RefAddr", "StrictAddr")),
+    point = "target must be an object with x and y, or an object with ref"
+    element = "element must be an object with ref, or an object with strict"
+    both = {"ref": "e1.1", "strict": {"query": "OK"}}
+    for tool, arguments, error in (
+        ("pointer_click", {"target": {"x": 1, "y": 2, "ref": "e1.1"}}, point),
+        ("pointer_click", {"target": {}}, point),
+        ("element_act", {"element": both, "action": "Press"}, element),
+        ("element_act", {"element": {}, "action": "Press"}, element),
     ):
-        text = server.error(tool, arguments)
-        assert text.startswith(f"Error executing tool {tool}: "), text
-        [parameter] = arguments.keys() - {"action"}
-        for arm in arms:
-            assert f"\n{parameter}.{arm}." in text, (tool, arm, text)
+        assert server.error(tool, arguments) == f"Invalid arguments for {tool}: {error}"
 
 
 def _wrong_arguments() -> Iterator[tuple[str, dict[str, Any], str]]:
@@ -259,6 +252,6 @@ def test_a_wrong_argument_is_named(server: Server) -> None:
     assert len(cases) > 60
     for tool, arguments, field in cases:
         text = server.error(tool, arguments)
-        assert "validation error" in text, (tool, arguments, text)
+        assert "Invalid arguments" in text, (tool, arguments, text)
         assert re.search(rf"(?<!\w){field}(?!\w)", text), (tool, arguments, field, text)
     assert server.call("session_info") == (False, "No session running.")

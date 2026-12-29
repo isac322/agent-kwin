@@ -6,8 +6,6 @@
 
 use unicode_normalization::UnicodeNormalization;
 
-use crate::pyfmt::is_space;
-
 /// Terminal punctuation that speech recognisers add or drop. Only a trailing run is ignored
 /// (spaces inside the run too); the same characters anywhere else in a name stay significant.
 const TRAILING_PUNCTUATION: [char; 7] = ['.', ',', '!', '?', ';', ':', '…'];
@@ -37,9 +35,8 @@ pub fn normalize_spoken_name(text: &str) -> SpokenNameKey {
     }
     let folded: String = folded.nfc().collect();
     let trimmed =
-        folded.trim_end_matches(|c: char| is_space(c) || TRAILING_PUNCTUATION.contains(&c));
-    let words = trimmed.split(is_space).filter(|word| !word.is_empty());
-    SpokenNameKey { words: words.map(str::to_owned).collect() }
+        folded.trim_end_matches(|c: char| c.is_whitespace() || TRAILING_PUNCTUATION.contains(&c));
+    SpokenNameKey { words: trimmed.split_whitespace().map(str::to_owned).collect() }
 }
 
 /// Whether a spoken query names this candidate.
@@ -58,7 +55,7 @@ pub fn spoken_name_matches(query: &SpokenNameKey, candidate: &SpokenNameKey) -> 
             && query.compact() == candidate.words[0])
 }
 
-/// `str.casefold()`.
+/// Full Unicode case folding, without normalization.
 pub fn casefold(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -67,10 +64,10 @@ pub fn casefold(text: &str) -> String {
     out
 }
 
-/// `" ".join(text.split())`.
+/// The words of `text` with one space between them.
 pub fn collapse_whitespace(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    for word in text.split(is_space).filter(|word| !word.is_empty()) {
+    for word in text.split_whitespace() {
         if !out.is_empty() {
             out.push(' ');
         }
@@ -134,16 +131,14 @@ mod tests {
 
     #[test]
     fn whitespace_separates_words() {
-        for text in
-            ["save  as", "save\tas", "save\nas", "save\u{a0}as", "save\u{1f}as", "  Save \t\n As  "]
-        {
+        for text in ["save  as", "save\tas", "save\nas", "save\u{a0}as", "  Save \t\n As  "] {
             assert_eq!(words(text), ["save", "as"], "{text:?}");
         }
     }
 
     #[test]
-    fn collapse_whitespace_trims_and_joins_like_python() {
-        assert_eq!(collapse_whitespace("  Save \t\n\u{1f}\u{a0} As  "), "Save As");
+    fn collapse_whitespace_trims_and_joins() {
+        assert_eq!(collapse_whitespace("  Save \t\n\u{a0} As  "), "Save As");
         assert_eq!(collapse_whitespace(" \n"), "");
     }
 

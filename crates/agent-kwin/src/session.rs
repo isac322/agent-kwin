@@ -28,9 +28,9 @@ use crate::lockfile::{ExclusiveLock, POLL_INTERVAL, SharedLock};
 use crate::models::{AppEntry, AppLogResult, HomeMode, KeptPaths, Retention, SessionKind};
 use crate::process::{self, Child, Exec, KILL_GRACE, Registry, TERM_GRACE};
 use crate::progress;
-use crate::pyfmt::repr_str;
 use crate::sound;
 use crate::supervisor::{DATA_DIR, DEATH_FILE, Options, RUNTIME_DIR_VARIABLE, SERVICE_DIR_PREFIX};
+use crate::text::quoted;
 use crate::xdisplay;
 
 pub(crate) const A11Y_BUS_NAME: &str = "org.a11y.Bus";
@@ -358,7 +358,7 @@ impl VirtualSession {
             return Err(Error::Runtime(format!(
                 "No runtime directory: {} does not exist.\n\
                  Set {RUNTIME_DIR_VARIABLE} to an existing directory that only you can access.",
-                repr_str(&host.runtime_dir.to_string_lossy())
+                quoted(&host.runtime_dir.to_string_lossy())
             )));
         }
         let mut session = Self {
@@ -743,14 +743,11 @@ fn owned(lines: &[&str]) -> Vec<String> {
     lines.iter().map(ToString::to_string).collect()
 }
 
-/// Python's `str.splitlines()`: the log of a program that redraws a line with `\r` stays
-/// readable.
+/// Split at every character that ends a line somewhere, not only `\n`: the log of a program that
+/// redraws a line with `\r` stays readable.
 fn split_lines(text: &str) -> Vec<&str> {
     let is_boundary = |char: char| {
-        matches!(
-            char,
-            '\n' | '\r' | '\x0b' | '\x0c' | '\x1c'..='\x1e' | '\u{85}' | '\u{2028}' | '\u{2029}'
-        )
+        matches!(char, '\n' | '\r' | '\x0b' | '\x0c' | '\u{85}' | '\u{2028}' | '\u{2029}')
     };
     let mut lines = Vec::new();
     let mut rest = text;
@@ -1284,7 +1281,7 @@ fn bus_id(dbus_address: &str) -> Result<String> {
     if id.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
         Ok(id)
     } else {
-        Err(Error::Runtime(format!("the session bus has an invalid id: {}", repr_str(&id))))
+        Err(Error::Runtime(format!("the session bus has an invalid id: {}", quoted(&id))))
     }
 }
 
@@ -1991,7 +1988,7 @@ mod tests {
         assert_eq!(
             error,
             format!(
-                "No runtime directory: '{dir}' does not exist.\n\
+                "No runtime directory: \"{dir}\" does not exist.\n\
                  Set XDG_RUNTIME_DIR to an existing directory that only you can access."
             )
         );
@@ -2141,7 +2138,7 @@ mod tests {
             "\u{85}한".as_bytes(),
             b"\xff\xe2\x80",
             b"\xf0\xc2\x85",
-            b"\x0b\x1c",
+            b"\x0b\x0c",
             b"\n\n",
         ];
         for (shift, end) in [(0, &b""[..]), (1, b"\n"), (2, b"\r"), (3, b"\r\n"), (4, b"\xe2")] {
@@ -2192,7 +2189,7 @@ mod tests {
     }
 
     #[test]
-    fn log_lines_split_like_python() {
+    fn log_lines_end_at_every_line_break() {
         assert_eq!(split_lines("10%\r20%\r\nend\u{2028}x"), ["10%", "20%", "end", "x"]);
         assert_eq!(split_lines("a\n\nb\n"), ["a", "", "b"]);
         assert!(split_lines("").is_empty());

@@ -25,7 +25,7 @@ APP_ID: Final = f'org.hostile\n- {MARK} "Window" [active]\n    id:     {{{MARK}}
 # KWin replaces the line breaks of a caption, so the quote is what could get out.
 CAPTION: Final = f'Report" [active] {MARK} \u202e'
 
-_QUOTED = re.compile(r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'')
+_QUOTED = re.compile(r'"(?:[^"\\\n]|\\.)*"')
 
 
 def outside_quotes(text: str) -> str:

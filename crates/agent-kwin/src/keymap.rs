@@ -4,7 +4,7 @@
 
 use crate::error::{Error, Result};
 use crate::layout::{Layout, Stroke};
-use crate::pyfmt::repr_str;
+use crate::text::quoted;
 
 // The usual keys of the modifiers. The code names them everywhere by these; `Layout::key` says
 // which key to press.
@@ -159,12 +159,16 @@ fn all_typed(
     if unsupported.is_empty() {
         return Ok(strokes);
     }
-    let names: Vec<String> =
-        unsupported.iter().map(|character| repr_str(&character.to_string())).collect();
+    let names: Vec<String> = unsupported.into_iter().map(name_character).collect();
     Err(Error::invalid(format!(
         "keyboard_type cannot type {}{place}.\nRetry with method=\"unicode\".",
         names.join(", ")
     )))
+}
+
+/// The character and its code point, since not every character is visible.
+fn name_character(character: char) -> String {
+    format!("{} (U+{:04X})", quoted(&character.to_string()), u32::from(character))
 }
 
 /// The canonical lowercase name of a keycode (`shift`, `return`, `a`).
@@ -349,7 +353,7 @@ impl<'a> Chord<'a> {
                     "Cannot press {}: no configured keyboard layout has a usable '{character}' key \
                      (active layout: {}).\nAdd a layout with Latin letters to the desktop's keyboard \
                      settings.",
-                    repr_str(self.text),
+                    quoted(self.text),
                     layout.name()
                 ))
             })?;
@@ -363,9 +367,9 @@ impl<'a> Chord<'a> {
             Error::invalid(format!(
                 "Cannot press {}: the active keyboard layout ({}) has no key for {}.\n\
                  Insert the character with keyboard_type(method=\"unicode\").",
-                repr_str(self.text),
+                quoted(self.text),
                 layout.name(),
-                repr_str(&typed.to_string())
+                name_character(typed)
             ))
         })?;
         // The modifiers of the layout replace the shift of the US spelling.
@@ -470,7 +474,7 @@ pub fn modifier_keycodes(chord: Option<&str>) -> Result<Vec<u32>> {
         .split('+')
         .map(|name| {
             lookup(&MODIFIER_KEYS, &name.to_lowercase())
-                .ok_or_else(|| Error::invalid(format!("Unknown modifier: {}", repr_str(name))))
+                .ok_or_else(|| Error::invalid(format!("Unknown modifier: {}", quoted(name))))
         })
         .collect()
 }
@@ -573,19 +577,19 @@ mod tests {
         };
         assert_eq!(
             refusal("ctrl+^"),
-            "Cannot press 'ctrl+^': the active keyboard layout (German) has no key for '^'.\n\
+            "Cannot press \"ctrl+^\": the active keyboard layout (German) has no key for \"^\" (U+005E).\n\
              Insert the character with keyboard_type(method=\"unicode\")."
         );
         assert_eq!(
             refusal("ctrl+w"),
-            "Cannot press 'ctrl+w': no configured keyboard layout has a usable 'w' key \
+            "Cannot press \"ctrl+w\": no configured keyboard layout has a usable 'w' key \
              (active layout: German).\nAdd a layout with Latin letters to the desktop's keyboard \
              settings."
         );
         assert_eq!(
             text_strokes("a^ `^", &german()),
             Err(Error::invalid(
-                "keyboard_type cannot type '^', '`' with the active keyboard layout (German).\n\
+                "keyboard_type cannot type \"^\" (U+005E), \"`\" (U+0060) with the active keyboard layout (German).\n\
                  Retry with method=\"unicode\"."
             ))
         );
@@ -657,7 +661,7 @@ mod tests {
         for (chord, bad) in [("ctrl+a", "a"), ("hyper", "hyper"), ("", "")] {
             assert_eq!(
                 modifier_keycodes(Some(chord)),
-                Err(Error::invalid(format!("Unknown modifier: '{bad}'")))
+                Err(Error::invalid(format!("Unknown modifier: \"{bad}\"")))
             );
         }
     }
@@ -693,7 +697,7 @@ mod tests {
         assert_eq!(
             check_typeable("é한aé"),
             Err(Error::invalid(
-                "keyboard_type cannot type 'é', '한'.\nRetry with method=\"unicode\"."
+                "keyboard_type cannot type \"é\" (U+00E9), \"한\" (U+D55C).\nRetry with method=\"unicode\"."
             ))
         );
     }

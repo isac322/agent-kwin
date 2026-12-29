@@ -21,24 +21,31 @@ _UNPRINTED = re.compile(
 
 
 def _escape(char: str) -> str:
-    code = ord(char)
-    return _SHORT_ESCAPES.get(char) or (f"\\x{code:02x}" if code < 0x100 else f"\\u{code:04x}")
+    return _SHORT_ESCAPES.get(char) or f"\\u{ord(char):04x}"
 
 
-def quoted_field(text: str) -> str:
-    """An app-chosen string in double quotes: one line, and it cannot end its quotes."""
+def quoted(text: str) -> str:
+    """A JSON string on one line."""
     text = re.sub(r'["\\]', lambda found: _escape(found[0]), text)
     return '"' + _UNPRINTED.sub(lambda found: _escape(found[0]), text) + '"'
 
 
+def _quoted_list(items: list[str]) -> str:
+    return f"[{', '.join(map(quoted, items))}]"
+
+
+def _json(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False)
+
+
 def prose_field(text: str) -> str:
     """App-chosen prose, quoted only when it could fake an element or window line."""
-    return quoted_field(text) if re.search(r'["\\\[\]]', text) or _UNPRINTED.search(text) else text
+    return quoted(text) if re.search(r'["\\\[\]]', text) or _UNPRINTED.search(text) else text
 
 
 def bare_field(text: str) -> str:
     """An app-chosen role, action or id, quoted when it contains any delimiter."""
-    return quoted_field(text) if re.search(r"[(){},;=@]", text) else prose_field(text)
+    return quoted(text) if re.search(r"[(){},;=@]", text) else prose_field(text)
 
 
 # ── Enumerations ─────────────────────────────────────────────────────────
@@ -152,18 +159,18 @@ class Locator(_Input):
         return not (self.app or self.query or self.role or self.states)
 
     def describe(self) -> str:
-        """Describe the criteria, e.g. ``query='7', states=['focused']``, or ``(all)``."""
+        """Describe the criteria, e.g. ``query="7", states=["focused"]``, or ``(all)``."""
         criteria: list[str] = []
         if self.query:
-            criteria.append(f"query='{self.query}'")
+            criteria.append(f"query={quoted(self.query)}")
         if self.match != "substring":
-            criteria.append(f"match='{self.match}'")
+            criteria.append(f"match={quoted(self.match)}")
         if self.role:
-            criteria.append(f"role='{self.role}'")
+            criteria.append(f"role={quoted(self.role)}")
         if self.states:
-            criteria.append(f"states={self.states}")
+            criteria.append(f"states={_quoted_list(self.states)}")
         if self.app:
-            criteria.append(f"app='{self.app}'")
+            criteria.append(f"app={quoted(self.app)}")
         return ", ".join(criteria) if criteria else "(all)"
 
 
@@ -341,7 +348,7 @@ class UIElement(BaseModel):
         return f"@ unavailable ({self.unavailable})"
 
     def _suffix(self) -> str:
-        text_str = f" text={self.text!r}" if self.text else ""
+        text_str = f" text={quoted(self.text)}" if self.text else ""
         value_str = ""
         if self.value is not None and self.value_max is not None:
             value_str = f" value={self.value:g}/{self.value_max:g}"
@@ -352,7 +359,7 @@ class UIElement(BaseModel):
 
     def _body(self) -> str:
         states = f" ({', '.join(self.states)})" if self.states else ""
-        head = f"- [{bare_field(self.role)}] {quoted_field(self._display_name())}{states}"
+        head = f"- [{bare_field(self.role)}] {quoted(self._display_name())}{states}"
         return f"{head} {self._position()}{self._suffix()}"
 
     def _tags(self, *, show_app: bool, show_window: bool) -> str:
@@ -360,7 +367,7 @@ class UIElement(BaseModel):
         if self.depth <= 0:
             tags.append(f"children={self.child_count}")
         if show_app:
-            tags.append(f"app={self.app!r}")
+            tags.append(f"app={quoted(self.app)}")
         if show_window:
             tags.append("window=none" if self.window_id is None else f"window={self.window_id}")
         return f" [{', '.join(tags)}]"
@@ -504,14 +511,14 @@ class Window(BaseModel):
         marker = " [active]" if self.active else ""
         all_desktops = " (all desktops)" if self.on_all_desktops else ""
         return (
-            f"- {bare_field(self.app_id)} {quoted_field(self.caption)}{marker}\n"
+            f"- {bare_field(self.app_id)} {quoted(self.caption)}{marker}\n"
             f"    id:     {self.id}\n"
             f"    frame:  {_box(self.frame)}\n"
             f"    client: {_box(self.client)}\n"
             f"    kind:   {self.kind}\n"
-            f"    moveable: {self.moveable}, resizeable: {self.resizeable}, "
-            f"closeable: {self.closeable}\n"
-            f"    desktops: {self.desktops}{all_desktops}"
+            f"    moveable: {_json(self.moveable)}, resizeable: {_json(self.resizeable)}, "
+            f"closeable: {_json(self.closeable)}\n"
+            f"    desktops: {_quoted_list(self.desktops)}{all_desktops}"
         )
 
 
@@ -531,9 +538,9 @@ class WindowList(BaseModel):
         only_active = selector is not None and _is_active_only(selector)
         if not self.windows:
             if selector is not None and selector.id is not None:
-                return f"No window with id {selector.id!r}."
+                return f"No window with id {quoted(selector.id)}."
             if selector is not None and selector.app_id:
-                return f"No windows found for '{selector.app_id}'."
+                return f"No windows found for {quoted(selector.app_id)}."
             if only_active:
                 return "No active window."
             return "No windows found."
@@ -562,7 +569,7 @@ class DesktopList(BaseModel):
         lines = [f"Virtual desktops ({len(self.desktops)}):"]
         for desktop in self.desktops:
             marker = " [current]" if desktop.current else ""
-            lines.append(f"- {quoted_field(desktop.name)}{marker}\n    id: {desktop.id}")
+            lines.append(f"- {quoted(desktop.name)}{marker}\n    id: {desktop.id}")
         return "\n".join(lines)
 
 
@@ -633,10 +640,10 @@ class WindowPlaceResult(BaseModel):
         all_desktops = " (all desktops)" if before.on_all_desktops else ""
         lines = [
             f"Window desktop {status}: {self.window_id} -> {desktop_id}",
-            f"before:   {before.desktops}{all_desktops}",
+            f"before:   {_quoted_list(before.desktops)}{all_desktops}",
         ]
         if self.window is not None:
-            lines.append(f"observed: {self.window.desktops}")
+            lines.append(f"observed: {_quoted_list(self.window.desktops)}")
         lines.append(
             f"current desktop: {self.current_desktop_before} -> {self.current_desktop_after}"
         )
@@ -644,10 +651,10 @@ class WindowPlaceResult(BaseModel):
 
     def _frame_lines(self, frame: PartialRect) -> list[str]:
         before = self.before
-        requested = f"x={frame.x!r}, y={frame.y!r}, width={frame.width!r}, height={frame.height!r}"
+        requested = ", ".join(f"{k}={v}" for k, v in frame.model_dump(exclude_none=True).items())
         lines = [
             f"Geometry update requested: {bare_field(before.app_id)} "
-            f"{quoted_field(before.caption)} ({self.window_id})",
+            f"{quoted(before.caption)} ({self.window_id})",
             f"before:    {_box(before.frame)}",
             f"requested: {requested}",
         ]
@@ -669,7 +676,8 @@ class WindowPlaceResult(BaseModel):
             lines.extend(self._frame_lines(self.requested_frame))
         if self.window is None:
             lines.append(_vanished_line(self.observation_error))
-        lines.append(f"moveable: {self.before.moveable}, resizeable: {self.before.resizeable}")
+        before = self.before
+        lines.append(f"moveable: {_json(before.moveable)}, resizeable: {_json(before.resizeable)}")
         if self.window is not None:
             lines.append(self.window.render())
         return "\n".join([*lines, *_frame_lines(self.frames), *_warning_lines(self.warnings)])
@@ -688,14 +696,14 @@ class WindowCloseResult(BaseModel):
     warnings: list[str] = Field(default_factory=list)
 
     def _outcome(self) -> str:
-        name = f"{bare_field(str(self.app_id))} {quoted_field(str(self.caption))}"
+        name = f"{bare_field(str(self.app_id))} {quoted(str(self.caption))}"
         if self.requested:
             return (
                 f"Close requested: {name} ({self.window_id}). The app may keep the window open, "
                 "for example to ask about unsaved changes; check window_list."
             )
         if self.refusal == "no_window":
-            return f"No window with id {self.window_id!r}."
+            return f"No window with id {quoted(self.window_id)}."
         if self.refusal == "not_closeable":
             return f"Window {name} ({self.window_id}) cannot be closed."
         if self.consent == "not_confirmed":
@@ -846,7 +854,7 @@ class PointerHoldResult(ActionResult):
             return f"Button {self.button} moved to {at} while held"
         if self.changed:
             return f"Button {self.button} released at {at}"
-        return f"Button {self.button} released at {at} (it was not held by kwin-mcp)"
+        return f"Button {self.button} released at {at} (it was not held by agent-kwin)"
 
 
 class KeyboardPressResult(ActionResult):
@@ -888,7 +896,7 @@ class KeyboardHoldResult(ActionResult):
             return f"Key down: {self.keys} (already held; no event sent)"
         if self.changed:
             return f"Key up: {self.keys}"
-        return f"Key up: {self.keys} (it was not held by kwin-mcp)"
+        return f"Key up: {self.keys} (it was not held by agent-kwin)"
 
 
 class TouchTapResult(ActionResult):
@@ -946,12 +954,12 @@ class ElementActResult(ActionResult):
     def summary(self) -> str:
         element = self.element
         role = "" if element is None else bare_field(element.role)
-        name = quoted_field("" if element is None else element.name)
+        name = quoted("" if element is None else element.name)
         app = "" if element is None else bare_field(element.app)
         if self.dispatch == "sent_unconfirmed":
             error = prose_field(str(self.dispatch_error))
             return (
-                f"Sent AT-SPI action {self.action!r} to "
+                f"Sent AT-SPI action {quoted(self.action)} to "
                 f"[{role}] {name} in {app}, "
                 f"but the application did not confirm ({error}); "
                 "the action may have run — check the UI before retrying."
@@ -1189,14 +1197,8 @@ class DbusReply(BaseModel):
     def render(self) -> str:
         """A single primitive bare, containers and multi-value replies as JSON."""
         reply = self.reply
-        if reply is None:
-            body = "(no reply)"
-        elif isinstance(reply, bool):
-            body = "true" if reply else "false"
-        elif isinstance(reply, int | float | str):
-            body = str(reply)
-        else:
-            body = json.dumps(reply)
+        text = reply if isinstance(reply, str) else _json(reply)
+        body = "(no reply)" if reply is None else text
         if not self.signature:
             return body
         return f"(reply signature '{self.signature}')\n{body}"
@@ -1219,5 +1221,5 @@ class WaylandGlobals(BaseModel):
 
     def render(self) -> str:
         if self.filter and not self.lines:
-            return f"No protocols matching '{self.filter}' found."
+            return f"No protocols matching {quoted(self.filter)} found."
         return "\n".join(self.lines)

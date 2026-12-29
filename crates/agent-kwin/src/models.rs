@@ -13,11 +13,8 @@ use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::Value;
 
 use crate::error::{Error, Result};
-use crate::pyfmt::{
-    bare_field, bare_list, fmt_g, is_space, prose_field, quoted_field, repr_float, repr_list,
-    repr_str, write_json_string,
-};
 use crate::spoken_name::normalize_spoken_name;
+use crate::text::{bare_field, bare_list, fmt_g, prose_field, quoted, quoted_list};
 
 // ── Enumerations ─────────────────────────────────────────────────────────
 
@@ -148,7 +145,7 @@ pub struct PartialRect {
 impl PartialRect {
     pub fn validate(&self) -> Result<()> {
         if *self == Self::default() {
-            return Err(Error::invalid("frame needs at least one of x, y, width or height"));
+            return Err(Error::invalid("needs at least one of x, y, width or height"));
         }
         Ok(())
     }
@@ -217,7 +214,7 @@ impl Locator {
             (_, None) => return Err(Error::invalid("match requires query")),
             (_, Some(query)) => query,
         };
-        if self.r#match == MatchMode::Exact && query.chars().all(is_space) {
+        if self.r#match == MatchMode::Exact && query.trim().is_empty() {
             return Err(Error::invalid("exact matching requires a non-blank query"));
         }
         if self.r#match == MatchMode::Spoken && normalize_spoken_name(query).words.is_empty() {
@@ -245,23 +242,23 @@ impl Locator {
         !Self { app: None, ..self.clone() }.is_empty()
     }
 
-    /// Describes the criteria, e.g. `query='7', states=['focused']`, or `(all)`.
+    /// Describes the criteria, e.g. `query="7", states=["focused"]`, or `(all)`.
     pub fn describe(&self) -> String {
         let mut criteria = Vec::new();
         if let Some(query) = non_empty(&self.query) {
-            criteria.push(format!("query='{query}'"));
+            criteria.push(format!("query={}", quoted(query)));
         }
         if self.r#match != MatchMode::Substring {
-            criteria.push(format!("match='{}'", self.r#match));
+            criteria.push(format!("match=\"{}\"", self.r#match));
         }
         if let Some(role) = non_empty(&self.role) {
-            criteria.push(format!("role='{role}'"));
+            criteria.push(format!("role={}", quoted(role)));
         }
         if let Some(states) = self.states.as_ref().filter(|states| !states.is_empty()) {
-            criteria.push(format!("states={}", repr_list(states)));
+            criteria.push(format!("states={}", quoted_list(states)));
         }
         if let Some(app) = non_empty(&self.app) {
-            criteria.push(format!("app='{app}'"));
+            criteria.push(format!("app={}", quoted(app)));
         }
         if criteria.is_empty() { "(all)".to_owned() } else { criteria.join(", ") }
     }
@@ -358,17 +355,8 @@ pub(crate) fn non_empty(value: &Option<String>) -> Option<&str> {
     value.as_deref().filter(|value| !value.is_empty())
 }
 
-/// An optional text as Python prints it.
-fn or_none(value: &Option<String>) -> &str {
-    value.as_deref().unwrap_or("None")
-}
-
-fn int_or_none(value: Option<i64>) -> String {
-    value.map_or_else(|| "None".to_owned(), |value| value.to_string())
-}
-
-fn py_bool(value: bool) -> &'static str {
-    if value { "True" } else { "False" }
+fn or_unknown(value: &Option<String>) -> &str {
+    value.as_deref().unwrap_or("unknown")
 }
 
 fn rect_text(rect: &Rect) -> String {
@@ -513,11 +501,7 @@ impl UIElement {
     }
 
     fn push_body(&self, out: &mut String) {
-        out.push_str(&format!(
-            "- [{}] {}",
-            bare_field(&self.role),
-            quoted_field(self.display_name())
-        ));
+        out.push_str(&format!("- [{}] {}", bare_field(&self.role), quoted(self.display_name())));
         if !self.states.is_empty() {
             out.push_str(&format!(" ({})", self.states.join(", ")));
         }
@@ -525,11 +509,11 @@ impl UIElement {
         match &self.rect {
             Some(rect) => out.push_str(&format!(" @ screen {}", rect_text(rect))),
             None => {
-                out.push_str(&format!(" @ unavailable ({})", or_none(&self.unavailable)));
+                out.push_str(&format!(" @ unavailable ({})", or_unknown(&self.unavailable)));
             }
         }
         if !self.text.is_empty() {
-            out.push_str(&format!(" text={}", repr_str(&self.text)));
+            out.push_str(&format!(" text={}", quoted(&self.text)));
         }
         if let (Some(value), Some(max)) = (self.value, self.value_max) {
             out.push_str(&format!(" value={}/{}", fmt_g(value), fmt_g(max)));
@@ -545,7 +529,7 @@ impl UIElement {
             out.push_str(&format!(", children={}", self.child_count));
         }
         if show_app {
-            out.push_str(&format!(", app={}", repr_str(&self.app)));
+            out.push_str(&format!(", app={}", quoted(&self.app)));
         }
         if show_window {
             out.push_str(", window=");
@@ -753,7 +737,7 @@ impl Window {
             format!(
                 "- {} {}{}",
                 bare_field(&self.app_id),
-                quoted_field(&self.caption),
+                quoted(&self.caption),
                 if self.active { " [active]" } else { "" }
             ),
             format!("    id:     {}", self.id),
@@ -762,13 +746,11 @@ impl Window {
             format!("    kind:   {}", self.kind),
             format!(
                 "    moveable: {}, resizeable: {}, closeable: {}",
-                py_bool(self.moveable),
-                py_bool(self.resizeable),
-                py_bool(self.closeable)
+                self.moveable, self.resizeable, self.closeable
             ),
             format!(
                 "    desktops: {}{}",
-                repr_list(&self.desktops),
+                quoted_list(&self.desktops),
                 all_desktops_text(self.on_all_desktops)
             ),
         ]
@@ -791,9 +773,9 @@ impl WindowList {
         match self.windows.as_slice() {
             [] => {
                 if let Some(id) = filter.and_then(|filter| non_empty(&filter.id)) {
-                    format!("No window with id {}.", repr_str(id))
+                    format!("No window with id {}.", quoted(id))
                 } else if let Some(app_id) = filter.and_then(|filter| non_empty(&filter.app_id)) {
-                    format!("No windows found for '{app_id}'.")
+                    format!("No windows found for {}.", quoted(app_id))
                 } else if only_active {
                     "No active window.".to_owned()
                 } else {
@@ -834,7 +816,7 @@ impl DesktopList {
         let mut lines = vec![format!("Virtual desktops ({}):", self.desktops.len())];
         for Desktop { id, name, current } in &self.desktops {
             let marker = if *current { " [current]" } else { "" };
-            lines.push(format!("- {}{marker}\n    id: {id}", quoted_field(name)));
+            lines.push(format!("- {}{marker}\n    id: {id}", quoted(name)));
         }
         lines.join("\n")
     }
@@ -933,16 +915,16 @@ impl WindowPlaceResult {
         lines.push(format!("Window desktop {status}: {} -> {desktop_id}", self.window_id));
         lines.push(format!(
             "before:   {}{}",
-            repr_list(&self.before.desktops),
+            quoted_list(&self.before.desktops),
             all_desktops_text(self.before.on_all_desktops)
         ));
         if let Some(window) = &self.window {
-            lines.push(format!("observed: {}", repr_list(&window.desktops)));
+            lines.push(format!("observed: {}", quoted_list(&window.desktops)));
         }
         lines.push(format!(
             "current desktop: {} -> {}",
-            or_none(&self.current_desktop_before),
-            or_none(&self.current_desktop_after)
+            or_unknown(&self.current_desktop_before),
+            or_unknown(&self.current_desktop_after)
         ));
     }
 
@@ -951,17 +933,17 @@ impl WindowPlaceResult {
         lines.push(format!(
             "Geometry update requested: {} {} ({})",
             bare_field(&before.app_id),
-            quoted_field(&before.caption),
+            quoted(&before.caption),
             self.window_id
         ));
         lines.push(format!("before:    {}", rect_text(&before.frame)));
-        lines.push(format!(
-            "requested: x={}, y={}, width={}, height={}",
-            int_or_none(frame.x),
-            int_or_none(frame.y),
-            int_or_none(frame.width),
-            int_or_none(frame.height)
-        ));
+        let fields =
+            [("x", frame.x), ("y", frame.y), ("width", frame.width), ("height", frame.height)];
+        let given: Vec<String> = fields
+            .into_iter()
+            .filter_map(|(name, value)| Some(format!("{name}={}", value?)))
+            .collect();
+        lines.push(format!("requested: {}", given.join(", ")));
         if let Some(window) = &self.window {
             lines.push(format!("observed:  {}", rect_text(&window.frame)));
             if !self.pending.is_empty() {
@@ -988,8 +970,7 @@ impl WindowPlaceResult {
         }
         lines.push(format!(
             "moveable: {}, resizeable: {}",
-            py_bool(self.before.moveable),
-            py_bool(self.before.resizeable)
+            self.before.moveable, self.before.resizeable
         ));
         if let Some(window) = &self.window {
             lines.push(window.render());
@@ -1020,8 +1001,8 @@ impl WindowCloseResult {
         let id = &self.window_id;
         let name = format!(
             "{} {}",
-            bare_field(or_none(&self.app_id)),
-            quoted_field(or_none(&self.caption))
+            bare_field(or_unknown(&self.app_id)),
+            quoted(or_unknown(&self.caption))
         );
         if self.requested {
             return format!(
@@ -1030,7 +1011,7 @@ impl WindowCloseResult {
             );
         }
         match (self.refusal, self.consent) {
-            (Some(CloseRefusal::NoWindow), _) => format!("No window with id {}.", repr_str(id)),
+            (Some(CloseRefusal::NoWindow), _) => format!("No window with id {}.", quoted(id)),
             (Some(CloseRefusal::NotCloseable), _) => {
                 format!("Window {name} ({id}) cannot be closed.")
             }
@@ -1077,7 +1058,7 @@ impl TypeRoute {
     pub fn render(&self) -> String {
         match self.kind {
             RouteKind::Wtype => "wtype".to_owned(),
-            RouteKind::Paste => format!("paste:{}", or_none(&self.chord)),
+            RouteKind::Paste => format!("paste:{}", or_unknown(&self.chord)),
         }
     }
 }
@@ -1406,14 +1387,14 @@ impl ElementActResult {
             Some(element) => (element.role.as_str(), element.name.as_str(), element.app.as_str()),
             None => ("", "", ""),
         };
-        let (role, name, app) = (bare_field(role), quoted_field(name), bare_field(app));
+        let (role, name, app) = (bare_field(role), quoted(name), bare_field(app));
         match self.dispatch {
             Dispatch::SentUnconfirmed => format!(
                 "Sent AT-SPI action {} to [{role}] {name} in {app}, \
                  but the application did not confirm ({}); \
                  the action may have run — check the UI before retrying.",
-                repr_str(&self.action),
-                prose_field(or_none(&self.dispatch_error))
+                quoted(&self.action),
+                prose_field(or_unknown(&self.dispatch_error))
             ),
             Dispatch::Confirmed => {
                 format!(
@@ -1712,7 +1693,7 @@ impl ClipboardWriteResult {
 }
 
 /// A decoded D-Bus reply. In JSON, which has no such numbers, an infinite or NaN `Double` is
-/// null; the text shows it.
+/// null; the text shows it as `inf` or `NaN`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum DbusValue {
@@ -1727,18 +1708,15 @@ pub enum DbusValue {
 }
 
 impl DbusValue {
-    /// `json.dumps(value)`: ", " and ": " separators, ASCII only.
+    /// JSON with a space after each separator.
     fn write_json(&self, out: &mut String) {
         match self {
             Self::Void => out.push_str("null"),
-            Self::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
+            Self::Bool(value) => out.push_str(&value.to_string()),
             Self::Int(number) => out.push_str(&number.to_string()),
             Self::Uint(number) => out.push_str(&number.to_string()),
-            Self::Double(number) if number.is_nan() => out.push_str("NaN"),
-            Self::Double(f64::INFINITY) => out.push_str("Infinity"),
-            Self::Double(f64::NEG_INFINITY) => out.push_str("-Infinity"),
-            Self::Double(number) => out.push_str(&repr_float(*number)),
-            Self::Text(text) => write_json_string(out, text),
+            Self::Double(number) => out.push_str(&format!("{number:?}")),
+            Self::Text(text) => out.push_str(&quoted(text)),
             Self::List(items) => {
                 out.push('[');
                 for (index, item) in items.iter().enumerate() {
@@ -1755,7 +1733,7 @@ impl DbusValue {
                     if index > 0 {
                         out.push_str(", ");
                     }
-                    write_json_string(out, key);
+                    out.push_str(&quoted(key));
                     out.push_str(": ");
                     item.write_json(out);
                 }
@@ -1779,7 +1757,6 @@ impl DbusReply {
     pub fn render(&self) -> String {
         let body = match &self.reply {
             DbusValue::Void => "(no reply)".to_owned(),
-            DbusValue::Double(number) => repr_float(*number),
             DbusValue::Text(text) => text.clone(),
             other => {
                 let mut out = String::new();
@@ -1816,7 +1793,7 @@ pub struct WaylandGlobals {
 impl WaylandGlobals {
     pub fn render(&self) -> String {
         if !self.filter.is_empty() && self.lines.is_empty() {
-            return format!("No protocols matching '{}' found.", self.filter);
+            return format!("No protocols matching {} found.", quoted(&self.filter));
         }
         self.lines.join("\n")
     }
@@ -1971,7 +1948,7 @@ mod tests {
                 Some("spoken matching requires a query containing words"),
             ),
             (
-                json!({"match": "exact", "query": " \u{1f}"}),
+                json!({"match": "exact", "query": " \u{a0}"}),
                 Some("exact matching requires a non-blank query"),
             ),
             (
@@ -1990,57 +1967,52 @@ mod tests {
     fn integer_fields_refuse_booleans_and_sizes_are_positive() {
         let point = json!({"x": 1, "y": 2});
         let window = json!({"id": "w"});
-        let boolean = "Value error, must be an integer, got";
         for (tool, arguments, expected) in [
-            (
-                "pointer_move",
-                json!({"target": {"x": true, "y": 0}}),
-                format!("target.Point.x\n  {boolean} True"),
-            ),
+            ("pointer_move", json!({"target": {"x": true, "y": 0}}), "target.x must be an integer"),
             (
                 "pointer_move",
                 json!({"target": {"ref": "e1.1", "dx": false}}),
-                format!("target.ElementPoint.dx\n  {boolean} False"),
+                "target.dx must be an integer",
             ),
             (
                 "screen_capture",
                 json!({"region": {"x": 0, "y": 0, "width": true, "height": 1}}),
-                format!("region.width\n  {boolean} True"),
+                "region.width must be an integer",
             ),
             (
                 "pointer_drag",
                 json!({"from": point, "to": point,
                        "waypoints": [{"x": 0, "y": 0, "dwell_ms": true}]}),
-                format!("waypoints.0.dwell_ms\n  {boolean} True"),
+                "waypoints.0.dwell_ms must be an integer",
             ),
             (
                 "pointer_move",
                 json!({"target": point, "capture": {"delays_ms": [0, true]}}),
-                format!("capture.delays_ms.1\n  {boolean} True"),
+                "capture.delays_ms.1 must be an integer",
             ),
             (
                 "pointer_move",
                 json!({"target": point, "capture": {"delays_ms": [0], "max_edge": true}}),
-                format!("capture.max_edge\n  {boolean} True"),
+                "capture.max_edge must be an integer",
             ),
             (
                 "element_query",
                 json!({"wait": {"timeout_ms": false}}),
-                format!("wait.timeout_ms\n  {boolean} False"),
+                "wait.timeout_ms must be an integer",
             ),
             (
                 "window_place",
                 json!({"window": window, "frame": {"width": 0}}),
-                "frame.width\n  Input should be greater than 0".to_owned(),
+                "frame.width must be greater than 0",
             ),
             (
                 "window_place",
                 json!({"window": window, "frame": {"height": -5}}),
-                "frame.height\n  Input should be greater than 0".to_owned(),
+                "frame.height must be greater than 0",
             ),
         ] {
             let error = parse_call(tool, arguments.as_object().unwrap()).unwrap_err().to_string();
-            assert!(error.contains(&expected), "{error}");
+            assert_eq!(error, format!("Invalid arguments for {tool}: {expected}"));
         }
     }
 
@@ -2052,14 +2024,14 @@ mod tests {
             "unavailable": "unmapped", "actions": [], "text": "", "value": null, "value_max": null
         });
         for (locator, fields) in [
-            (json!({"query": "7"}), "query='7'"),
-            (json!({"states": ["focused"]}), "states=['focused']"),
-            (json!({"query": "x", "states": []}), "query='x'"),
-            (json!({"query": "it's", "states": ["a", "b"]}), "query='it's', states=['a', 'b']"),
-            (json!({"app": "kcalc", "role": "push button"}), "role='push button', app='kcalc'"),
+            (json!({"query": "7"}), "query=\"7\""),
+            (json!({"states": ["focused"]}), r#"states=["focused"]"#),
+            (json!({"query": "x", "states": []}), "query=\"x\""),
+            (json!({"query": "it's", "states": ["a", "b"]}), r#"query="it's", states=["a", "b"]"#),
+            (json!({"app": "kcalc", "role": "push button"}), "role=\"push button\", app=\"kcalc\""),
             (
                 json!({"app": "kcalc", "query": "7", "role": "push button"}),
-                "query='7', role='push button', app='kcalc'",
+                "query=\"7\", role=\"push button\", app=\"kcalc\"",
             ),
         ] {
             let list = |elements: Value| -> String {
@@ -2074,7 +2046,7 @@ mod tests {
                 list(json!([element, element])),
                 format!(
                     "Found 2 elements matching {fields}:\n\n\
-                     {line} [ref=e2.1, app='kcalc']\n{line} [ref=e2.1]",
+                     {line} [ref=e2.1, app=\"kcalc\"]\n{line} [ref=e2.1]",
                     line = "  - [push button] \"7\" @ unavailable (unmapped)"
                 )
             );
@@ -2352,7 +2324,7 @@ c",
 "elapsed_ms": 230}, "warnings": [], "unanswered": [],
 "depth_limit": null}"#,
             "NOT SATISFIED: Timeout after 200 ms (until=present, elapsed 230 ms)
-No elements found matching query='OK'",
+No elements found matching query=\"OK\"",
         );
         // Whatever limits the result precedes the lines that read as an absence.
         golden(
@@ -2367,7 +2339,7 @@ No elements found matching query='OK'",
 INCOMPLETE: an application of unknown name did not answer; its elements may be missing, not gone.
 Warning: w
 Note: elements below max_depth=15 were not searched (2 subtrees); pass a larger max_depth to include them.
-No elements found matching role='x', app='a'
+No elements found matching role="x", app="a"
 Wait satisfied (until=absent) after 9 ms"#,
         );
         golden(
@@ -2380,9 +2352,9 @@ Wait satisfied (until=absent) after 9 ms"#,
 "wait": {"until": "absent", "timeout_ms": 0, "satisfied": false, "elapsed_ms": 40}, "warnings": [], "unanswered": [],
 "depth_limit": null}"#,
             r#"NOT SATISFIED: Timeout after 0 ms (until=absent, elapsed 40 ms)
-Found 1 elements matching query='7', states=['focused']:
+Found 1 elements matching query="7", states=["focused"]:
 
-      - [push button] "7" (focused) @ screen (10, 20, 30x40) [actions: Press] [ref=e1.6, app='kcalc', window={w1}]"#,
+      - [push button] "7" (focused) @ screen (10, 20, 30x40) [actions: Press] [ref=e1.6, app="kcalc", window={w1}]"#,
         );
         golden(
             ToolResult::ElementList,
@@ -2393,9 +2365,9 @@ Found 1 elements matching query='7', states=['focused']:
 "actions": [], "text": "", "value": null, "value_max": null}], "wait": {"until": "present",
 "timeout_ms": 5000, "satisfied": true, "elapsed_ms": 120}, "warnings": [], "unanswered": [],
 "depth_limit": null}"#,
-            r#"Found 1 elements matching query='7':
+            r#"Found 1 elements matching query="7":
 
-  - [frame] "7" (enabled, visible) @ screen (10, 20, 30x40) [ref=e1.6, app='kcalc', window={w1}]
+  - [frame] "7" (enabled, visible) @ screen (10, 20, 30x40) [ref=e1.6, app="kcalc", window={w1}]
 Wait satisfied (until=present) after 120 ms"#,
         );
         golden(
@@ -2417,7 +2389,7 @@ Wait satisfied (until=present) after 120 ms"#,
             r#"{"locator": {"app": "kcalc", "query": "it's", "match": "spoken", "role": "push button",
 "states": ["a", "b's"]}, "elements": [], "wait": null, "warnings": [], "unanswered": [],
 "depth_limit": null}"#,
-            r#"No elements found matching query='it's', match='spoken', role='push button', states=['a', "b's"], app='kcalc'"#,
+            r#"No elements found matching query="it's", match="spoken", role="push button", states=["a", "b's"], app="kcalc""#,
         );
         golden(
             ToolResult::ElementList,
@@ -2427,9 +2399,9 @@ Wait satisfied (until=present) after 120 ms"#,
 "child_count": 0, "rect": null, "unavailable": "ambiguous", "actions": [], "text": "",
 "value": null, "value_max": null}], "wait": null, "warnings": [], "unanswered": [],
 "depth_limit": null}"#,
-            r#"Found 1 elements matching query='x':
+            r#"Found 1 elements matching query="x":
 
-    - [push button] "quote \"q\" \\ é" @ unavailable (ambiguous) [ref=e1.3, app='kcalc']"#,
+    - [push button] "quote \"q\" \\ é" @ unavailable (ambiguous) [ref=e1.3, app="kcalc"]"#,
         );
         golden(
             ToolResult::ElementList,
@@ -2457,7 +2429,7 @@ Wait satisfied (until=present) after 120 ms"#,
   - [frame] "KCalc" (active, focused) @ screen (0, 0, 400x500) [ref=e3.2, window={a}]
 - [application] "(unnamed)" @ unavailable (not-a-window) [ref=e3.3, children=1]
   - [frame] "(untitled)" @ unavailable (no-extents) [ref=e3.4]
-    - [push button] "" (enabled, visible) @ screen (10, 20, 30x40) [actions: Press] [ref=e3.5, app='kwrite', window={w1}]"#,
+    - [push button] "" (enabled, visible) @ screen (10, 20, 30x40) [actions: Press] [ref=e3.5, app="kwrite", window={w1}]"#,
         );
     }
 
@@ -2553,8 +2525,8 @@ Still held: left",
             ToolResult::KeyboardTypeResult,
             r#"{"tool": "keyboard_type", "at": null, "element": null, "frames": [], "held": {"buttons": [],
 "keys": []}, "warnings": [], "method": "keys", "route": "keys", "chars": 5,
-"echo": "'Ab\\tc\\n'"}"#,
-            r#"Typed: 'Ab\tc\n'
+"echo": "\"Ab\\tc\\n\""}"#,
+            r#"Typed: "Ab\tc\n"
 Route: keys; 5 characters"#,
         );
         golden(
@@ -2622,7 +2594,7 @@ Still held: shift",
 "frames": [], "held": {"buttons": [], "keys": []}, "warnings": [], "action": "Press",
 "dispatch": "confirmed", "dispatch_error": null}"#,
             r#"Invoked AT-SPI action: Press on [push button] "7" in kcalc
-Element: - [push button] "7" (enabled, visible) @ screen (10, 20, 30x40) [actions: Press] [ref=e1.6, app='kcalc', window={w1}]"#,
+Element: - [push button] "7" (enabled, visible) @ screen (10, 20, 30x40) [actions: Press] [ref=e1.6, app="kcalc", window={w1}]"#,
         );
         golden(
             ToolResult::ElementActResult,
@@ -2632,8 +2604,8 @@ Element: - [push button] "7" (enabled, visible) @ screen (10, 20, 30x40) [action
 "unavailable": null, "actions": ["Press"], "text": "", "value": null, "value_max": null},
 "frames": [], "held": {"buttons": [], "keys": []}, "warnings": [], "action": "Press",
 "dispatch": "sent_unconfirmed", "dispatch_error": "Timeout was reached"}"#,
-            r#"Sent AT-SPI action 'Press' to [push button] "7" in kcalc, but the application did not confirm (Timeout was reached); the action may have run — check the UI before retrying.
-Element: - [push button] "7" (enabled, visible) @ screen (10, 20, 30x40) [actions: Press] [ref=e1.6, app='kcalc', window={w1}]"#,
+            r#"Sent AT-SPI action "Press" to [push button] "7" in kcalc, but the application did not confirm (Timeout was reached); the action may have run — check the UI before retrying.
+Element: - [push button] "7" (enabled, visible) @ screen (10, 20, 30x40) [actions: Press] [ref=e1.6, app="kcalc", window={w1}]"#,
         );
         golden(
             ToolResult::PointerClickResult,
@@ -2699,14 +2671,14 @@ Still held: left, shift",
     frame:  (-5, 0, 400x500)
     client: (0, 30, 390x465)
     kind:   normal
-    moveable: True, resizeable: True, closeable: True
-    desktops: ['d1']
+    moveable: true, resizeable: true, closeable: true
+    desktops: ["d1"]
 - org.kde.kwrite "Untitled — KWrite"
     id:     {b}
     frame:  (10, 20, 800x600)
     client: (10, 50, 800x570)
     kind:   dialog
-    moveable: False, resizeable: False, closeable: True
+    moveable: false, resizeable: false, closeable: true
     desktops: [] (all desktops)"#,
         );
         golden(
@@ -2729,8 +2701,8 @@ Still held: left, shift",
     frame:  (-5, 0, 400x500)
     client: (0, 30, 390x465)
     kind:   normal
-    moveable: True, resizeable: True, closeable: True
-    desktops: ['d1']"#,
+    moveable: true, resizeable: true, closeable: true
+    desktops: ["d1"]"#,
         );
         golden(
             ToolResult::WindowFocusResult,
@@ -2759,17 +2731,17 @@ observation failed: KWin query timed out after 30s (the window may already have 
 "current_desktop_before": null, "current_desktop_after": null, "frames": [], "warnings": []}"#,
             r#"Geometry update requested: org.kde.kcalc "KCalc — \"x\"" ({3f2c-a1})
 before:    (0, 0, 400x500)
-requested: x=-5, y=None, width=300, height=None
+requested: x=-5, width=300
 observed:  (-5, 0, 400x500)
 not yet applied: width (the client may still be applying the change; verify with window_list)
-moveable: True, resizeable: True
+moveable: true, resizeable: true
 - org.kde.kcalc "KCalc — \"x\"" [active]
     id:     {3f2c-a1}
     frame:  (-5, 0, 400x500)
     client: (0, 30, 390x465)
     kind:   normal
-    moveable: True, resizeable: True, closeable: True
-    desktops: ['d1']"#,
+    moveable: true, resizeable: true, closeable: true
+    desktops: ["d1"]"#,
         );
         golden(
             ToolResult::WindowPlaceResult,
@@ -2784,16 +2756,16 @@ moveable: True, resizeable: True
 "current_desktop_before": "d1", "current_desktop_after": "d1", "frames": [], "warnings": []}"#,
             r#"Window desktop set: {3f2c-a1} -> d1
 before:   [] (all desktops)
-observed: ['d1']
+observed: ["d1"]
 current desktop: d1 -> d1
-moveable: True, resizeable: True
+moveable: true, resizeable: true
 - org.kde.kcalc "KCalc — \"x\"" [active]
     id:     {3f2c-a1}
     frame:  (-5, 0, 400x500)
     client: (0, 30, 390x465)
     kind:   normal
-    moveable: True, resizeable: True, closeable: True
-    desktops: ['d1']"#,
+    moveable: true, resizeable: true, closeable: true
+    desktops: ["d1"]"#,
         );
         golden(
             ToolResult::WindowPlaceResult,
@@ -2805,9 +2777,9 @@ moveable: True, resizeable: True
 "current_desktop_before": null, "current_desktop_after": null, "frames": [], "warnings": []}"#,
             r#"Geometry update requested: org.kde.kcalc "KCalc — \"x\"" ({3f2c-a1})
 before:    (0, 0, 400x500)
-requested: x=5, y=None, width=None, height=None
+requested: x=5
 observed: window no longer exists (it closed or its client exited)
-moveable: True, resizeable: True"#,
+moveable: true, resizeable: true"#,
         );
         golden(
             ToolResult::WindowPlaceResult,
@@ -2820,13 +2792,13 @@ moveable: True, resizeable: True"#,
 "current_desktop_after": null, "frames": [],
 "warnings": ["frame capture failed after the action: no ScreenShot2"]}"#,
             r#"Window desktop not confirmed: {3f2c-a1} -> d2
-before:   ['d1']
-current desktop: d1 -> None
+before:   ["d1"]
+current desktop: d1 -> unknown
 Geometry update requested: org.kde.kcalc "KCalc — \"x\"" ({3f2c-a1})
 before:    (0, 0, 400x500)
-requested: x=None, y=7, width=None, height=None
+requested: y=7
 observation failed: KWin query timed out after 30s (the window may already have moved)
-moveable: True, resizeable: True
+moveable: true, resizeable: true
 Warning: frame capture failed after the action: no ScreenShot2"#,
         );
         golden(
@@ -2839,7 +2811,7 @@ Warning: frame capture failed after the action: no ScreenShot2"#,
             ToolResult::WindowCloseResult,
             r#"{"window_id": "{nope}", "app_id": null, "caption": null, "requested": false, "consent": null,
 "refusal": "no_window", "frames": [], "warnings": []}"#,
-            "No window with id '{nope}'.",
+            "No window with id \"{nope}\".",
         );
         golden(
             ToolResult::WindowCloseResult,
@@ -2876,7 +2848,7 @@ Warning: frame capture failed after the action: no ScreenShot2"#,
             ToolResult::WindowList,
             r#"{"filter": {"id": null, "app_id": "kcalc", "caption": null, "active": null, "kind": null},
 "windows": []}"#,
-            "No windows found for 'kcalc'.",
+            "No windows found for \"kcalc\".",
         );
         golden(
             ToolResult::WindowList,
@@ -2888,7 +2860,7 @@ Warning: frame capture failed after the action: no ScreenShot2"#,
             ToolResult::WindowList,
             r#"{"filter": {"id": "{x}", "app_id": "kcalc", "caption": null, "active": null, "kind": null},
 "windows": []}"#,
-            "No window with id '{x}'.",
+            "No window with id \"{x}\".",
         );
         golden(
             ToolResult::WindowList,
@@ -2915,8 +2887,8 @@ Warning: frame capture failed after the action: no ScreenShot2"#,
     frame:  (-5, 0, 400x500)
     client: (0, 30, 390x465)
     kind:   normal
-    moveable: True, resizeable: True, closeable: True
-    desktops: ['d1']"#,
+    moveable: true, resizeable: true, closeable: true
+    desktops: ["d1"]"#,
         );
         golden(
             ToolResult::WindowList,
@@ -2931,7 +2903,7 @@ Warning: frame capture failed after the action: no ScreenShot2"#,
     frame:  (10, 20, 800x600)
     client: (10, 50, 800x570)
     kind:   dialog
-    moveable: False, resizeable: False, closeable: True
+    moveable: false, resizeable: false, closeable: true
     desktops: [] (all desktops)"#,
         );
         golden(
@@ -2971,8 +2943,8 @@ Image: 1280x800 px; scale 1; resource kwin://screenshots/screenshot_20261012_120
         );
         golden(
             ToolResult::ClipboardWriteResult,
-            r#"{"length": 5, "echo": "'hello'"}"#,
-            "Clipboard set: 'hello'",
+            r#"{"length": 5, "echo": "\"hello\""}"#,
+            "Clipboard set: \"hello\"",
         );
         golden(
             ToolResult::ClipboardWriteResult,
@@ -3019,7 +2991,7 @@ true",
         golden(
             ToolResult::WaylandGlobals,
             r#"{"filter": "WL_SEAT", "lines": [], "globals": []}"#,
-            "No protocols matching 'WL_SEAT' found.",
+            "No protocols matching \"WL_SEAT\" found.",
         );
         golden(
             ToolResult::ScreenCaptureResult,
@@ -3046,7 +3018,7 @@ Image: 640x400 px; scale 0.333333; resource kwin://screenshots/screenshot_202610
             ToolResult::DbusReply,
             r#"{"reply": 1e16, "signature": "d"}"#,
             "(reply signature 'd')
-1e+16",
+1e16",
         );
         golden(
             ToolResult::DbusReply,
@@ -3058,7 +3030,7 @@ Image: 640x400 px; scale 0.333333; resource kwin://screenshots/screenshot_202610
             ToolResult::DbusReply,
             r#"{"reply": ["é\"\n😀", 1e-7, null, true, {}, {"k": [], "l": 2.0}], "signature": "av"}"#,
             r#"(reply signature 'av')
-["\u00e9\"\u007f\n\ud83d\ude00", 1e-07, null, true, {}, {"k": [], "l": 2.0}]"#,
+["é\"\u007f\n😀", 1e-7, null, true, {}, {"k": [], "l": 2.0}]"#,
         );
     }
 }

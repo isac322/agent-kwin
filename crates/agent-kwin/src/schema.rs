@@ -7,6 +7,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt::Display;
+use std::num::{IntErrorKind, ParseIntError};
 use std::sync::LazyLock;
 
 use serde::Deserialize;
@@ -18,7 +19,7 @@ use crate::models::{
     PartialRect, PointerHoldPhase, Rect, Retention, ScrollAxis, ScrollUnit, Target, TypeMethod,
     Wait, Waypoint, WindowSelector,
 };
-use crate::pyfmt::repr_str;
+use crate::text::quoted;
 
 // -- Listing -------------------------------------------------------------------------------
 
@@ -305,27 +306,22 @@ pub fn parse_decoded_call(name: &str, arguments: &Map<String, Value>) -> Result<
     let Some(tool) = tool(name) else {
         return Err(Error::Invalid(format!("Unknown tool: {name}")));
     };
-    let failed =
-        |text: &dyn Display| Error::Invalid(format!("Error executing tool {name}: {text}"));
+    let invalid =
+        |why: &dyn Display| Error::Invalid(format!("Invalid arguments for {name}: {why}"));
     // Unknown keys are answered before validation: the remedy matters more than whatever else
     // is wrong with a call written for the previous tool surface.
     let known = |key: &str| tool.properties().is_some_and(|all| all.contains_key(key));
     if let Some(key) = arguments.keys().find(|key| !known(key)) {
-        return Err(failed(&unknown_argument_text(name, key)));
+        return Err(Error::Invalid(unknown_argument_text(name, key)));
     }
 
     let mut validator = Validator { root: &tool.input_schema, errors: Vec::new() };
     let validated = validator.object(&tool.input_schema, arguments, "");
     let errors = validator.errors;
     if !errors.is_empty() {
-        let plural = if errors.len() == 1 { "" } else { "s" };
-        return Err(failed(&format_args!(
-            "{} validation error{plural} for {name}Arguments\n{}",
-            errors.len(),
-            errors.join("\n"),
-        )));
+        return Err(invalid(&errors.join("; ")));
     }
-    Call::from_validated(name, validated).map_err(|error| failed(&error))
+    Call::from_validated(name, validated).map_err(|error| invalid(&error))
 }
 
 /// Some clients send objects and arrays as JSON text; decode those. Text that decodes to a
@@ -355,7 +351,14 @@ fn decode_json_strings<'a>(
 
 // -- Validation ----------------------------------------------------------------------------
 
-/// The listing publishes `X | None = None` as an optional `X` without a default.
+/// The part of the input schema `root` that `schema` stands for.
+pub fn resolve<'a>(root: &'a Value, schema: &'a Value) -> &'a Value {
+    let pointer = schema["$ref"].as_str().and_then(|target| target.strip_prefix('#'));
+    pointer.and_then(|pointer| root.pointer(pointer)).unwrap_or(schema)
+}
+
+/// Whether null means the same as leaving the argument out: the listing publishes neither the
+/// null nor a default.
 fn is_nullable(object: &Value, key: &str, property: &Value) -> bool {
     property.get("default").is_none() && !is_required(object, key)
 }
@@ -364,42 +367,9 @@ fn is_required(object: &Value, key: &str) -> bool {
     object["required"].as_array().is_some_and(|required| required.iter().any(|name| name == key))
 }
 
-/// The model an object schema was generated from. The listing inlines types without their
-/// names, but error texts name them, so they are recognized by a property only they have.
-fn model_name(schema: &Value) -> &'static str {
-    const BY_PROPERTY: [(&str, &str); 11] = [
-        ("dwell_ms", "Waypoint"),
-        ("x", "Point"),
-        ("dx", "ElementPoint"),
-        ("ref", "RefAddr"),
-        ("strict", "StrictAddr"),
-        ("delays_ms", "Capture"),
-        ("until", "Wait"),
-        ("artifacts", "Retention"),
-        ("match", "Locator"),
-        ("caption", "WindowSelector"),
-        ("element_type", "TypedArg"),
-    ];
-    let properties = &schema["properties"];
-    if properties.get("width").is_some() {
-        return if is_required(schema, "width") { "Rect" } else { "PartialRect" };
-    }
-    BY_PROPERTY
-        .iter()
-        .find(|(property, _)| properties.get(property).is_some())
-        .map_or("object", |(_, name)| *name)
-}
-
-const INT_TYPE: (&str, &str) = ("int_type", "Input should be a valid integer");
-const INT_SIZE: (&str, &str) =
-    ("int_parsing_size", "Unable to parse input string as an integer, exceeded maximum size");
-const INT_PARSING: (&str, &str) =
-    ("int_parsing", "Input should be a valid integer, unable to parse string as an integer");
-const INT_FROM_FLOAT: (&str, &str) =
-    ("int_from_float", "Input should be a valid integer, got a number with a fractional part");
-const BOOL_TYPE: (&str, &str) = ("bool_type", "Input should be a valid boolean");
-const BOOL_PARSING: (&str, &str) =
-    ("bool_parsing", "Input should be a valid boolean, unable to interpret input");
+const NOT_AN_INTEGER: &str = "must be an integer";
+const TOO_LARGE: &str = "must fit into 64 bits";
+const NOT_A_BOOLEAN: &str = "must be true or false";
 
 /// Collects every error of a call. The checks return the coerced value; after an error the
 /// returned value is meaningless and is dropped with the call.
@@ -410,17 +380,13 @@ struct Validator<'a> {
 
 impl<'a> Validator<'a> {
     /// The text never shows the refused value: typed text can be a password.
-    fn fail(&mut self, loc: &str, kind: &str, message: impl Display) -> Value {
-        self.errors.push(format!("{loc}\n  {message} [type={kind}]"));
+    fn fail(&mut self, loc: &str, message: impl Display) -> Value {
+        self.errors.push(format!("{loc} {message}"));
         Value::Null
     }
 
     fn check(&mut self, schema: &'a Value, value: &Value, loc: &str) -> Value {
-        let root = self.root;
-        let reference = schema["$ref"].as_str().and_then(|path| path.strip_prefix('#'));
-        if let Some(target) = reference.and_then(|path| root.pointer(path)) {
-            return self.check(target, value, loc);
-        }
+        let schema = resolve(self.root, schema);
         if let Some(arms) = schema["anyOf"].as_array() {
             return self.any_of(arms, value, loc);
         }
@@ -428,17 +394,16 @@ impl<'a> Validator<'a> {
             if choices.contains(value) {
                 return value.clone();
             }
-            let message = format!("Input should be {}", either(choices));
-            return self.fail(loc, "literal_error", message);
+            return self.fail(loc, format_args!("must be {}", either(choices)));
         }
         match schema["type"].as_str() {
             Some("integer") => self.integer(schema, value, loc),
             Some("boolean") => match lax_bool(value) {
                 Ok(flag) => Value::Bool(flag),
-                Err((kind, message)) => self.fail(loc, kind, message),
+                Err(message) => self.fail(loc, message),
             },
             Some("string") if value.is_string() => value.clone(),
-            Some("string") => self.fail(loc, "string_type", "Input should be a valid string"),
+            Some("string") => self.fail(loc, "must be a string"),
             Some("array") => self.array(schema, value, loc),
             Some("object") => self.map_or_model(schema, value, loc),
             // A schema without a type takes any JSON value.
@@ -446,69 +411,59 @@ impl<'a> Validator<'a> {
         }
     }
 
-    /// The arms exclude each other, so the first that fits is the only one. When none does,
-    /// the errors of all of them are kept, each under its arm's name.
+    /// The arms exclude each other, so the first that fits is the only one. When none does, the
+    /// errors are those of the arm that `value` shares a field with, if there is just one.
     fn any_of(&mut self, arms: &'a [Value], value: &Value, loc: &str) -> Value {
         let start = self.errors.len();
         for arm in arms {
-            let name = match arm["$ref"].as_str() {
-                Some(reference) => reference.trim_start_matches("#/$defs/"),
-                None if arm["type"] == "string" => "str",
-                None => model_name(arm),
-            };
-            let before = self.errors.len();
-            let checked = self.check(arm, value, &format!("{loc}.{name}"));
-            if self.errors.len() == before {
-                self.errors.truncate(start);
+            let checked = self.check(arm, value, loc);
+            if self.errors.len() == start {
                 return checked;
             }
+            self.errors.truncate(start);
         }
-        Value::Null
+        let root = self.root;
+        let arms = || arms.iter().map(|arm| resolve(root, arm));
+        let has_field_of = |arm: &&Value| {
+            let given = value.as_object().into_iter().flat_map(Map::keys);
+            given.into_iter().any(|key| arm["properties"].get(key).is_some())
+        };
+        let mut meant = arms().filter(has_field_of);
+        if let (Some(arm), None) = (meant.next(), meant.next()) {
+            return self.check(arm, value, loc);
+        }
+        let forms: Vec<String> = arms().map(form).collect();
+        self.fail(loc, format_args!("must be {}", forms.join(", or ")))
     }
 
     fn integer(&mut self, schema: &Value, value: &Value, loc: &str) -> Value {
-        if let Value::Bool(flag) = value {
-            let rule = if loc.starts_with("frame.") {
-                "frame fields must be integers"
-            } else {
-                "must be an integer"
-            };
-            let got = if *flag { "True" } else { "False" };
-            let message = format!("Value error, {rule}, got {got}");
-            return self.fail(loc, "value_error", message);
-        }
         // The only strict integer of the surface: no numeric strings, no integral floats.
         let parsed = if loc == "output_count" { strict_int(value) } else { lax_int(value) };
         let number = match parsed {
             Ok(number) => number,
-            Err((kind, message)) => return self.fail(loc, kind, message),
+            Err(message) => return self.fail(loc, message),
         };
         let bound = |keyword: &str| schema[keyword].as_i64();
         let violated = if let Some(limit) = bound("exclusiveMinimum").filter(|l| number <= *l) {
-            Some(("greater_than", "greater than", limit))
+            Some(("greater than", limit))
         } else if let Some(limit) = bound("minimum").filter(|l| number < *l) {
-            Some(("greater_than_equal", "greater than or equal to", limit))
+            Some(("at least", limit))
         } else {
-            bound("maximum")
-                .filter(|l| number > *l)
-                .map(|limit| ("less_than_equal", "less than or equal to", limit))
+            bound("maximum").filter(|l| number > *l).map(|limit| ("at most", limit))
         };
         match violated {
-            Some((kind, relation, limit)) => {
-                self.fail(loc, kind, format_args!("Input should be {relation} {limit}"))
-            }
+            Some((relation, limit)) => self.fail(loc, format_args!("must be {relation} {limit}")),
             None => number.into(),
         }
     }
 
     fn array(&mut self, schema: &'a Value, value: &Value, loc: &str) -> Value {
         let Value::Array(items) = value else {
-            return self.fail(loc, "list_type", "Input should be a valid list");
+            return self.fail(loc, "must be a list");
         };
         // The only published length bound is minItems 1.
         if items.is_empty() && schema["minItems"] == 1 {
-            let message = "List should have at least 1 item after validation, not 0";
-            return self.fail(loc, "too_short", message);
+            return self.fail(loc, "must not be empty");
         }
         let checked = items
             .iter()
@@ -518,17 +473,10 @@ impl<'a> Validator<'a> {
     }
 
     fn map_or_model(&mut self, schema: &'a Value, value: &Value, loc: &str) -> Value {
-        let is_model = schema.get("properties").is_some();
         let Value::Object(entries) = value else {
-            return if is_model {
-                let model = model_name(schema);
-                let message = format!("Input should be a valid dictionary or instance of {model}");
-                self.fail(loc, "model_type", message)
-            } else {
-                self.fail(loc, "dict_type", "Input should be a valid dictionary")
-            };
+            return self.fail(loc, "must be an object");
         };
-        if !is_model {
+        if schema.get("properties").is_none() {
             let item = &schema["additionalProperties"];
             let checked = entries
                 .iter()
@@ -539,9 +487,9 @@ impl<'a> Validator<'a> {
         let checked = self.object(schema, entries, loc);
         // Rules across fields only make sense once every field is valid.
         if self.errors.len() == before
-            && let Some(message) = broken_model_rule(model_name(schema), &checked)
+            && let Some(message) = broken_rule(schema, &checked)
         {
-            return self.fail(loc, "value_error", format_args!("Value error, {message}"));
+            self.errors.push(format!("{loc}: {message}"));
         }
         checked
     }
@@ -559,23 +507,27 @@ impl<'a> Validator<'a> {
                 (Some(value), _) => self.check(property, value, &at),
                 // Checking the default fills in the fields the listing leaves out of it.
                 (None, Some(default)) => self.check(property, default, &at),
-                (None, None) => self.fail(&at, "missing", "Field required"),
+                (None, None) => self.fail(&at, "is required"),
             };
             checked.insert(key.clone(), value);
         }
         for key in entries.keys().filter(|key| !properties.contains_key(*key)) {
-            self.fail(&join(loc, key), "extra_forbidden", "Extra inputs are not permitted");
+            self.fail(&join(loc, key), "is not a known field");
         }
         Value::Object(checked)
     }
 }
 
-/// The error of a rule JSON schema cannot express, from the model that owns the rule.
-fn broken_model_rule(model: &str, checked: &Value) -> Option<String> {
-    let outcome = match model {
-        "Locator" => Locator::deserialize(checked).map(|locator| locator.validate()),
-        "PartialRect" => PartialRect::deserialize(checked).map(|frame| frame.validate()),
-        _ => return None,
+/// The error of a rule JSON schema cannot express, from the type that owns the rule. The listing
+/// does not name the types, so a property that only they have tells them.
+fn broken_rule(schema: &Value, checked: &Value) -> Option<String> {
+    let has = |property| schema["properties"].get(property).is_some();
+    let outcome = if has("match") {
+        Locator::deserialize(checked).map(|locator| locator.validate())
+    } else if has("width") && !is_required(schema, "width") {
+        PartialRect::deserialize(checked).map(|frame| frame.validate())
+    } else {
+        return None;
     };
     match outcome {
         Ok(result) => result.err().map(|error| error.to_string()),
@@ -583,13 +535,13 @@ fn broken_model_rule(model: &str, checked: &Value) -> Option<String> {
     }
 }
 
-type Coerced<T> = Result<T, (&'static str, &'static str)>;
+type Coerced<T> = Result<T, &'static str>;
 
 fn strict_int(value: &Value) -> Coerced<i64> {
     match value {
-        Value::Number(number) if number.is_f64() => Err(INT_TYPE),
-        Value::Number(number) => number.as_i64().ok_or(INT_SIZE),
-        _ => Err(INT_TYPE),
+        Value::Number(number) if number.is_f64() => Err(NOT_AN_INTEGER),
+        Value::Number(number) => number.as_i64().ok_or(TOO_LARGE),
+        _ => Err(NOT_AN_INTEGER),
     }
 }
 
@@ -598,53 +550,27 @@ fn lax_int(value: &Value) -> Coerced<i64> {
         Value::Number(number) if number.is_f64() => {
             let float = number.as_f64().unwrap_or_default();
             if float.fract() != 0.0 {
-                Err(INT_FROM_FLOAT)
+                Err(NOT_AN_INTEGER)
             } else if fits_i64(float) {
                 Ok(float as i64)
             } else {
-                Err(INT_SIZE)
+                Err(TOO_LARGE)
             }
         }
-        Value::Number(number) => number.as_i64().ok_or(INT_SIZE),
-        Value::String(text) => int_from_text(text),
-        _ => Err(INT_TYPE),
+        Value::Number(number) => number.as_i64().ok_or(TOO_LARGE),
+        Value::String(text) => {
+            text.trim().parse().map_err(|error: ParseIntError| match error.kind() {
+                IntErrorKind::PosOverflow | IntErrorKind::NegOverflow => TOO_LARGE,
+                _ => NOT_AN_INTEGER,
+            })
+        }
+        _ => Err(NOT_AN_INTEGER),
     }
 }
 
 fn fits_i64(float: f64) -> bool {
     // i64::MAX itself is not a float; the first one past it is 2^63.
     (i64::MIN as f64..-(i64::MIN as f64)).contains(&float)
-}
-
-/// Decimal digits with an optional sign, single `_` separators and an all-zero fraction.
-fn int_from_text(text: &str) -> Coerced<i64> {
-    let text = text.trim();
-    let (negative, unsigned) = match text.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, text.strip_prefix('+').unwrap_or(text)),
-    };
-    let digits = match unsigned.split_once('.') {
-        Some((whole, zeros)) if !zeros.is_empty() && zeros.bytes().all(|b| b == b'0') => whole,
-        Some(_) => return Err(INT_PARSING),
-        None => unsigned,
-    };
-    let bounded = digits.starts_with(|c: char| c.is_ascii_digit())
-        && digits.ends_with(|c: char| c.is_ascii_digit());
-    let significant =
-        if digits.starts_with('0') { digits.trim_start_matches(['0', '_']) } else { digits };
-    if !bounded
-        || significant.contains("__")
-        || !significant.bytes().all(|b| b.is_ascii_digit() || b == b'_')
-    {
-        return Err(INT_PARSING);
-    }
-    // Accumulated below zero, where i64 reaches one further than above it.
-    let below_zero = significant
-        .bytes()
-        .filter(|b| *b != b'_')
-        .try_fold(0_i64, |sum, b| sum.checked_mul(10)?.checked_sub(i64::from(b - b'0')));
-    let number = if negative { below_zero } else { below_zero.and_then(i64::checked_neg) };
-    number.ok_or(INT_SIZE)
 }
 
 fn lax_bool(value: &Value) -> Coerced<bool> {
@@ -655,8 +581,7 @@ fn lax_bool(value: &Value) -> Coerced<bool> {
         Value::Number(number) => match number.as_f64() {
             Some(0.0) => Ok(false),
             Some(1.0) => Ok(true),
-            Some(float) if float.fract() != 0.0 => Err(BOOL_TYPE),
-            _ => Err(BOOL_PARSING),
+            _ => Err(NOT_A_BOOLEAN),
         },
         Value::String(text) => {
             let is_one_of = |words: [&str; 6]| words.iter().any(|w| text.eq_ignore_ascii_case(w));
@@ -665,10 +590,10 @@ fn lax_bool(value: &Value) -> Coerced<bool> {
             } else if is_one_of(FALSE) {
                 Ok(false)
             } else {
-                Err(BOOL_PARSING)
+                Err(NOT_A_BOOLEAN)
             }
         }
-        _ => Err(BOOL_TYPE),
+        _ => Err(NOT_A_BOOLEAN),
     }
 }
 
@@ -678,14 +603,25 @@ fn join(loc: &str, key: &str) -> String {
     if loc.is_empty() { key.to_owned() } else { format!("{loc}.{key}") }
 }
 
-/// `'a', 'b' or 'c'`.
+/// What an argument of the type `schema` is, for one that takes several types.
+fn form(schema: &Value) -> String {
+    match schema["required"].as_array() {
+        Some(names) => {
+            let names: Vec<&str> = names.iter().filter_map(Value::as_str).collect();
+            format!("an object with {}", names.join(" and "))
+        }
+        None => "a string".to_owned(),
+    }
+}
+
+/// `"a", "b" or "c"`.
 fn either(choices: &[Value]) -> String {
     let mut text = String::new();
     for (index, choice) in choices.iter().enumerate() {
         if index > 0 {
             text.push_str(if index + 1 == choices.len() { " or " } else { ", " });
         }
-        text.push_str(&repr_str(choice.as_str().unwrap_or_default()));
+        text.push_str(&quoted(choice.as_str().unwrap_or_default()));
     }
     text
 }
@@ -830,16 +766,17 @@ pub fn unknown_argument_text(tool: &str, key: &str) -> String {
     let remedy = if let Some(remedy) = removed_argument_remedy(tool, key) {
         Cow::Borrowed(remedy)
     } else if let Some(close) = close_match(key, &properties) {
-        Cow::Owned(format!("Did you mean '{close}'?"))
+        Cow::Owned(format!("Did you mean \"{close}\"?"))
     } else if properties.is_empty() {
         Cow::Owned(format!("{tool} takes no arguments."))
     } else {
         Cow::Owned(format!("Valid arguments: {}.", properties.join(", ")))
     };
-    format!("Unknown argument '{key}' for {tool}.\n{remedy}")
+    format!("Unknown argument {} for {tool}.\n{remedy}", quoted(key))
 }
 
-/// `difflib.get_close_matches(word, candidates, n=1, cutoff=0.6)`.
+/// The candidate most like `word`, if at least 0.6 of their characters are in common blocks (the
+/// similarity of Ratcliff and Obershelp).
 pub fn close_match<'a>(word: &str, candidates: &[&'a str]) -> Option<&'a str> {
     const CUTOFF: f64 = 0.6;
     let word: Vec<char> = word.chars().collect();
@@ -901,19 +838,11 @@ mod tests {
         }
     }
 
-    /// The error lines after the `Error executing tool` line.
+    /// What is wrong with the arguments, without the name of the tool.
     fn details(tool: &str, arguments: Value) -> String {
         let text = error(tool, arguments);
-        let (first, rest) = text.split_once('\n').expect("validation errors have details");
-        let count = rest.lines().filter(|line| line.starts_with("  ")).count();
-        let plural = if count == 1 { "" } else { "s" };
-        assert_eq!(
-            first,
-            format!(
-                "Error executing tool {tool}: {count} validation error{plural} for {tool}Arguments"
-            )
-        );
-        rest.to_owned()
+        let prefix = format!("Invalid arguments for {tool}: ");
+        text.strip_prefix(&prefix).unwrap_or_else(|| panic!("{text}")).to_owned()
     }
 
     fn minimal(tool: &str) -> Value {
@@ -1009,13 +938,11 @@ mod tests {
             ("pointer_scroll", "discrete", "Use unit='detent' instead."),
             ("keyboard_hold", "key", "Use keys instead."),
             ("keyboard_type", "unicode", "Valid arguments: text, method, capture."),
-            ("pointer_click", "modifers", "Did you mean 'modifiers'?"),
+            ("pointer_click", "modifers", "Did you mean \"modifiers\"?"),
             ("session_stop", "force", "session_stop takes no arguments."),
         ] {
             // The key is refused although the required arguments are missing too.
-            let expected = format!(
-                "Error executing tool {tool}: Unknown argument '{key}' for {tool}.\n{remedy}"
-            );
+            let expected = format!("Unknown argument \"{key}\" for {tool}.\n{remedy}");
             assert_eq!(error(tool, json!({ key: true })), expected);
         }
     }
@@ -1091,7 +1018,7 @@ mod tests {
     }
 
     #[test]
-    fn close_matches_follow_difflib() {
+    fn close_matches_share_most_characters() {
         assert_eq!(close_match("abcd", &["bcde", "xyz"]), Some("bcde"));
         // 2 * 3 / 10 is exactly the cutoff.
         assert_eq!(close_match("abcxx", &["abcyy"]), Some("abcyy"));
@@ -1208,24 +1135,18 @@ mod tests {
         for (value, expected) in [
             (json!(" 7 "), 7),
             (json!("+07"), 7),
-            (json!("-1_000"), -1000),
-            (json!("7.00"), 7),
-            (json!("0_0"), 0),
             (json!("-9223372036854775808"), i64::MIN),
             (json!(3.0), 3),
         ] {
             assert_eq!(lax_int(&value), Ok(expected), "{value}");
         }
-        for text in ["", "abc", "7.", ".0", "7.5", "1e3", "1__0", "_1", "7_", "00_", "+-1", "- 1"] {
-            assert_eq!(lax_int(&json!(text)), Err(INT_PARSING), "{text}");
+        for value in ["", "abc", "7.", "7.0", "7.5", "1e3", "1_0", "+-1", "- 1"].map(Value::from) {
+            assert_eq!(lax_int(&value), Err(NOT_AN_INTEGER), "{value}");
         }
-        assert_eq!(lax_int(&json!(1e30)), Err(INT_SIZE));
-        assert_eq!(lax_int(&json!("9223372036854775808")), Err(INT_SIZE));
-        assert_eq!(
-            details("app_log", json!({"pid": true})),
-            "pid\n  Value error, must be an integer, got True \
-             [type=value_error]"
-        );
+        assert_eq!(lax_int(&json!(1.5)), Err(NOT_AN_INTEGER));
+        assert_eq!(lax_int(&json!(1e30)), Err(TOO_LARGE));
+        assert_eq!(lax_int(&json!("9223372036854775808")), Err(TOO_LARGE));
+        assert_eq!(details("app_log", json!({"pid": true})), "pid must be an integer");
     }
 
     #[test]
@@ -1238,7 +1159,7 @@ mod tests {
             [json!(0), json!(-1), json!(true), json!(1.5), json!(2.0), json!("2"), json!(null)]
         {
             let text = details("session_start", json!({"output_count": value}));
-            assert!(text.starts_with("output_count\n"), "{text}");
+            assert!(text.starts_with("output_count must be "), "{text}");
         }
     }
 
@@ -1251,119 +1172,96 @@ mod tests {
             assert_eq!(lax_bool(&json!(text)), Ok(false), "{text}");
         }
         for value in [json!(""), json!("tue"), json!("2"), json!(" true "), json!(2), json!(-1)] {
-            assert_eq!(lax_bool(&value), Err(BOOL_PARSING), "{value}");
+            assert_eq!(lax_bool(&value), Err(NOT_A_BOOLEAN), "{value}");
         }
         for value in [json!(null), json!([]), json!(0.5)] {
-            assert_eq!(lax_bool(&value), Err(BOOL_TYPE), "{value}");
+            assert_eq!(lax_bool(&value), Err(NOT_A_BOOLEAN), "{value}");
         }
     }
 
     #[test]
-    fn a_union_error_names_every_arm() {
-        assert_eq!(
-            details("pointer_click", json!({"target": {"x": 1, "y": 2, "ref": "e1.1"}})),
-            "target.Point.ref\n  Extra inputs are not permitted \
-             [type=extra_forbidden]\n\
-             target.ElementPoint.x\n  Extra inputs are not permitted \
-             [type=extra_forbidden]\n\
-             target.ElementPoint.y\n  Extra inputs are not permitted \
-             [type=extra_forbidden]"
-        );
+    fn a_union_error_explains_the_form_that_was_meant() {
+        // Published in place, and as $ref.
+        for (tool, argument) in [("pointer_click", "target"), ("pointer_drag", "from")] {
+            for (value, expected) in [
+                (json!({"x": 1}), "{}.y is required"),
+                (json!({"ref": "e1.1", "dx": "a"}), "{}.dx must be an integer"),
+                // A field of each form, of neither, and no object at all.
+                (json!({"x": 1, "y": 2, "ref": "e1.1"}), "{} must be FORMS"),
+                (json!({"left": 1}), "{} must be FORMS"),
+                (json!("not json"), "{} must be FORMS"),
+            ] {
+                let mut arguments = minimal(tool);
+                arguments[argument] = value;
+                let forms = "an object with x and y, or an object with ref";
+                let expected = expected.replace("{}", argument).replace("FORMS", forms);
+                assert_eq!(details(tool, arguments), expected);
+            }
+        }
         assert_eq!(
             details("element_act", json!({"element": {}, "action": "Press"})),
-            "element.RefAddr.ref\n  Field required \
-             [type=missing]\n\
-             element.StrictAddr.strict\n  Field required \
-             [type=missing]"
+            "element must be an object with ref, or an object with strict"
         );
-        // Arms published as $ref are named too.
-        let text = details("pointer_drag", json!({"from": "not json", "to": {"x": 1, "y": 2}}));
-        assert!(
-            text.contains("from.Point\n  Input should be a valid dictionary or instance of Point")
+    }
+
+    #[test]
+    fn every_error_of_a_call_is_reported() {
+        let arguments = json!({"target": {"x": 1}, "count": 4, "button": "lefty"});
+        assert_eq!(
+            details("pointer_click", arguments),
+            "target.y is required; button must be \"left\", \"right\" or \"middle\"; \
+             count must be at most 3"
         );
-        assert!(text.contains("from.ElementPoint\n"), "{text}");
     }
 
     #[test]
     fn validation_texts() {
         let window = json!({"id": "w"});
         for (tool, arguments, expected) in [
-            (
-                "touch_swipe",
-                json!({"fingers": 0}),
-                "fingers\n  Input should be greater than or equal to 1 [type=greater_than_equal]",
-            ),
-            (
-                "pointer_click",
-                json!({"count": 4}),
-                "count\n  Input should be less than or equal to 3 [type=less_than_equal]",
-            ),
+            ("touch_swipe", json!({"fingers": 0}), "fingers must be at least 1"),
+            ("pointer_click", json!({"count": 4}), "count must be at most 3"),
             (
                 "screen_capture",
                 json!({"region": {"x": 0, "y": 0, "width": 0, "height": 1}}),
-                "region.width\n  Input should be greater than 0 [type=greater_than]",
+                "region.width must be greater than 0",
             ),
             (
                 "screen_capture",
                 json!({"region": {"x": 0, "y": 0, "width": 1}}),
-                "region.height\n  Field required [type=missing]",
+                "region.height is required",
             ),
             (
                 "window_place",
                 json!({"window": window, "frame": {}}),
-                "frame\n  Value error, frame needs at least one of x, y, width or height [type=value_error]",
+                "frame: needs at least one of x, y, width or height",
             ),
             (
                 "window_place",
                 json!({"window": window, "frame": {"x": true}}),
-                "frame.x\n  Value error, frame fields must be integers, got True [type=value_error]",
+                "frame.x must be an integer",
             ),
             (
                 "window_place",
                 json!({"window": window, "frame": {"x": 1.5}}),
-                "frame.x\n  Input should be a valid integer, got a number with a fractional part [type=int_from_float]",
+                "frame.x must be an integer",
             ),
-            (
-                "window_list",
-                json!({"filter": {"kind": []}}),
-                "filter.kind\n  List should have at least 1 item after validation, not 0 [type=too_short]",
-            ),
+            ("window_list", json!({"filter": {"kind": []}}), "filter.kind must not be empty"),
             (
                 "window_list",
                 json!({"filter": {"kind": ["toolbar"]}}),
-                "filter.kind.0\n  Input should be 'normal', 'dialog', 'utility', 'popup', 'shell' or 'other' [type=literal_error]",
+                r#"filter.kind.0 must be "normal", "dialog", "utility", "popup", "shell" or "other""#,
             ),
             (
                 "element_query",
                 json!({"locator": {"match": "exact"}}),
-                "locator\n  Value error, match requires query [type=value_error]",
+                "locator: match requires query",
             ),
-            (
-                "element_query",
-                json!({"wait": {"bogus": 1}}),
-                "wait.bogus\n  Extra inputs are not permitted [type=extra_forbidden]",
-            ),
-            (
-                "session_start",
-                json!({"retention": null}),
-                "retention\n  Input should be a valid dictionary or instance of Retention [type=model_type]",
-            ),
-            (
-                "keyboard_hold",
-                json!({"phase": "relase"}),
-                "phase\n  Input should be 'press' or 'release' [type=literal_error]",
-            ),
-            (
-                "app_launch",
-                json!({"env": {"A": 1}}),
-                "env.A\n  Input should be a valid string [type=string_type]",
-            ),
+            ("element_query", json!({"wait": {"bogus": 1}}), "wait.bogus is not a known field"),
+            ("session_start", json!({"retention": null}), "retention must be an object"),
+            ("keyboard_hold", json!({"phase": "relase"}), r#"phase must be "press" or "release""#),
+            ("app_launch", json!({"env": {"A": 1}}), "env.A must be a string"),
             // Refused text is not repeated: it can be a password.
-            (
-                "keyboard_type",
-                json!({"text": ["hunter2"]}),
-                "text\n  Input should be a valid string [type=string_type]",
-            ),
+            ("keyboard_type", json!({"text": ["hunter2"]}), "text must be a string"),
         ] {
             let mut complete = minimal(tool);
             let entries = complete.as_object_mut().expect("an object");

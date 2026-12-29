@@ -173,8 +173,8 @@ class TestDesktops:
             with pytest.raises(RuntimeError) as error:
                 session.window_place(WindowSelector(id=main.id), desktop=desktop)
             assert str(error.value) == (
-                f"No virtual desktop with id {desktop!r} (unknown desktop id); "
-                f"nothing was changed.\nUse an id from desktop_list: '{first}', '{second}'."
+                f'No virtual desktop with id "{desktop}" (unknown desktop id); '
+                f'nothing was changed.\nUse an id from desktop_list: "{first}", "{second}".'
             )
         after = oracle.window(main.id)
         assert after is not None and after.desktops == (first,)

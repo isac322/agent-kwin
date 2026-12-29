@@ -54,7 +54,7 @@ def _assert_refused(
     with pytest.raises(RuntimeError) as error:
         engine.window_place(WindowSelector(id=window), desktop=desktop)
     message = str(error.value)
-    start = f"Refused: KWin would also move {len(related)} related window(s) of {window!r}"
+    start = f'Refused: KWin would also move {len(related)} related window(s) of "{window}"'
     assert message.startswith(start), message
     assert message.endswith("nothing was changed."), message
     assert all(other in message for other in related), message

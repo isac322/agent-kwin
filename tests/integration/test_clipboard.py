@@ -73,7 +73,7 @@ class TestLiveDesktop:
         # Neither an embedded NUL nor 8 MiB fits into an argument of a program.
         large = "éz🔑" * (8 * 1024 * 1024 // 7)
         for text, echo in (
-            ("a\x00b\r\n", repr("a\x00b\r\n")),
+            ("a\x00b\r\n", r'"a\u0000b\r\n"'),
             (large, f"<{len(large)} characters>"),
         ):
             written = clipboard.clipboard_write(text)

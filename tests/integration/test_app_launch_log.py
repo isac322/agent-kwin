@@ -76,7 +76,9 @@ class TestApps:
         command = f"printf '%s\\n' 'a b' ';' touch {marker} '*' $HOME"
         expected = ["a b", ";", "touch", str(marker), "*", "$HOME"]
         assert app_output(session, command) == expected
-        with pytest.raises(EngineError, match=r"No such file or directory: '\$\(touch'"):
+        with pytest.raises(
+            EngineError, match=r'No such file or directory \(os error 2\): "\$\(touch"'
+        ):
             session.app_launch(f"$(touch {marker})")
         assert not marker.exists()
 
@@ -88,7 +90,9 @@ class TestApps:
             with pytest.raises(EngineError) as failed:
                 session.app_launch(f"echo {command}" if code == errno.E2BIG else command)
             text = str(failed.value)
-            assert text.startswith("Failed to launch ") and f"[Errno {code}]" in text, text[-300:]
+            assert text.startswith("Failed to launch ") and f"(os error {code}): " in text, text[
+                -300:
+            ]
             assert text.splitlines()[-1] == ROLLBACK
         assert session.session_info().session == before.session
         assert len(session.session_info().apps) == len(before.apps)

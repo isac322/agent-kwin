@@ -34,7 +34,7 @@ SEVEN = Locator(app="kcalc", query="Seven")
 
 
 def _stale(ref: str) -> str:
-    return f"Stale ref {ref} (AT-SPI worker restarted); re-run element_query."
+    return f"Stale ref {ref} (accessibility connection restarted); re-run element_query."
 
 
 def _kcalc(info: SessionInfo) -> FakeApp:

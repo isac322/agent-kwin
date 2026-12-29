@@ -44,7 +44,7 @@ _COERCED_SAMPLES: list[tuple[str, dict[str, Any]]] = [
     ("window_place", {"window": {"id": "w"}, "frame": {"x": "1"}}),
 ]
 
-_EMPTY_FRAME = "frame\n  Value error, frame needs at least one of x, y, width or height"
+_EMPTY_FRAME = "frame: needs at least one of x, y, width or height"
 
 _REPLACEMENTS: tuple[object, ...] = (None, "s", 1, 1.5, True, [], {})
 
@@ -114,7 +114,7 @@ def _refusal(server: Server, tool: str, arguments: dict[str, Any]) -> str | None
     their own error: the server's environment has no desktop.
     """
     failed, text = server.call(tool, arguments)
-    refused = failed and ("validation error" in text or "Unknown argument" in text)
+    refused = failed and ("Invalid arguments" in text or "Unknown argument" in text)
     return text if refused else None
 
 

@@ -15,7 +15,7 @@ use serde_json::{Map, Value, json};
 use crate::daemon::{self, Consent, Kind, Reply, Request, Status};
 use crate::migrate;
 use crate::repl;
-use crate::schema::{self, ToolDef};
+use crate::schema::{self, ToolDef, resolve};
 
 const POSITIONALS: &str = "@positionals";
 const SESSION_VARIABLE: &str = "AGENT_KWIN_SESSION";
@@ -90,7 +90,7 @@ fn run_tool(tool: &ToolDef, matches: &ArgMatches) -> i32 {
     };
     // Checked here as well as in the daemon, so that a bad call starts no daemon.
     if let Err(error) = schema::parse_call(&tool.name, &arguments) {
-        return usage_error(&daemon::message(&tool.name, &error), &command);
+        return usage_error(&error.to_string(), &command);
     }
 
     let can_ask = io::stdin().is_terminal() && io::stderr().is_terminal();
@@ -553,11 +553,6 @@ impl Shape<'_> {
     }
 }
 
-fn resolve<'a>(root: &'a Value, schema: &'a Value) -> &'a Value {
-    let pointer = schema["$ref"].as_str().and_then(|target| target.strip_prefix('#'));
-    pointer.and_then(|pointer| root.pointer(pointer)).unwrap_or(schema)
-}
-
 /// Classify `schema`, a part of the input schema `root`.
 pub fn shape<'a>(root: &'a Value, schema: &'a Value) -> Shape<'a> {
     let schema = resolve(root, schema);
@@ -701,14 +696,11 @@ pub fn parse_bool(text: &str) -> Result<bool, String> {
     match text.to_lowercase().as_str() {
         "true" | "1" | "yes" => Ok(true),
         "false" | "0" | "no" => Ok(false),
-        _ => Err(format!(
-            "Invalid boolean literal {}; use true/false, 1/0, yes/no.",
-            crate::pyfmt::repr_str(text)
-        )),
+        _ => Err(format!("expected true/false, 1/0 or yes/no, got '{text}'")),
     }
 }
 
-fn parse_int(text: &str) -> Result<i64, String> {
+pub fn parse_int(text: &str) -> Result<i64, String> {
     text.trim().parse().map_err(|_| format!("expected an integer, got '{text}'"))
 }
 
@@ -935,7 +927,7 @@ mod tests {
             (&["pointer", "click"], "missing required arguments: <TARGET>"),
             (&["pointer", "click", "1,2", "3"], "unexpected argument '3'"),
             (&["pointer", "click", "1"], "expected X,Y"),
-            (&["pointer", "click", "1,2", "--count", "9"], "validation error"),
+            (&["pointer", "click", "1,2", "--count", "9"], "count must be at most 3"),
             (&["pointer", "click", "1,2", "--count", "x"], "expected an integer"),
             (&["pointer", "click", "1,2", "--button", "lefty"], "lefty"),
             (&["pointer", "click", "1,2", "--taget", "1"], "--taget"),
@@ -943,7 +935,7 @@ mod tests {
             (&["element", "query", "--locator", "app=kcalc,roel=button"], "unknown key 'roel'"),
             (&["element", "query", "--locator", "app=a,app=b"], "given twice"),
             (&["element", "act", "e1.2+1,1", "Press"], "no offset"),
-            (&["session", "start", "--enable-clipboard=banana"], "Invalid boolean"),
+            (&["session", "start", "--enable-clipboard=banana"], "expected true/false"),
         ];
         for (line, expected) in cases {
             let error = parse(line).unwrap_err();

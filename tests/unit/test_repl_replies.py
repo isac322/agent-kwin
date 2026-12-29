@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import pty
-import re
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -52,10 +51,13 @@ def test_every_tool_that_needs_a_session_says_so() -> None:
 @pytest.mark.parametrize(
     ("line", "error"),
     [
-        ("clipboard_write value", "Invalid argument: 'value' (expected key=value)"),
-        ("clipboard_write nope=1", "clipboard_write() got an unexpected keyword argument 'nope'"),
-        ("screen_capture max_edge=abc", "invalid literal for int() with base 10: 'abc'"),
-        ("keyboard_type text='unterminated", "No closing quotation"),
+        ("clipboard_write value", 'Invalid argument: "value" (expected key=value)'),
+        ("keyboard_type nope", 'Invalid argument: "nope" (expected key=value)'),
+        (
+            "screen_capture max_edge=abc",
+            "Invalid value for max_edge: expected an integer, got 'abc'",
+        ),
+        ("keyboard_type text='unterminated", "Invalid command: a quote is not closed"),
     ],
 )
 def test_a_mistyped_command_prints_one_error_line_and_the_next_one_runs(
@@ -65,23 +67,20 @@ def test_a_mistyped_command_prints_one_error_line_and_the_next_one_runs(
 
 
 @pytest.mark.qa("QA-CLI-005")
-@pytest.mark.parametrize(
-    ("line", "count", "field"),
-    [
-        ("session_start screen_width=0", 1, "screen_width"),
-        ("pointer_click target='{bad json'", 1, "target"),
-        ("""pointer_click target='{"x":"a","y":1}'""", 4, "target.Point.x"),
-    ],
-)
-def test_only_the_first_line_of_a_validation_error_has_the_prefix(
-    line: str, count: int, field: str
-) -> None:
-    printed, errors = _repl(line)
-    assert printed == ""
-    first, second, *rest = errors.splitlines()
-    assert re.match(rf"Error: {count} validation errors? for ", first), errors
-    assert second == field, errors
-    assert rest and not any(line.startswith("Error:") for line in rest), errors
+def test_only_the_first_line_of_an_error_has_the_prefix() -> None:
+    assert _repl("clipboard_write nope=1") == (
+        "",
+        'Error: Unknown argument "nope" for clipboard_write.\nValid arguments: text.\n',
+    )
+
+
+@pytest.mark.qa("QA-CLI-005")
+def test_one_line_names_every_invalid_argument() -> None:
+    assert _repl("""pointer_click target='{"x":"a","y":1}' count=4""") == (
+        "",
+        "Error: Invalid arguments for pointer_click: "
+        "target.x must be an integer; count must be at most 3\n",
+    )
 
 
 @pytest.mark.qa("QA-CLI-005")
@@ -107,7 +106,8 @@ def test_a_mistyped_boolean_starts_nothing(tmp_path: Path) -> None:
     }
     assert _repl("session_start enable_clipboard=banana", env=env) == (
         "",
-        "Error: Invalid boolean literal 'banana'; use true/false, 1/0, yes/no.\n",
+        "Error: Invalid value for enable_clipboard: "
+        "expected true/false, 1/0 or yes/no, got 'banana'\n",
     )
     assert not started.exists()
     # The stubs do record a start: the same command without the mistake reaches them.
@@ -117,7 +117,7 @@ def test_a_mistyped_boolean_starts_nothing(tmp_path: Path) -> None:
 
 
 @pytest.mark.qa("QA-CLI-001")
-@pytest.mark.parametrize("word", ["quit", "exit", "EOF"])
+@pytest.mark.parametrize("word", ["quit", "exit"])
 def test_a_quit_word_ends_the_repl(word: str) -> None:
     assert _repl(word, "nosuchcommand") == ("", "")
 

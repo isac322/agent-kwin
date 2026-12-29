@@ -17,7 +17,7 @@ use crate::bus::{Bus, BusError};
 use crate::dbus_args::{Body, Parsed, parse_arg, validate_object_path};
 use crate::error::{Error, Result};
 use crate::models::{DbusArg, DbusReply, DbusValue};
-use crate::pyfmt::{prose_field, repr_float, repr_str};
+use crate::text::{prose_field, quoted};
 
 const SERVICE_GRACE: Duration = Duration::from_secs(2);
 const SERVICE_POLL: Duration = Duration::from_millis(50);
@@ -61,16 +61,16 @@ pub fn call(
     activate(&bus, service)?;
     if path == LOCAL_PATH {
         let why = format!("Methods may not be called on the reserved path {LOCAL_PATH}");
-        return Err(Failure::new("DBusException", why).into());
+        return Err(refused(why));
     }
 
     let candidates = introspect(&bus, service, path)
         .and_then(|xml| introspected_in_signatures(&xml, interface, method));
     let args = match candidates {
         Some(candidates) => fit_arguments(args, &candidates).map_err(|sent| {
-            let shown: Vec<String> = candidates.iter().map(|c| repr_str(c)).collect();
+            let shown: Vec<String> = candidates.iter().map(|c| quoted(c)).collect();
             Error::Invalid(format!(
-                "D-Bus call failed: {interface}.{method} takes {}, got signature '{sent}'",
+                "D-Bus call failed: {interface}.{method} takes {}, got signature \"{sent}\"",
                 shown.join("/")
             ))
         })?,
@@ -114,7 +114,7 @@ fn connect(dbus_address: &str) -> Result<Bus, Failure> {
 
 // -- Exchanges ---------------------------------------------------------------
 
-/// A D-Bus error by name, as `DBusException` carried it.
+/// A D-Bus error by name.
 #[derive(Debug, PartialEq)]
 struct Failure {
     name: String,
@@ -162,10 +162,11 @@ impl From<BusError> for Failure {
 
 impl From<Failure> for Error {
     fn from(Failure { name, message }: Failure) -> Self {
-        // dbus-python showed "<name>: " as the detail of an error without a message.
-        let detail =
-            if message.is_empty() { format!("{name}: ").into() } else { prose_field(&message) };
-        Self::Runtime(format!("D-Bus error: {name}: {detail}"))
+        Self::Runtime(if message.is_empty() {
+            format!("D-Bus error: {name}")
+        } else {
+            format!("D-Bus error: {name}: {}", prose_field(&message))
+        })
     }
 }
 
@@ -325,7 +326,7 @@ enum NameKind {
     Member,
 }
 
-/// Check a D-Bus name, with dbus-python's error texts.
+/// Check a D-Bus name. The error says which rule it breaks.
 fn validate_name(kind: NameKind, name: &str) -> Result<(), String> {
     let what = match kind {
         NameKind::Bus => "bus name",
@@ -488,15 +489,14 @@ impl<'de> Visitor<'de> for JsonSeed<'_> {
     }
 }
 
-/// `str()` of the Python value a dict key decoded to.
+/// The key of a JSON object for a key of a D-Bus dict.
 fn json_key(key: DbusValue) -> String {
     match key {
         DbusValue::Text(text) => text,
-        DbusValue::Bool(true) => "True".to_owned(),
-        DbusValue::Bool(false) => "False".to_owned(),
+        DbusValue::Bool(flag) => flag.to_string(),
         DbusValue::Int(number) => number.to_string(),
         DbusValue::Uint(number) => number.to_string(),
-        DbusValue::Double(number) => repr_float(number),
+        DbusValue::Double(number) => format!("{number:?}"),
         DbusValue::Void | DbusValue::List(_) | DbusValue::Dict(_) => {
             unreachable!("D-Bus dict keys have a basic type")
         }
@@ -633,7 +633,7 @@ mod tests {
         let dict = decode_reply(&message(&map)).unwrap();
         assert_eq!(
             (to_value(dict.reply).unwrap(), dict.signature.as_str()),
-            (json!({"True": 3}), "a{bv}")
+            (json!({"true": 3}), "a{bv}")
         );
     }
 
@@ -699,14 +699,14 @@ mod tests {
         };
         check(message(&inf), Value::Null, "inf");
         check(message(&-inf), Value::Null, "-inf");
-        check(message(&nan), Value::Null, "nan");
-        check(message(&Variant::from(nan)), Value::Null, "nan");
+        check(message(&nan), Value::Null, "NaN");
+        check(message(&Variant::from(nan)), Value::Null, "NaN");
         check(
             message(&vec![1.0, inf, -inf, nan]),
             json!([1.0, null, null, null]),
-            "[1.0, Infinity, -Infinity, NaN]",
+            "[1.0, inf, -inf, NaN]",
         );
-        check(message(&(1, inf)), json!([1, null]), "[1, Infinity]");
+        check(message(&(1, inf)), json!([1, null]), "[1, inf]");
         let map = HashMap::from([("a", Variant::from(nan))]);
         check(message(&map), json!({"a": null}), r#"{"a": NaN}"#);
     }
@@ -756,7 +756,7 @@ mod tests {
             "D-Bus error: org.freedesktop.DBus.Error.ServiceUnknown: \
              The name a.b was not provided by any .service files"
         );
-        assert_eq!(Error::from(Failure::new("a.b", "")).to_string(), "D-Bus error: a.b: a.b: ");
+        assert_eq!(Error::from(Failure::new("a.b", "")).to_string(), "D-Bus error: a.b");
         let timeout = Failure::from(BusError::Timeout(CALL_TIMEOUT));
         assert_eq!(timeout.name, "org.freedesktop.DBus.Error.NoReply");
     }

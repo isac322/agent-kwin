@@ -414,10 +414,10 @@ class TestDbusCall:
         cases: list[tuple[str, ArgList, str]] = [
             ("OneVariant", ["byte:300"], "byte"),
             ("OneVariant", ["objpath:relative"], "objpath"),
-            ("OneInt", ["int64:5"], "takes 'i', got signature 'x'"),
-            ("OneInt", ["variant:int32:5"], "takes 'i', got signature 'v'"),
-            ("NoArgs", ["string:extra"], "takes '', got signature 's'"),
-            ("OneStr", [], "takes 's', got signature ''"),
+            ("OneInt", ["int64:5"], 'takes "i", got signature "x"'),
+            ("OneInt", ["variant:int32:5"], 'takes "i", got signature "v"'),
+            ("NoArgs", ["string:extra"], 'takes "", got signature "s"'),
+            ("OneStr", [], 'takes "s", got signature ""'),
         ]
         for method, args, fragment in cases:
             output, received = echo.call_rejected(method, args)
@@ -432,7 +432,7 @@ class TestDbusCall:
         _, received = echo.call("Set", ["string:a"], path=OVERLOAD_PATH)
         assert received == [["Set", "s", [["String", "a"]]]]
         output, received = echo.call_rejected("Set", ["double:1"], path=OVERLOAD_PATH)
-        assert output == (f"D-Bus call failed: {INTERFACE}.Set takes 'i'/'s', got signature 'd'")
+        assert output == f'D-Bus call failed: {INTERFACE}.Set takes "i"/"s", got signature "d"'
         assert received == []
 
     @pytest.mark.qa("QA-ESC-005")

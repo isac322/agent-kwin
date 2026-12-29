@@ -36,12 +36,12 @@ use crate::models::{
 };
 use crate::process::check_sleep;
 use crate::progress;
-use crate::pyfmt::{bare_field, bare_list, fmt_g, prose_field, quoted_field, repr_list, repr_str};
 use crate::schema::close_match;
 use crate::session::SessionEnv;
 use crate::spoken_name::{
     SpokenNameKey, casefold, collapse_whitespace, normalize_spoken_name, spoken_name_matches,
 };
+use crate::text::{bare_field, bare_list, fmt_g, prose_field, quoted, quoted_list};
 
 const REGISTRY: &str = "org.a11y.atspi.Registry";
 const ROOT_PATH: &str = "/org/a11y/atspi/accessible/root";
@@ -493,7 +493,7 @@ impl Accessibility {
                         return Err(format!(
                             "AT-SPI action {} matched one element but the application \
                                  reported failure.",
-                            repr_str(&action)
+                            quoted(&action)
                         ));
                     }
                     // The request was sent but not confirmed (e.g. a timeout because the
@@ -659,12 +659,12 @@ fn validate_state_nicks(states: &[String]) -> Result<()> {
     let mut names = STATES;
     names.sort_unstable();
     let hint = close_match(&unknown.to_lowercase().replace('_', "-"), &names)
-        .map(|name| format!(" Did you mean {}?", repr_str(name)))
+        .map(|name| format!(" Did you mean {}?", quoted(name)))
         .unwrap_or_default();
     Err(Error::runtime(format!(
         "Unknown AT-SPI state nick {}.{hint} State nicks are case-sensitive. \
          Valid state nicks: {}.",
-        repr_str(unknown),
+        quoted(unknown),
         names.join(", ")
     )))
 }
@@ -776,12 +776,12 @@ fn check_generation(reference: &str, generation: u64) -> Result<()> {
         return Err(Error::invalid(format!(
             "Malformed ref {}: refs look like e<generation>.<n>, as element_query returns \
              them.\nRe-run element_query and copy a ref.",
-            repr_str(reference)
+            quoted(reference)
         )));
     };
     if minted.parse() != Ok(generation) {
         return Err(Error::runtime(format!(
-            "Stale ref {reference} (AT-SPI worker restarted); re-run element_query."
+            "Stale ref {reference} (accessibility connection restarted); re-run element_query."
         )));
     }
     Ok(())
@@ -1474,7 +1474,7 @@ impl Walk {
 
 /// Says which roles the elements have that only the role of `locator` excluded.
 fn role_warning(locator: &Locator, roles: BTreeMap<String, usize>) -> String {
-    let role = repr_str(locator.role.as_deref().unwrap_or_default());
+    let role = quoted(locator.role.as_deref().unwrap_or_default());
     let others = Locator { role: None, ..locator.clone() };
     let mut roles: Vec<_> = roles.into_iter().collect();
     roles.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
@@ -1868,8 +1868,8 @@ impl Worker {
                 return Err(format!(
                     "Stale ref {reference} (role changed from {} to {}); \
                      re-run element_query.",
-                    repr_str(&entry.role),
-                    repr_str(&basics.role)
+                    quoted(&entry.role),
+                    quoted(&basics.role)
                 ));
             }
             let mut found = self.read_details(entry, basics).await;
@@ -1974,15 +1974,12 @@ impl Incomplete {
             };
             scope.to_owned()
         } else if app_filter.is_empty() && *named {
-            format!("Set app={} to scope the search.", repr_str(application))
+            format!("Set app={} to scope the search.", quoted(application))
         } else {
             // Already scoped: only a ref, which skips the search, gets past it.
             "Find the element with element_query, then act on its ref.".to_owned()
         };
-        format!(
-            "Incomplete discovery in application {}: {reason}.\n{remedy}",
-            repr_str(application)
-        )
+        format!("Incomplete discovery in application {}: {reason}.\n{remedy}", quoted(application))
     }
 }
 
@@ -2070,14 +2067,14 @@ impl Worker {
         }
         names.retain(|name| !name.is_empty());
         let missing = match actions {
-            [action] => format!("no AT-SPI action {}", repr_str(action)),
-            _ => format!("none of AT-SPI actions {}", repr_list(actions)),
+            [action] => format!("no AT-SPI action {}", quoted(action)),
+            _ => format!("none of AT-SPI actions {}", quoted_list(actions)),
         };
         Err(format!(
             "Element {reference} [{}] {} has {missing}; it exposes: {}.\n\
              Use one of those action names.",
             bare_field(&found.element.role),
-            quoted_field(&found.element.name),
+            quoted(&found.element.name),
             exposed_text(&names)
         ))
     }
@@ -2106,8 +2103,8 @@ impl Worker {
         let description = locator.describe();
         if candidates.is_empty() {
             let wanted = match actions {
-                [action] => format!("AT-SPI action {}", repr_str(action)),
-                _ => format!("any AT-SPI action in {}", repr_list(actions)),
+                [action] => format!("AT-SPI action {}", quoted(action)),
+                _ => format!("any AT-SPI action in {}", quoted_list(actions)),
             };
             return Err(format!(
                 "No element matching {description} exposes {wanted}. \
@@ -2125,14 +2122,14 @@ impl Worker {
         let listed: Vec<String> = candidates
             .into_iter()
             .map(|Candidate { entry, name, .. }| {
-                let (role, name) = (bare_field(&entry.role).into_owned(), quoted_field(&name));
+                let (role, name) = (bare_field(&entry.role).into_owned(), quoted(&name));
                 let app = bare_field(&entry.app).into_owned();
                 format!("[{role}] {name} in {app} ({})", refs.mint(entry))
             })
             .collect();
         let expose = match actions {
-            [action] => repr_str(action),
-            _ => format!("an action in {}", repr_list(actions)),
+            [action] => quoted(action),
+            _ => format!("an action in {}", quoted_list(actions)),
         };
         Err(format!(
             "Refused ambiguous AT-SPI action: {count} elements matching {description} \
@@ -3108,11 +3105,11 @@ mod tests {
     #[test]
     fn unknown_states_are_refused_with_a_suggestion() {
         for (state, hint) in [
-            ("Visible", "'Visible'. Did you mean 'visible'? State"),
-            ("has_tooltip", "'has_tooltip'. Did you mean 'has-tooltip'? State"),
-            ("focus", "'focus'. Did you mean 'focused'? State"),
-            ("not-a-state-zz", "'not-a-state-zz'. State"),
-            ("", "''. State"),
+            ("Visible", "\"Visible\". Did you mean \"visible\"? State"),
+            ("has_tooltip", "\"has_tooltip\". Did you mean \"has-tooltip\"? State"),
+            ("focus", "\"focus\". Did you mean \"focused\"? State"),
+            ("not-a-state-zz", "\"not-a-state-zz\". State"),
+            ("", "\"\". State"),
         ] {
             let locator = locator(json!({"states": ["enabled", state]}));
             let error = Criteria::new(&locator).err().expect("refused").to_string();
@@ -3138,7 +3135,7 @@ mod tests {
             }
             errors.push(fixture.refusal(fields, &["Press"]));
             for error in errors {
-                let expected = format!("Unknown AT-SPI state nick {}.", repr_str(state));
+                let expected = format!("Unknown AT-SPI state nick {}.", quoted(state));
                 assert!(error.starts_with(&expected), "{error}");
             }
         }
@@ -3258,12 +3255,12 @@ mod tests {
         assert!(satisfied);
         assert_eq!(
             reading.warnings,
-            ["No searched element that matches query='seven', app='kcalc' has role \
-              'push button'; those that match have button (2), label (1)."]
+            ["No searched element that matches query=\"seven\", app=\"kcalc\" has role \
+              \"push button\"; those that match have button (2), label (1)."]
         );
         assert_eq!(
             fixture.read(json!({"role": "x"}), 15).warnings,
-            ["No searched element has role 'x'; the roles present are button (2), \
+            ["No searched element has role \"x\"; the roles present are button (2), \
               application (1), frame (1), label (1)."]
         );
         // Nothing to say when the role matched, or when the other fields match nothing either.
@@ -3371,7 +3368,7 @@ mod tests {
         );
         assert_eq!(
             fixture.refusal(json!({"query": "Open"}), &["Press"]),
-            "Incomplete discovery in application 'kcalc': the application did not answer.\n\
+            "Incomplete discovery in application \"kcalc\": the application did not answer.\n\
              Retry when it is idle, or set app= to the application you mean."
         );
         // The rest of the desktop is still listed.
@@ -3482,7 +3479,9 @@ mod tests {
         assert_eq!(retried, Ok(2));
         assert_eq!(
             a11y.check_ref(&old),
-            Err(Error::runtime("Stale ref e1.1 (AT-SPI worker restarted); re-run element_query."))
+            Err(Error::runtime(
+                "Stale ref e1.1 (accessibility connection restarted); re-run element_query."
+            ))
         );
 
         for (retry, attempts, end) in [
@@ -3515,7 +3514,7 @@ mod tests {
         // Only the generation tells the first refs of both tables apart.
         let eight = fixture.query(json!({"query": "Eight"})).remove(0).r#ref;
         assert_eq!((seven.as_str(), eight.as_str()), ("e1.1", "e2.1"));
-        let stale = "Stale ref e1.1 (AT-SPI worker restarted); re-run element_query.";
+        let stale = "Stale ref e1.1 (accessibility connection restarted); re-run element_query.";
         assert_eq!(fixture.refusal(json!(seven), &["Press"]), stale);
         assert_eq!(fixture.resolve(&seven).expect_err("stale").to_string(), stale);
         assert!(fixture.dispatched().is_empty());
@@ -3567,7 +3566,7 @@ mod tests {
         assert_eq!(names, ["kwrite"]);
         assert_eq!(
             fixture.refusal(json!(old), &["Press"]),
-            "Stale ref e1.1 (AT-SPI worker restarted); re-run element_query."
+            "Stale ref e1.1 (accessibility connection restarted); re-run element_query."
         );
     }
 
@@ -3581,7 +3580,7 @@ mod tests {
             fixture.a11y.wait(&fixture.env, &locator, 15, until, timeout_ms, poll_interval_ms)
         };
         let error = wait(endless, endless).err().unwrap();
-        assert_eq!(error.to_string(), "timestamp out of range for platform time_t");
+        assert_eq!(error.to_string(), "The time to wait is too long.");
         // The timeout bounds the interval.
         assert!(!wait(50, endless).unwrap().1);
     }
@@ -3610,7 +3609,7 @@ mod tests {
         for (_, total, message) in events.iter() {
             assert_eq!(
                 (*total, message.as_deref()),
-                (Some(300.0), Some("Waiting for query='zzz'"))
+                (Some(300.0), Some("Waiting for query=\"zzz\""))
             );
         }
     }
@@ -3845,7 +3844,7 @@ mod tests {
         fixture.edit(|button| button.role = "toggle button".to_owned());
         assert_eq!(
             fixture.resolve(&first).expect_err("stale").to_string(),
-            "Stale ref e1.1 (role changed from 'button' to 'toggle button'); \
+            "Stale ref e1.1 (role changed from \"button\" to \"toggle button\"); \
              re-run element_query."
         );
         fixture.edit(|button| button.role = "button".to_owned());
@@ -3859,7 +3858,9 @@ mod tests {
         fixture.query(json!({}));
         assert_eq!(
             fixture.a11y.check_ref(&first),
-            Err(Error::runtime("Stale ref e1.1 (AT-SPI worker restarted); re-run element_query."))
+            Err(Error::runtime(
+                "Stale ref e1.1 (accessibility connection restarted); re-run element_query."
+            ))
         );
     }
 
@@ -3930,7 +3931,7 @@ mod tests {
             assert_eq!(
                 check_generation(reference, 1),
                 Err(Error::invalid(format!(
-                    "Malformed ref '{reference}': refs look like e<generation>.<n>, as \
+                    "Malformed ref \"{reference}\": refs look like e<generation>.<n>, as \
                      element_query returns them.\nRe-run element_query and copy a ref."
                 )))
             );
@@ -3991,24 +3992,24 @@ mod tests {
         let reference = fixture.query(json!({"query": "Seven"})).remove(0).r#ref;
         assert_eq!(
             fixture.refusal(json!(reference), &["Pre"]),
-            "Element e1.1 [button] \"Seven\" has no AT-SPI action 'Pre'; it exposes: Press, \
+            "Element e1.1 [button] \"Seven\" has no AT-SPI action \"Pre\"; it exposes: Press, \
              SetFocus.\nUse one of those action names."
         );
         assert_eq!(
             fixture.refusal(json!({"query": "seven", "app": "kcalc"}), &["Toggle"]),
-            "No element matching query='seven', app='kcalc' exposes AT-SPI action 'Toggle'. \
+            "No element matching query=\"seven\", app=\"kcalc\" exposes AT-SPI action \"Toggle\". \
              Matching elements expose: Press, SetFocus.\n\
              Use one of those action names, or check the locator with element_query."
         );
         assert_eq!(
             fixture.refusal(json!({"role": "label"}), &["Press", "click"]),
-            "No element matching role='label' exposes any AT-SPI action in ['Press', 'click']. \
+            "No element matching role=\"label\" exposes any AT-SPI action in [\"Press\", \"click\"]. \
              Matching elements expose: (none).\n\
              Use one of those action names, or check the locator with element_query."
         );
         assert_eq!(
             fixture.refusal(json!({"query": "seven"}), &["PRESS"]),
-            "Refused ambiguous AT-SPI action: 2 elements matching query='seven' expose 'PRESS': \
+            "Refused ambiguous AT-SPI action: 2 elements matching query=\"seven\" expose \"PRESS\": \
              [button] \"Seven\" in kcalc (e1.4); [button] \"Seventy\" in kcalc (e1.5)\n\
              Narrow the locator (role, states, app) or act on one ref."
         );
@@ -4061,7 +4062,7 @@ mod tests {
                 assert_eq!(
                     fixture.refusal(address.clone(), wanted),
                     format!(
-                        "AT-SPI action '{chosen}' matched one element but the application \
+                        "AT-SPI action \"{chosen}\" matched one element but the application \
                          reported failure."
                     )
                 );
@@ -4082,7 +4083,7 @@ mod tests {
         fixture.desktop().refuse_actions = true;
         assert_eq!(
             fixture.refusal(json!({"query": "Seven"}), &["press"]),
-            "AT-SPI action 'Press' matched one element but the application reported failure."
+            "AT-SPI action \"Press\" matched one element but the application reported failure."
         );
         fixture.edit(|button| button.broken = Some("DoAction"));
         let invoked = fixture.act(json!({"query": "Seven"}), &["Press"]).expect("was sent");
@@ -4162,8 +4163,8 @@ mod tests {
         fixture.desktop().apps = vec![deep, kcalc(vec![button("Seven", &["Press"])])];
         assert_eq!(
             fixture.refusal(json!({"query": "Seven"}), &["Press"]),
-            "Incomplete discovery in application 'deep': accessibility subtree deeper than 64 \
-             levels.\nSet app='deep' to scope the search."
+            "Incomplete discovery in application \"deep\": accessibility subtree deeper than 64 \
+             levels.\nSet app=\"deep\" to scope the search."
         );
         assert_eq!(fixture.dispatched().len(), 1);
         assert_eq!(fixture.query(json!({"query": "Seven"}))[0].depth, 65);
@@ -4192,7 +4193,7 @@ mod tests {
             assert_eq!(
                 fixture.refusal(json!({"query": "Seven", "app": "kcalc"}), &["Press"]),
                 format!(
-                    "Incomplete discovery in application 'kcalc': could not read {what}: \
+                    "Incomplete discovery in application \"kcalc\": could not read {what}: \
                      atspi_error: injected failure (1).\n\
                      Find the element with element_query, then act on its ref."
                 )
@@ -4215,12 +4216,15 @@ mod tests {
                 "Incomplete discovery in application {}: could not read element name: \
                  atspi_error: injected failure (1).\n\
                  Find the element with element_query, then act on its ref.",
-                repr_str(process.trim())
+                quoted(process.trim())
             )
         );
         // `app` does not compare that name.
         let refusal = fixture.refusal(json!({"query": "Seven", "app": "kcalc"}), &["Press"]);
-        assert!(refusal.starts_with("No element matching query='Seven', app='kcalc'"), "{refusal}");
+        assert!(
+            refusal.starts_with("No element matching query=\"Seven\", app=\"kcalc\""),
+            "{refusal}"
+        );
         assert!(fixture.dispatched().is_empty());
     }
 
