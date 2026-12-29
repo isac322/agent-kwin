@@ -48,6 +48,7 @@ use std::io::{self, Read, Seek, Write};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::ExitStatusExt;
+use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -58,6 +59,7 @@ use std::time::{Duration, Instant};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{MemfdFlags, OFlags, fcntl_setfl, memfd_create};
 use rustix::io::Errno;
+use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType, socket_with};
 use rustix::pipe::{PipeFlags, pipe_with};
 use rustix::stdio::{dup2_stdin, dup2_stdout, stdin};
 use signal_hook::consts::{SIGINT, SIGTERM};
@@ -125,6 +127,18 @@ pub const READY_BUDGET: Duration = Duration::from_secs(8);
 const PARENT_MARGIN: Duration = Duration::from_secs(2);
 
 // -- Wayland plumbing -------------------------------------------------------------------------
+
+/// Connect to a compositor, or fail when it accepts no more connections: one that hangs would
+/// block the caller.
+pub(crate) fn connect_at_once(socket: &Path) -> io::Result<UnixStream> {
+    let address = SocketAddrUnix::new(socket)?;
+    let flags = SocketFlags::NONBLOCK | SocketFlags::CLOEXEC;
+    let stream = socket_with(AddressFamily::UNIX, SocketType::STREAM, flags, None)?;
+    rustix::net::connect(&stream, &address)?;
+    let stream = UnixStream::from(stream);
+    stream.set_nonblocking(false)?;
+    Ok(stream)
+}
 
 /// Connect to the compositor of `env`.
 pub(crate) fn connect(env: &SessionEnv) -> io::Result<Connection> {
@@ -244,7 +258,8 @@ pub(crate) fn roundtrip<S: 'static>(
 /// last of its threads has ended.
 pub(crate) fn compositor_is_gone(env: &SessionEnv, limit: Duration) -> bool {
     use io::ErrorKind::{ConnectionRefused, NotFound};
-    match connect(env) {
+    let stream = connect_at_once(env.wayland_socket());
+    match stream.and_then(|stream| Connection::from_socket(stream).map_err(io::Error::other)) {
         Ok(conn) => {
             let mut queue = conn.new_event_queue::<()>();
             roundtrip(&conn, &mut queue, &mut (), Some(Instant::now() + limit)).is_err()
@@ -2016,6 +2031,12 @@ mod tests {
 
         let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
         assert!(!compositor_is_gone(&env, Duration::from_millis(50)), "busy");
+
+        rustix::net::listen(&listener, 0).unwrap();
+        let waiting: Vec<_> = std::iter::from_fn(|| connect_at_once(&socket).ok()).collect();
+        assert!(!compositor_is_gone(&env, Duration::from_secs(60)), "accepts nobody");
+        drop(waiting);
+        rustix::net::listen(&listener, 16).unwrap();
 
         let dying = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(100));

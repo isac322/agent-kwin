@@ -11,7 +11,6 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
-from _suite_policy import CAPTURE_SKIP_PREFIX
 from input_support import (
     X_KEYCODE_OFFSET,
     desktop_with_layouts,
@@ -32,7 +31,6 @@ from probe_session import (
     spawn_probe,
 )
 from session_harness import session_of
-from visual_harness import captures_virtual_outputs, requires_native_capture
 
 from driver.core import AutomationEngine
 from driver.models import ElementPoint, HeldInput, Point, Waypoint
@@ -261,8 +259,6 @@ class TestVirtualSession:
     @pytest.mark.qa("QA-INP-069")
     def test_swipe_that_kwin_takes_as_a_global_gesture(self, probe: Probe) -> None:
         """From the third finger on, KWin cancels the contacts that the application has (#201)."""
-        if requires_native_capture() and not captures_virtual_outputs():
-            pytest.skip(f"{CAPTURE_SKIP_PREFIX}: without udmabuf KWin 6.8 crashes on the gesture")
         # The 16 contacts are 300 px high together, and all begin in the window.
         start, end = probe.to_global(400, 350), probe.to_global(560, 350)
 

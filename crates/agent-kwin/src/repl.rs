@@ -33,7 +33,7 @@ use crate::cli::{self, Shape};
 use crate::input::abort_waits;
 use crate::mcp::EngineThread;
 use crate::models::CloseConsent;
-use crate::schema::{self, Call, Gate, ToolDef};
+use crate::schema::{self, Call, ToolDef};
 use crate::text::{quoted, split_words};
 
 /// How long an interrupted command may take to let go of the engine.
@@ -239,7 +239,7 @@ impl Helper for Commands {}
 /// `limit` bounds the wait for a command that still holds the engine; past it the session is
 /// left to [`EngineThread::shutdown`].
 async fn clean_up(engine: &EngineThread, limit: Option<Duration>) {
-    let running = engine.run(|engine| engine.gate(Gate::Session).is_ok());
+    let running = engine.run(|engine| engine.has_session());
     let running = match limit {
         Some(limit) => matches!(timeout(limit, running).await, Ok(Ok(true))),
         None => matches!(running.await, Ok(true)),

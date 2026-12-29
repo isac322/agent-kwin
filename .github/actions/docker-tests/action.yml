@@ -18,7 +18,7 @@ inputs:
 runs:
   using: composite
   steps:
-    # KWin renders without a GPU from version 6.8 on, but then needs the host's udmabuf allocator.
+    # KWin 6.8 and later prefer the host's udmabuf allocator when they render without a GPU.
     # The portal and mount tests need FUSE and user namespaces. Ubuntu's AppArmor also confines
     # programs in an unconfined container: it denies user namespaces to unprivileged programs, and
     # its fusermount3 profile applies by path and allows mounts only below a few directories.

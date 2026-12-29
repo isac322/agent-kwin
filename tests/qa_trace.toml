@@ -2180,6 +2180,24 @@ tests = [
     "tests/integration/test_session_accessibility.py::test_a_direct_start_reads_the_registry_file_after_the_launcher_started",
 ]
 
+[QA-SES-029]
+title = "A session whose KWin crashed, was killed or exited tells so, at once and until a stop or start"
+priority = "P0"
+tests = [
+    "tests/integration/test_session_end.py::test_every_tool_tells_how_kwin_died",
+    "tests/integration/test_session_end.py::test_a_kwin_that_exits_by_itself",
+    "tests/integration/test_session_daemon.py::test_every_command_tells_that_kwin_crashed_until_a_stop",
+    "crates/agent-kwin/src/engine.rs::a_session_that_ended_by_itself_is_not_just_missing",
+]
+
+[QA-SES-030]
+title = "Without a GPU and /dev/udmabuf, KWin 6.8 and later still capture, take gestures and resize"
+priority = "P0"
+tests = [
+    "tests/e2e/test_distro_renderer.py::test_a_capture_shows_the_application",
+    "crates/agent-kwin/src/supervisor.rs::a_device_counts_only_if_it_can_be_opened",
+]
+
 [QA-ELEM-045]
 title = "Spoken-name normalisation and matching rules (NFC case-fold, trailing punctuation, word boundaries)"
 priority = "P1"

@@ -131,12 +131,60 @@ def test_a_daemon_ends_with_its_session() -> None:
     _ok("session", "start")
     os.kill(group(supervisor(_daemon()))["kwin_wayland"], signal.SIGKILL)
     assert_nothing_left(before)
-    assert "No session running" in _ok("session", "info")
+    # Nobody has asked since, and the daemon is gone.
+    assert _json("session", "info")["ended"] == "KWin died (signal: 9 (SIGKILL))"
 
     # A list is no use of a session.
     _ok("session", "start", "--idle-timeout", "2s")
     wait_until(lambda: not _listed(), "the unused session did not end")
     assert_nothing_left(before)
+
+
+def _crash(name: str = "default") -> str:
+    """Start a session, kill its KWin and wait for the end of its daemon; return the reason."""
+    _ok("--session", name, "session", "start")
+    daemon = _daemon(name)
+    os.kill(group(supervisor(daemon))["kwin_wayland"], signal.SIGSEGV)
+    wait_until(lambda: daemon not in {p.pid for p in processes()}, "the daemon lives")
+    return "The session ended: KWin died (signal: 11 (SIGSEGV)"
+
+
+@pytest.mark.qa("QA-SES-029")
+def test_every_command_tells_that_kwin_crashed_until_a_stop() -> None:
+    reason = _crash()
+    for _ in range(2):
+        assert _ok("session", "info").startswith(reason)
+        refused = run_cli("--json", "window", "list")
+        assert (refused.returncode, refused.stdout) == (1, "")
+        assert reason in refused.stderr
+        assert "Call session_start" in refused.stderr
+    assert "No session running." in _ok("--session", "other", "session", "info")
+    assert _listed() == {}
+
+    stopped = _json("session", "stop")
+    assert stopped["stopped"] is False
+    assert "KWin died (signal: 11 (SIGSEGV)" in stopped["warnings"][0]
+    for command in ("info", "stop"):
+        assert _ok("session", command) == "No session running.\n"
+
+
+def test_a_start_forgets_the_crash() -> None:
+    _crash()
+    assert _json("session", "start")["warnings"] == []
+    assert _json("session", "info")["ended"] is None
+    _ok("session", "stop")
+    assert _ok("session", "info") == "No session running.\n"
+
+
+def test_a_deliberate_end_is_no_crash() -> None:
+    _ok("session", "start")
+    daemon = _daemon()
+    os.kill(daemon, signal.SIGTERM)
+    wait_until(lambda: daemon not in {p.pid for p in processes()}, "the daemon lives")
+    assert _ok("session", "info") == "No session running.\n"
+    _ok("session", "start", "--idle-timeout", "2s")
+    wait_until(lambda: not _listed(), "the unused session did not end")
+    assert _ok("session", "info") == "No session running.\n"
 
 
 def test_a_start_replaces_a_session_whose_compositor_crashed() -> None:

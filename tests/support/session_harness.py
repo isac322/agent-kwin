@@ -104,6 +104,15 @@ wait "$KWIN_PID"
 """
 
 
+def opens_udmabuf() -> bool:
+    return os.access("/dev/udmabuf", os.R_OK | os.W_OK)
+
+
+def _renderer_env() -> dict[str, str]:
+    """What the program does for its own KWin: 6.8 and later need something to render with."""
+    return {} if opens_udmabuf() else {"KWIN_RENDER_NODES": "/dev/null"}
+
+
 def _terminate_process_group(process: subprocess.Popen[bytes]) -> None:
     if process.poll() is None:
         with contextlib.suppress(ProcessLookupError):
@@ -133,6 +142,7 @@ def live_kwin(
     socket_path = Path(os.environ["XDG_RUNTIME_DIR"]) / wayland_display
     environment = {
         **os.environ,
+        **_renderer_env(),
         **(env or {}),
         "ATSPI_DBUS_IMPLEMENTATION": "dbus-daemon",
         "KWIN_WAYLAND_NO_PERMISSION_CHECKS": "1",

@@ -667,6 +667,18 @@
       "type": "string"
      },
      "type": "array"
+    },
+    "ended": {
+     "anyOf": [
+      {
+       "description": "How the last session ended, if it did without session_stop.",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
     }
    },
    "required": [
