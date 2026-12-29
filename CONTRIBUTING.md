@@ -85,7 +85,7 @@ Key style rules:
 Check a behavior at the lowest level that can show it. Ask in this order:
 
 1. **Is it the program's own logic?** Parsing, validation, rendering, matching, held state, timeouts, a protocol against a scripted peer: write a Rust test next to the code.
-2. **Does it show only in the running program, but without a desktop?** The tool listing, MCP messages, flags, exit codes, line editing: `crates/agent-kwin/tests/program`. These Rust tests run the binary and use nothing of the library.
+2. **Does it show only in the running program, but without a desktop?** The tool listing, MCP messages, flags, exit codes, line editing: `crates/agent-kwin/tests/program`. These Rust tests run the binary and use nothing of the library. `kwin.rs` there stands in for KWin where a test has to decide when an input device goes or a connection ends.
 3. **Does the program have to run against KWin or another process, with the same result on every distribution?** `tests/integration`. Pull requests run it once, on Debian.
 4. **Can the result differ between distributions**, because KWin, Qt, GTK, AT-SPI2, libxkbcommon, Mesa, PipeWire, a portal, a D-Bus service file or Xwayland gives it? `tests/e2e`. Pull requests run it seven times, so it has one case per dependency and feature: no option matrices, no error texts.
 
@@ -182,7 +182,7 @@ crates/agent-kwin/               # The program: MCP server, one-shot commands, R
         +-- xdisplay.rs          # X display of a virtual session: number, sockets and key
         +-- dbus_call.rs         # The dbus_call tool (over dbus_args.rs)
         # Smaller modules omitted here: D-Bus client, Wayland globals, progress, text formatting
-  +-- tests/program/             # The program without a desktop, from outside
+  +-- tests/program/             # The program without a desktop, from outside (kwin.rs stands in for KWin)
 docker/
   +-- e2e.Dockerfile             # Test images of all distributions, and the wheels
   +-- e2e-environment.py         # Prints what an image contains, for environment.json

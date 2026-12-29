@@ -61,9 +61,9 @@ Key files in `crates/agent-kwin/src/`:
 
 Other directories:
 
-- `crates/agent-kwin/tests/program`: The binary without a desktop: tool listing, arguments, flags, prompt
+- `crates/agent-kwin/tests/program`: The binary without a desktop: tool listing, arguments, flags, prompt, and input and D-Bus calls against a stand-in for KWin (`kwin.rs`)
 - `tests/unit`: The documents, the scripts and the test tools; no test runs the program
-- `tests/integration`: The binary against scripted peers and the KWin of one distribution; pull requests run it once
+- `tests/integration`: The binary against the KWin of one distribution and scripted peers; pull requests run it once
 - `tests/e2e`: Only what depends on the distribution; pull requests run it on seven images, so keep it small
 - `tests/support`: Oracles, probe applications, fakes and `driver`, the tests' client of the binary. Tests use the binary only from outside
 - Check a behavior at the lowest level that can show it; CONTRIBUTING.md has the rules

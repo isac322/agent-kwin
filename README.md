@@ -801,7 +801,7 @@ The tests are at three levels. Each behavior is checked at the lowest level that
 
 | Level | What it checks | Where it runs |
 |---|---|---|
-| `cargo test` in `crates/agent-kwin` | The program's own logic, and the program without a desktop: tool listing, arguments, flags, prompt | Every pull request, once |
+| `cargo test` in `crates/agent-kwin` | The program's own logic, and the program without a desktop: tool listing, arguments, flags, prompt, input against a stand-in for KWin | Every pull request, once |
 | `tests/integration` | The program as a process, against scripted peers and the KWin of one distribution | Every pull request, on Debian; every night, on every distribution |
 | `tests/e2e` | What depends on the distribution: KWin, Qt, GTK, AT-SPI2, libxkbcommon, Mesa, PipeWire, portals, Xwayland | Every pull request, on every distribution |
 
