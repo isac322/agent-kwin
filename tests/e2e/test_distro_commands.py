@@ -9,10 +9,9 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from kwin_oracle import KWinOracle
-from tool_surface import TOOL_NAMES
 from visual_harness import captures_virtual_outputs
 
-from driver.core import BINARY
+from driver.core import BINARY, AutomationEngine
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -118,7 +117,8 @@ class TestCommands:
 
         commands("window", "close", selector)
         oracle.wait_for_windows(lambda windows: all(w.id != window["id"] for w in windows))
-        assert commands.tools | {"screen_capture"} == set(TOOL_NAMES)
+        every = {tool.name for tool in AutomationEngine().listing()}
+        assert commands.tools | {"screen_capture"} == every
 
     @staticmethod
     def _capture(commands: Commands) -> None:

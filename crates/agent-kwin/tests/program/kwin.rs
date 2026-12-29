@@ -365,8 +365,11 @@ fn remote_desktop(
             let (ours, theirs) = UnixStream::pair()?;
             let (sender, descriptor) = channel();
             let accept = move |eis: &mut Eis| {
-                sender.send(eis.descriptor.take()).unwrap();
-                eis.accept(ours);
+                let instead = eis.descriptor.take();
+                if instead.is_none() {
+                    eis.accept(ours);
+                }
+                sender.send(instead).unwrap();
             };
             actions.send(Box::new(accept)).unwrap();
             let instead = descriptor.recv_timeout(TIMEOUT).unwrap();

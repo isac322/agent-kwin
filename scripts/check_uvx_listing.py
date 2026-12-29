@@ -6,41 +6,25 @@ A wheel of agent-kwin is run as ``agent-kwin mcp``.
 Usage: ``python3 scripts/check_uvx_listing.py WHEEL``
 
 Runs the wheel the way users run kwin-mcp (``uvx``), speaks plain newline-delimited
-JSON-RPC on its stdio, and checks the ``tools/list`` answer: exactly the 29 tool
-names of ``tests/support/tool_surface.py``, and a listing that costs a model no more than
-the token budget (characters / 4). Standard library only; exits 1 with the reasons when a
-check fails.
+JSON-RPC on its stdio, and checks the ``tools/list`` answer: exactly the tool names of
+the committed snapshot, and a listing that costs a model no more than the token budget
+(characters / 4). Standard library only; exits 1 with the reasons when a check fails.
 """
 
 from __future__ import annotations
 
-import ast
 import json
 import subprocess
 import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-TOOL_SURFACE = REPO_ROOT / "tests" / "support" / "tool_surface.py"
+SNAPSHOT = REPO_ROOT / "crates" / "agent-kwin" / "tests" / "program" / "tool_surface.json"
 BUDGET_TOKENS = 9_510
 # The keys a client passes to the model.
 MODEL_VISIBLE_KEYS = ("name", "title", "description", "inputSchema", "annotations")
 PROTOCOL_VERSION = "2025-11-25"
 TIMEOUT_S = 300.0
-
-
-def _tool_names() -> tuple[str, ...]:
-    """``TOOL_NAMES`` from tests/support/tool_surface.py, read without importing the tests."""
-    tree = ast.parse(TOOL_SURFACE.read_text(encoding="utf-8"))
-    for node in tree.body:
-        target = node.target if isinstance(node, ast.AnnAssign) else None
-        if isinstance(node, ast.Assign) and len(node.targets) == 1:
-            target = node.targets[0]
-        if isinstance(target, ast.Name) and target.id == "TOOL_NAMES" and node.value:
-            names = ast.literal_eval(node.value)
-            return tuple(str(name) for name in names)
-    msg = f"TOOL_NAMES not found in {TOOL_SURFACE}"
-    raise SystemExit(msg)
 
 
 def _listing(wheel: Path) -> list[dict[str, object]]:
@@ -110,7 +94,7 @@ def main(argv: list[str]) -> int:
     tools = _listing(wheel)
     problems: list[str] = []
     names = tuple(str(tool["name"]) for tool in tools)
-    expected = _tool_names()
+    expected = [tool["name"] for tool in json.loads(SNAPSHOT.read_text(encoding="utf-8"))]
     if sorted(names) != sorted(expected) or len(names) != len(expected):
         missing = sorted(set(expected) - set(names))
         extra = sorted(set(names) - set(expected))

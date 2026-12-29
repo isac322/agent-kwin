@@ -27,7 +27,6 @@ from mcp_harness import (
     call_structured,
     running_client,
 )
-from tool_surface import TOOL_NAMES
 from visual_harness import nested_visual_kwin
 from window_zoo import (
     APP_ID,
@@ -199,8 +198,9 @@ async def test_every_tool_of_a_virtual_session_without_helper_programs(tmp_path:
         assert (closed["requested"], closed["consent"]) == (True, "not_required"), closed
         await _until_gone(tour, window["id"])
         assert (await tour("session_stop"))["stopped"] is True
+        every = {tool.name for tool in (await client.list_tools()).tools}
 
-    assert tour.tools == set(TOOL_NAMES) - LIVE_TOOLS
+    assert tour.tools == every - LIVE_TOOLS
     assert {"id", "ref", "x", "y", "width", "height"} <= tour.tokens
 
 
