@@ -1560,12 +1560,18 @@ pub struct SessionInfoResult {
     pub held: HeldInput,
     #[serde(default)]
     pub warnings: Vec<String>,
+    /// How the last session ended, if it did without `session_stop`.
+    #[serde(default)]
+    pub ended: Option<String>,
 }
 
 impl SessionInfoResult {
     pub fn render(&self) -> String {
         let mut lines = match &self.session {
-            None => vec!["No session running.".to_owned()],
+            None => vec![match &self.ended {
+                None => "No session running.".to_owned(),
+                Some(death) => format!("The session ended: {death}."),
+            }],
             Some(session) => {
                 let mut lines = session.status_lines();
                 if self.apps.is_empty() {
@@ -1608,6 +1614,7 @@ pub struct SessionStopResult {
 impl SessionStopResult {
     pub fn render(&self) -> String {
         let outcome = match (self.stopped, self.kind) {
+            (false, _) if !self.warnings.is_empty() => "Nothing left to stop.",
             (false, _) => "No session running.",
             (true, Some(SessionKind::Live)) => "Disconnected from live session.",
             (true, _) => "Session stopped.",
@@ -2231,8 +2238,22 @@ Warning: EIS disconnected: held input is no longer tracked; KWin may keep it pre
         );
         golden(
             ToolResult::SessionInfoResult,
-            r#"{"session": null, "apps": [], "held": {"buttons": [], "keys": []}, "warnings": []}"#,
+            r#"{"session": null, "apps": [], "held": {"buttons": [], "keys": []}, "warnings": [],
+"ended": null}"#,
             "No session running.",
+        );
+        golden(
+            ToolResult::SessionInfoResult,
+            r#"{"session": null, "apps": [], "held": {"buttons": [], "keys": []}, "warnings": [],
+"ended": "KWin died (signal: 11 (SIGSEGV))"}"#,
+            "The session ended: KWin died (signal: 11 (SIGSEGV)).",
+        );
+        golden(
+            ToolResult::SessionStopResult,
+            r#"{"stopped": false, "kind": null, "kept": {"artifacts_dir": null, "home_dir": null},
+"released": {"buttons": [], "keys": []}, "warnings": ["the session had already ended: KWin is gone"]}"#,
+            "Nothing left to stop.
+Warning: the session had already ended: KWin is gone",
         );
         golden(
             ToolResult::SessionInfoResult,
@@ -2245,7 +2266,8 @@ Warning: EIS disconnected: held input is no longer tracked; KWin may keep it pre
 {"pid": 4243, "command": "kcalc", "running": false, "exit_code": 0,
 "log_path": "/tmp/agent-kwin-screenshots-1/app_kcalc_2.log"}], "held": {"buttons": ["left"],
 "keys": []},
-"warnings": ["KWin replaced the EIS keyboard device: held shift stays pressed until released, but new keys no longer see it as a modifier"]}"#,
+"warnings": ["KWin replaced the EIS keyboard device: held shift stays pressed until released, but new keys no longer see it as a modifier"],
+"ended": null}"#,
             "Session: virtual. Wayland socket: wayland-agent-kwin-1
 D-Bus: unix:path=/tmp/dbus-1
 Screen: 1920x1080

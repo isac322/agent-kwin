@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A session whose KWin crashed or exited says so. The call that notices it adds, for example, `The session ended: KWin died (signal: 11 (SIGSEGV)).` to its error, and every later call says the same instead of `No session running.` until `session_stop` or the next `session_start`. This also applies to the one-shot commands. `session_info` has the new field `ended`. ([#240](https://github.com/isac322/agent-kwin/issues/240))
+- `session_start` warns when KWin runs without a renderer, in which case a capture would crash it.
+
+### Fixed
+
+- Virtual sessions with KWin 6.8 or later work without a GPU and without `/dev/udmabuf`, for example in a container. KWin ran without a renderer there: `screen_capture` and a `touch_swipe` with three or more fingers crashed it, and GTK windows never got the size that `window_place` asked for. Now KWin renders with Mesa's software renderer. ([#240](https://github.com/isac322/agent-kwin/issues/240))
+
 ## [1.1.0] - 2026-12-28
 
 ### Added

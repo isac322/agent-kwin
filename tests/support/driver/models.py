@@ -1073,9 +1073,12 @@ class SessionInfoResult(BaseModel):
     apps: list[AppEntry] = Field(default_factory=list)
     held: HeldInput = Field(default_factory=HeldInput)
     warnings: list[str] = Field(default_factory=list)
+    ended: str | None = None
 
     def render(self) -> str:
-        if self.session is None:
+        if self.ended is not None:
+            lines = [f"The session ended: {self.ended}."]
+        elif self.session is None:
             lines = ["No session running."]
         else:
             lines = self.session.render_status()
@@ -1108,7 +1111,7 @@ class SessionStopResult(BaseModel):
 
     def render(self) -> str:
         if not self.stopped:
-            lines = ["No session running."]
+            lines = ["Nothing left to stop." if self.warnings else "No session running."]
         elif self.kind == "live":
             lines = ["Disconnected from live session."]
         else:

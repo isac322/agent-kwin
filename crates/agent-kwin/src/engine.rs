@@ -56,6 +56,9 @@ use crate::wayland_globals;
 pub const SESSION_RUNNING_TEXT: &str = "Session already running.\nCall session_stop first.";
 /// How long a compositor may take to answer before it counts as busy, not as gone.
 const COMPOSITOR_ANSWER: Duration = Duration::from_secs(2);
+/// The same after a failure, which must not take much longer because KWin hangs. The sockets of a
+/// KWin that has ended tell at once.
+const FAILED_ANSWER: Duration = Duration::from_millis(50);
 pub const NO_SESSION_TEXT: &str = "No session running.\n\
      Call session_start (virtual) or session_connect (live desktop).";
 pub const NO_INPUT_TEXT: &str = "No input backend (KWin EIS unavailable); \
@@ -68,6 +71,11 @@ pub const NO_CLIPBOARD_TEXT: &str = "Clipboard not enabled.\n\
 /// The supervisor's startup warning when it could not activate the AT-SPI bus.
 /// How long `window_place` waits for a requested frame to be committed.
 const PLACE_SETTLE: Duration = Duration::from_millis(500);
+const LIVE_GONE_TEXT: &str = "KWin of the connected desktop is gone.\n\
+     Call session_stop, then session_connect again.";
+/// How long the supervisor may take to tell how a KWin ended that is gone.
+const DEATH_REPORT: Duration = Duration::from_secs(1);
+const DEATH_POLL: Duration = Duration::from_millis(20);
 /// How long an app gets to handle the last input before the session goes away.
 const INPUT_SETTLE: Duration = Duration::from_millis(50);
 const PLACE_POLL: Duration = Duration::from_millis(15);
@@ -76,6 +84,10 @@ const PLACE_POLL: Duration = Duration::from_millis(15);
 const MAX_FINGERS: i64 = 16;
 const A11Y_ACTIVATION_FAILED: &str =
     "AT-SPI bus activation failed, accessibility tools may be unavailable";
+
+fn ended_text(death: &str) -> String {
+    format!("The session ended: {death}.\nCall session_start to begin a new one.")
+}
 
 /// The one window a `window_close` selector names, as the consent prompt shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,6 +111,8 @@ pub struct Engine {
     accessibility: AccessibilityState,
     session_warnings: Vec<String>,
     eis_lost: bool,
+    /// How the session ended, where the session itself does not tell.
+    ended: Option<String>,
 }
 
 impl Engine {
@@ -119,12 +133,25 @@ impl Engine {
             accessibility: AccessibilityState::On,
             session_warnings: Vec::new(),
             eis_lost: false,
+            ended: None,
         })
+    }
+
+    /// An engine whose session ended in another process.
+    pub fn after(death: String) -> Result<Self> {
+        Ok(Self { ended: Some(death), ..Self::new(0)? })
     }
 
     /// Run one tool. `consent` is what the caller's consent step for `window_close`
     /// concluded, or `NotRequired` when there was none.
     pub fn execute(&mut self, call: Call, consent: CloseConsent) -> Result<ToolResult> {
+        // An earlier session has nothing to do with why another one does not start.
+        let starts = matches!(call, Call::SessionStart(_) | Call::SessionConnect(_));
+        let result = self.run(call, consent);
+        if starts { result } else { result.map_err(|error| self.explain(error)) }
+    }
+
+    fn run(&mut self, call: Call, consent: CloseConsent) -> Result<ToolResult> {
         Ok(match call {
             Call::SessionStart(params) => ToolResult::SessionInfo(self.session_start(params)?),
             Call::SessionConnect(params) => ToolResult::SessionInfo(self.session_connect(params)?),
@@ -179,16 +206,14 @@ impl Engine {
     // -- Gates ---------------------------------------------------------------
 
     /// The check a front end makes before it runs a tool's body. The body checks again, after
-    /// its arguments, and also refuses a session whose compositor has exited.
+    /// its arguments.
     pub fn gate(&mut self, gate: Gate) -> Result<()> {
         match gate {
             Gate::None => return Ok(()),
             Gate::NoSession => return self.require_no_session(),
             Gate::Session | Gate::Input | Gate::Clipboard => {}
         }
-        if self.session.is_none() {
-            return Err(Error::runtime(NO_SESSION_TEXT));
-        }
+        self.require_session()?;
         if gate == Gate::Input && self.input.is_none() {
             return Err(Error::runtime(NO_INPUT_TEXT));
         }
@@ -204,18 +229,56 @@ impl Engine {
     }
 
     fn require_session(&mut self) -> Result<&mut Session> {
+        if let Some(death) = self.death() {
+            return Err(Error::Runtime(ended_text(&death)));
+        }
+        self.session.as_mut().ok_or_else(|| Error::runtime(NO_SESSION_TEXT))
+    }
+
+    /// How the session ended, if it did without `session_stop`.
+    pub fn death(&mut self) -> Option<String> {
+        self.session.as_mut().and_then(Session::death).or_else(|| self.ended.clone())
+    }
+
+    /// [`Self::death`] once something hints at it. The supervisor may need a moment to notice, or
+    /// be unable to.
+    fn find_death(&mut self) -> Option<String> {
+        if self.death().is_none() && !self.is_live() && self.compositor_is_gone(FAILED_ANSWER) {
+            let deadline = Instant::now() + DEATH_REPORT;
+            while self.death().is_none() && Instant::now() < deadline {
+                thread::sleep(DEATH_POLL);
+            }
+            if self.death().is_none() {
+                self.ended = Some("KWin is gone".to_owned());
+            }
+        }
+        self.death()
+    }
+
+    fn compositor_is_gone(&self, limit: Duration) -> bool {
         self.session
-            .as_mut()
-            .and_then(|session| session.is_running().then_some(session))
-            .ok_or_else(|| Error::runtime(NO_SESSION_TEXT))
+            .as_ref()
+            .is_some_and(|session| clipboard::compositor_is_gone(&session.env(), limit))
+    }
+
+    /// `error`, and that the session ended, if that is why the operation failed.
+    fn explain(&mut self, error: Error) -> Error {
+        let Error::Runtime(text) = error else { return error };
+        let reason = match self.find_death() {
+            Some(death) => ended_text(&death),
+            None if self.is_live() && self.compositor_is_gone(FAILED_ANSWER) => {
+                LIVE_GONE_TEXT.to_owned()
+            }
+            None => return Error::Runtime(text),
+        };
+        Error::Runtime(if text == reason { text } else { format!("{}\n{reason}", text.trim_end()) })
     }
 
     /// Whether the current session keeps a new one from starting. A virtual one whose compositor
     /// is gone does not, although its supervisor may still be shutting the rest down.
     pub fn blocks_start(&mut self) -> bool {
         let Ok(session) = self.require_session() else { return false };
-        session.kind() == SessionKind::Live
-            || !clipboard::compositor_is_gone(&session.env(), COMPOSITOR_ANSWER)
+        session.kind() == SessionKind::Live || !self.compositor_is_gone(COMPOSITOR_ANSWER)
     }
 
     fn require_no_session(&mut self) -> Result<()> {
@@ -246,6 +309,11 @@ impl Engine {
 
     pub fn is_live(&self) -> bool {
         self.session.as_ref().is_some_and(|session| session.kind() == SessionKind::Live)
+    }
+
+    /// Whether there is anything for `session_stop` to do.
+    pub fn has_session(&self) -> bool {
+        self.session.is_some()
     }
 
     pub fn launched_pids(&mut self) -> Vec<i64> {
@@ -298,6 +366,7 @@ impl Engine {
             return Vec::new();
         };
         self.capture_frames(capture).unwrap_or_else(|error| {
+            let error = self.explain(error);
             warnings.push(format!("frame capture failed after the action: {error}"));
             Vec::new()
         })
@@ -529,19 +598,23 @@ impl Engine {
         self.accessibility = AccessibilityState::On;
         self.session_warnings = Vec::new();
         self.eis_lost = false;
+        self.ended = None;
         leftovers
     }
 
     /// End the current session, releasing held input. Idempotent.
     pub fn session_stop(&mut self) -> SessionStopResult {
         let mut warnings = self.revalidate();
+        let death = self.death_after_revalidation();
+        let ended = death.as_ref().map(|death| format!("the session had already ended: {death}"));
         let Some(mut session) = self.session.take() else {
+            self.ended = None;
             return SessionStopResult {
                 stopped: false,
                 kind: None,
                 kept: Default::default(),
                 released: HeldInput::default(),
-                warnings: Vec::new(),
+                warnings: ended.into_iter().collect(),
             };
         };
         let mut released = HeldInput::default();
@@ -552,6 +625,11 @@ impl Engine {
             }
             released = input.release_all();
             input.close();
+            if ended.is_some() {
+                // Nothing was left to release, and nobody keeps it pressed.
+                released = HeldInput::default();
+                warnings.clear();
+            }
             // GTK 3 crashes when the last accessibility client leaves while it is still handling
             // the events just sent.
             thread::sleep(INPUT_SETTLE);
@@ -560,6 +638,7 @@ impl Engine {
         self.a11y.reset();
         let kind = session.kind();
         let Stopped { kept, warnings: leftovers } = session.stop();
+        warnings.extend(ended);
         warnings.extend(leftovers);
         self.reset_session_state();
         SessionStopResult { stopped: true, kind: Some(kind), kept, released, warnings }
@@ -567,13 +646,25 @@ impl Engine {
 
     /// The current session (or none), its backends, launched apps and held input.
     fn session_info(&mut self) -> SessionInfoResult {
-        let Ok(session) = self.require_session() else {
-            return SessionInfoResult::default();
+        let mut warnings = self.revalidate();
+        self.death_after_revalidation();
+        let Ok(session) = self.describe_session() else {
+            return SessionInfoResult { ended: self.death(), ..Default::default() };
         };
-        let apps = session.apps();
-        let warnings = self.revalidate();
+        if session.kind == SessionKind::Live
+            && self.eis_lost
+            && self.compositor_is_gone(FAILED_ANSWER)
+        {
+            warnings.push(LIVE_GONE_TEXT.to_owned());
+        }
+        let apps = self.session.as_mut().map(Session::apps).unwrap_or_default();
         let held = self.held();
-        SessionInfoResult { session: self.describe_session().ok(), apps, held, warnings }
+        SessionInfoResult { session: Some(session), apps, held, warnings, ended: None }
+    }
+
+    /// [`Self::death`], and thorough about it if KWin has closed the input connection.
+    fn death_after_revalidation(&mut self) -> Option<String> {
+        if self.eis_lost { self.find_death() } else { self.death() }
     }
 
     // -- Apps ----------------------------------------------------------------
@@ -584,8 +675,11 @@ impl Engine {
         let env = env.unwrap_or_default();
         let argv = split_command(&command, "command")?;
         check_env(&env)?;
-        let session = self.require_session()?;
-        let app = session.launch_app(&argv, &env).map_err(|error| match error {
+        let launched = self.require_session()?.launch_app(&argv, &env);
+        let app = launched.map_err(|error| match error {
+            Error::Runtime(why) if self.find_death().is_some() => {
+                Error::Runtime(format!("Failed to launch {}: {why}", repr_str(&command)))
+            }
             Error::Runtime(why) => Error::Runtime(format!(
                 "Failed to launch {}: {why}\n\
                  The session is still running; call session_stop to roll back.",
@@ -823,6 +917,10 @@ impl Engine {
     /// The one window the selector names, or None when an id-only selector matches nothing.
     /// Other selectors that match no window or several are errors, as for every mutator.
     pub fn close_target(&mut self, window: &WindowSelector) -> Result<Option<CloseTarget>> {
+        self.find_close_target(window).map_err(|error| self.explain(error))
+    }
+
+    fn find_close_target(&mut self, window: &WindowSelector) -> Result<Option<CloseTarget>> {
         check_selector(window)?;
         let windows = list_windows(&self.kwin()?)?;
         let id_only = WindowSelector { id: None, ..window.clone() }.is_empty();
@@ -1946,6 +2044,27 @@ mod tests {
     }
 
     #[test]
+    fn a_session_that_ended_by_itself_is_not_just_missing() {
+        let mut engine = Engine::after("KWin died (signal: 11 (SIGSEGV))".into()).unwrap();
+        let ended = "The session ended: KWin died (signal: 11 (SIGSEGV)).\n\
+             Call session_start to begin a new one.";
+        for gate in [Gate::Session, Gate::Input, Gate::Clipboard] {
+            assert_eq!(runtime(engine.gate(gate)), ended);
+        }
+        // Once, although both the tool and what runs it look for the reason.
+        let list = crate::schema::parse_call("window_list", &serde_json::Map::new()).unwrap();
+        assert_eq!(runtime(engine.execute(list, CloseConsent::NotRequired)), ended);
+        let info = engine.session_info();
+        assert_eq!(info.ended.as_deref(), Some("KWin died (signal: 11 (SIGSEGV))"));
+
+        let stopped = engine.session_stop();
+        assert!(!stopped.stopped);
+        assert_eq!(stopped.warnings.len(), 1);
+        assert_eq!(engine.session_info(), SessionInfoResult::default());
+        assert_eq!(runtime(engine.gate(Gate::Session)), NO_SESSION_TEXT);
+    }
+
+    #[test]
     fn a_strict_act_names_its_element() {
         for (strict, named) in [
             (json!({}), false),
@@ -2516,7 +2635,7 @@ mod tests {
 
         session.client.state().disconnected = true;
         let (info, _, _) = session.done("session_info", json!({}));
-        assert_eq!(info["warnings"], json!([EIS_DISCONNECTED_WARNING]));
+        assert_eq!(info["warnings"], json!([EIS_DISCONNECTED_WARNING, LIVE_GONE_TEXT]));
         assert_eq!(info["held"], json!({"buttons": [], "keys": []}));
         assert_eq!(info["session"]["input_backend"], json!(null));
 
@@ -2740,7 +2859,10 @@ mod tests {
         let mut engine = Engine::in_live_session("unix:path=/nonexistent");
         assert_eq!(
             runtime(engine.execute(call, CloseConsent::NotRequired)),
-            "wayland-info failed: failed to create display: No such file or directory\n"
+            format!(
+                "wayland-info failed: failed to create display: No such file or directory\n\
+                 {LIVE_GONE_TEXT}"
+            )
         );
     }
 

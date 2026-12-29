@@ -55,7 +55,7 @@ def device_args(image: str) -> tuple[list[str], list[str]]:
     groups = dict(line.split() for line in listing.splitlines())
     run_args, capabilities = [], ["layer-shell"]
     if group := groups.get("udmabuf"):
-        # What KWin needs from version 6.8 on to render without a GPU.
+        # What KWin prefers from version 6.8 on to render without a GPU.
         run_args += ["--device=/dev/udmabuf", f"--group-add={group}"]
         capabilities.append("udmabuf")
     if "fuse" in groups:

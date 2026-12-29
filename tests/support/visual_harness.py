@@ -18,7 +18,7 @@ import dbus
 import dbus.bus
 import pytest
 from _asserts import wait_until
-from _suite_policy import CAPTURE_SKIP_PREFIX, NESTED_X11_SKIP_PREFIX, required_capabilities
+from _suite_policy import CAPTURE_SKIP_PREFIX, NESTED_X11_SKIP_PREFIX
 from host_desktop import connect
 from session_harness import live_kwin
 
@@ -32,8 +32,11 @@ _PROVIDER_READY_TIMEOUT_S = 10.0
 
 
 @functools.cache
-def requires_native_capture() -> bool:
-    """Whether this KWin, 6.8 or later, captures only its own outputs and no X11 window."""
+def captures_virtual_outputs() -> bool:
+    """Whether this KWin, 6.8 or later, captures its own outputs, but no X11 window.
+
+    An older one never answers ScreenShot2 without a GPU.
+    """
     result = subprocess.run(
         ["kwin_wayland", "--version"],
         env={**os.environ, "QT_QPA_PLATFORM": "offscreen"},
@@ -45,21 +48,6 @@ def requires_native_capture() -> bool:
     version = re.search(r"\bkwin(?:_wayland)?\s+(\d+)\.(\d+)", result.stdout + result.stderr)
     assert version is not None, result
     return (int(version[1]), int(version[2])) >= (6, 8)
-
-
-@functools.cache
-def captures_virtual_outputs() -> bool:
-    """Whether this KWin can capture a virtual session here.
-
-    KWin before 6.8 never answers ScreenShot2 without a GPU. Later ones do with ``/dev/udmabuf``.
-    """
-    if not requires_native_capture():
-        return False
-    if os.access("/dev/udmabuf", os.R_OK | os.W_OK):
-        return True
-    if "udmabuf" in required_capabilities(os.environ):
-        pytest.fail("required capability 'udmabuf' is unavailable: /dev/udmabuf is not writable")
-    return False
 
 
 def _provides_screenshots(bus: dbus.bus.BusConnection) -> bool:
@@ -216,10 +204,10 @@ def nested_visual_kwin(
     the one this KWin can do. The test is skipped where it cannot do ``backend``. ``screen_size``
     is in device pixels, so the logical size is ``screen_size / scale``.
     """
-    native = requires_native_capture() if backend is None else backend == "screenshot2"
+    native = captures_virtual_outputs() if backend is None else backend == "screenshot2"
     if native and not captures_virtual_outputs():
         pytest.skip(CAPTURE_SKIP_PREFIX)
-    if not native and requires_native_capture():
+    if not native and captures_virtual_outputs():
         pytest.skip(NESTED_X11_SKIP_PREFIX)
     # KWin saves the scale of its outputs and restores it in the next session.
     with (

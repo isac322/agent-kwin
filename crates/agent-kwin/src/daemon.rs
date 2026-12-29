@@ -182,6 +182,7 @@ struct Paths {
     socket: PathBuf,
     lock: PathBuf,
     log: PathBuf,
+    death: PathBuf,
 }
 
 impl Paths {
@@ -196,8 +197,29 @@ impl Paths {
             socket: dir.join(format!("{session}.sock")),
             lock: dir.join(format!("{session}.lock")),
             log: dir.join(format!("{session}.log")),
+            death: dir.join(format!("{session}.ended")),
             dir,
         }
+    }
+
+    /// How the last session ended, if it did by itself and nobody stopped or replaced it since.
+    fn death(&self) -> Option<String> {
+        let file = fs::symlink_metadata(&self.death).ok()?;
+        let ours = file.is_file() && file.uid() == geteuid().as_raw();
+        fs::read_to_string(ours.then_some(&self.death)?).ok()
+    }
+
+    /// Wait until no other client starts or forgets this session.
+    fn lock(&self) -> Result<File> {
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(&self.lock)?;
+        rustix::io::retry_on_intr(|| flock(&lock, FlockOperation::LockExclusive))
+            .map_err(io::Error::from)?;
+        Ok(lock)
     }
 
     /// Whoever can write to the directory can take over the session, so nobody else may.
@@ -282,21 +304,34 @@ pub fn request(session: &str, request: &Request) -> Result<Reply> {
     if starts_session(&request.tool) {
         return start(session, &paths, request);
     }
-    match connect(&paths)? {
-        Some(stream) => exchange(stream, request)?.ok_or_else(|| died(session, &paths)),
-        // No daemon means no session, and an engine without one gives the right answer.
-        None => Ok(call(&mut Engine::new(0)?, request)),
+    let mut forgetting = None;
+    if request.tool == "session_stop" && paths.death().is_some() {
+        // Not the end of a session that somebody else starts now.
+        forgetting = Some(paths.lock()?);
     }
+    if let Some(stream) = connect(&paths)? {
+        if let Some(reply) = exchange(stream, request)? {
+            return Ok(reply);
+        }
+        // The session ended just now, in general for the reason that the daemon left behind.
+        if paths.death().is_none() {
+            return Err(died(session, &paths));
+        }
+    }
+    // No daemon means no session, and an engine without one gives the right answer.
+    let mut engine = paths.death().map_or_else(|| Engine::new(0), Engine::after)?;
+    let reply = call(&mut engine, request);
+    if forgetting.is_some() {
+        let _ = fs::remove_file(&paths.death);
+    }
+    Ok(reply)
 }
 
 fn start(session: &str, paths: &Paths, request: &Request) -> Result<Reply> {
     paths.create_dir()?;
     // Held until the answer: of two clients that start the same session at once, the second
     // finds the first one's session, or starts its own daemon if the first one failed.
-    let lock =
-        File::options().create(true).truncate(false).write(true).mode(0o600).open(&paths.lock)?;
-    rustix::io::retry_on_intr(|| flock(&lock, FlockOperation::LockExclusive))
-        .map_err(io::Error::from)?;
+    let _lock = paths.lock()?;
 
     // A daemon whose session just ended closes the connection instead of answering.
     if let Some(stream) = connect(paths)?
@@ -314,9 +349,11 @@ fn start(session: &str, paths: &Paths, request: &Request) -> Result<Reply> {
 fn spawn(session: &str, paths: &Paths) -> Result<()> {
     // Under the lock nobody else binds, and a daemon that ends removes its own socket before
     // it closes any connection: what is left here belongs to a daemon that was killed.
-    match fs::remove_file(&paths.socket) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
-        _ => {}
+    for left in [&paths.socket, &paths.death] {
+        match fs::remove_file(left) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
     }
     let log =
         File::options().create(true).truncate(true).write(true).mode(0o600).open(&paths.log)?;
@@ -508,6 +545,8 @@ struct Outcome {
     reply: Option<Reply>,
     /// The session is over, or never came to be, and the daemon with it.
     ended: bool,
+    /// How it ended, if by itself.
+    death: Option<String>,
 }
 
 async fn run(
@@ -522,7 +561,10 @@ async fn run(
         loop {
             tokio::select! {
                 Some(signal) = signals.recv() => break 128 + signal,
-                () = &mut watch => break 0,
+                death = &mut watch => {
+                    daemon.retire(death.as_deref());
+                    break 0;
+                }
                 // A client task that panicked says nothing about the session.
                 Some(ended) = clients.join_next() => if ended.unwrap_or(false) { break 0 },
                 accepted = listener.accept() => match accepted {
@@ -539,7 +581,7 @@ async fn run(
         }
     };
 
-    daemon.retire();
+    daemon.retire(None);
     drop(listener);
     let stopping = Arc::clone(&daemon);
     // Blocking but bounded. It also stops the session if a signal ended the loop.
@@ -558,25 +600,32 @@ fn file_id(path: &Path) -> Option<(u64, u64)> {
 
 impl Daemon {
     /// Remove the socket, so that the next `session start` begins a new daemon. Only once: a
-    /// second removal could hit the socket of that new daemon.
-    fn retire(&self) {
+    /// second removal could hit the socket of that new daemon. `death` is left for clients that
+    /// no longer find this one.
+    fn retire(&self, death: Option<&str>) {
         let own = self.socket.is_some() && self.socket == file_id(&self.paths.socket);
         if own && !self.retired.swap(true, Ordering::SeqCst) {
+            if let Some(death) = death
+                && let Err(error) = fs::write(&self.paths.death, death)
+            {
+                eprintln!("agent-kwin daemon: cannot record that {death}: {error}");
+            }
             let _ = fs::remove_file(&self.paths.socket);
             let _ = fs::remove_file(&self.paths.log);
         }
     }
 
     /// Return once the compositor is gone, nobody used the session for its idle timeout, or no
-    /// session was ever started.
-    async fn watch(&self) {
+    /// session was ever started. The result is how the session ended, if by itself.
+    async fn watch(&self) -> Option<String> {
         loop {
             sleep(WATCH_INTERVAL).await;
-            let running = self.engine.run(|engine| engine.is_running()).await;
+            let state = self.engine.run(|engine| (engine.is_running(), engine.death())).await;
+            let (running, death) = state.unwrap_or((false, None));
             let activity = lock(&self.activity);
             let expected = activity.session.is_some() || activity.born.elapsed() > START_GRACE;
-            if (expected && !matches!(running, Ok(true))) || activity.expired() {
-                return;
+            if (expected && !running) || activity.expired() {
+                return death;
             }
         }
     }
@@ -634,11 +683,11 @@ async fn serve_client(daemon: Arc<Daemon>, stream: tokio::net::UnixStream) -> bo
     }
     // Shutting down: a closed connection makes a waiting `session start` begin a new daemon
     // and tells every other client that this one ended.
-    let outcome = outcome.unwrap_or(Outcome { reply: None, ended: true });
+    let outcome = outcome.unwrap_or(Outcome { reply: None, ended: true, death: None });
 
     if outcome.ended {
         // Before the answer: the client's next command must not find this daemon.
-        daemon.retire();
+        daemon.retire(outcome.death.as_deref());
     }
     if let Some(reply) = outcome.reply {
         // A client that is gone or does not read loses its answer, nothing else.
@@ -674,7 +723,7 @@ fn answer(
     // Another command can arrive before the one that starts the session. It must not end the
     // daemon under it.
     let ended = over || (!running && (starts || had_session));
-    Outcome { reply, ended }
+    Outcome { reply, ended, death: engine.death() }
 }
 
 #[cfg(test)]
@@ -689,6 +738,7 @@ mod tests {
             socket: dir.join("s.sock"),
             lock: dir.join("s.lock"),
             log: dir.join("s.log"),
+            death: dir.join("s.ended"),
         }
     }
 

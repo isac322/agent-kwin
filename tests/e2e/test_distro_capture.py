@@ -1,7 +1,7 @@
 """Screen capture with the KWin, Xvfb and Spectacle of the distribution.
 
 KWin before 6.8 captures only as X11 windows (``AGENT_KWIN_X11_SCREENSHOT=1``), later ones only
-natively, and need /dev/udmabuf for it. What a distribution cannot do is a skipped case.
+natively. What a distribution cannot do is a skipped case.
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 from _asserts import CoordinateSpace, coordinate_spaces, frame_png, wait_until
-from _suite_policy import CAPTURE_SKIP_PREFIX
 from kwin_oracle import KWinOracle
 from media_support import BUTTON_COLOR, color_region, difference
 from probe_session import Probe, launch_probe, of_kind
@@ -20,7 +19,6 @@ from visual_harness import (
     captures_virtual_outputs,
     connect_to,
     nested_visual_kwin,
-    requires_native_capture,
     spectacle_oracle,
 )
 
@@ -157,12 +155,9 @@ class TestLiveDesktop:
 def test_a_virtual_session_is_captured_exactly_or_not_at_all(
     engine: AutomationEngine, tmp_path: Path
 ) -> None:
-    captures = captures_virtual_outputs()
-    if requires_native_capture() and not captures:
-        pytest.skip(f"{CAPTURE_SKIP_PREFIX}: without udmabuf KWin 6.8 crashes when asked for one")
     info = engine.session_start(screen_width=SCREEN[0], screen_height=SCREEN[1])
     probe = launch_probe(engine, tmp_path)
-    if not captures:
+    if not captures_virtual_outputs():
         with pytest.raises(RuntimeError) as failed:
             engine.screen_capture()
         assert str(failed.value).startswith("Screenshot capture failed: ScreenShot2 ("), failed

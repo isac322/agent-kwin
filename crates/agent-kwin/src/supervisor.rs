@@ -6,16 +6,18 @@
 //! children, goes to stderr, which the session keeps in a file for diagnostics.
 
 use std::collections::BTreeMap;
+use std::env;
 use std::fs;
 use std::io::{self, Write};
-use std::os::fd::{AsRawFd, BorrowedFd};
-use std::os::unix::process::CommandExt;
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rustix::fs::{fstat, ftruncate};
 use rustix::io::{FdFlags, fcntl_setfd};
 use rustix::pipe::{PipeFlags, pipe_with};
 use rustix::process::{Pid, Signal, kill_process};
@@ -48,9 +50,21 @@ pub const RUNTIME_DIR_VARIABLE: &str = "XDG_RUNTIME_DIR";
 /// with that directory if the daemon was killed.
 const BUS_SOCKET: &str = "bus";
 
+/// How KWin ended without being asked to, below the services' runtime directory.
+pub const DEATH_FILE: &str = "kwin-death";
+
 const KWIN_BUS_NAME: &str = "org.kde.KWin";
 const DBUS_NAME: &str = "org.freedesktop.DBus";
 const DBUS_PATH: &str = "/org/freedesktop/DBus";
+
+/// The devices KWin renders with from version 6.8 on.
+const RENDER_NODES_VARIABLE: &str = "KWIN_RENDER_NODES";
+const NO_RENDERER: &str = "KWin has no renderer: it crashes on a screen capture and on a touch \
+     gesture with three or more fingers, and some windows never get a new size. Let your user \
+     open /dev/udmabuf or a GPU's /dev/dri/renderD* for reading and writing";
+/// A session's stderr is of no use after the start, but its processes go on writing.
+const MAX_LOG: i64 = 1024 * 1024;
+const LOG_CHECK_INTERVAL: Duration = Duration::from_secs(60);
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
 /// Bound of one call that may have to start a service.
@@ -242,14 +256,66 @@ async fn run(
     if let Some(warning) = lost.or(silence) {
         emit(&format!("WARN: {warning}"));
     }
+    if !has_renderer(&bus).await {
+        emit(&format!("WARN: {NO_RENDERER}"));
+    }
     emit(&sound.available().to_line());
     emit("READY");
 
-    while running(kwin) {
+    let status = loop {
+        if let Ok(Some(status)) = kwin.try_wait() {
+            break status;
+        }
         sound.check(service_dir).await;
-        child_exited.notified().await;
+        let _ = timeout(LOG_CHECK_INTERVAL, child_exited.notified()).await;
+        trim_log(io::stderr());
+    };
+    // Before the rest is shut down: whoever loses KWin looks for the reason at once.
+    if let Err(error) = record_death(service_dir, status) {
+        eprintln!("cannot record that {}: {error}", death(status));
     }
     Ok(())
+}
+
+fn death(status: ExitStatus) -> String {
+    let verb = if status.signal().is_some() { "died" } else { "exited by itself" };
+    format!("KWin {verb} ({status})")
+}
+
+fn record_death(service_dir: &Path, status: ExitStatus) -> io::Result<()> {
+    // Renamed, so that nobody reads half of it.
+    let draft = service_dir.join(format!("{DEATH_FILE}.new"));
+    fs::write(&draft, death(status))?;
+    fs::rename(draft, service_dir.join(DEATH_FILE))
+}
+
+/// Empty the log when it is long. Its writers append, so they go on at its new end.
+fn trim_log(log: impl AsFd) {
+    if fstat(&log).is_ok_and(|stat| stat.st_size > MAX_LOG) {
+        let _ = ftruncate(&log, 0);
+    }
+}
+
+/// Whether KWin composites; one that does not tell counts as if it does.
+async fn has_renderer(bus: &Connection) -> bool {
+    let target = (KWIN_BUS_NAME, "/Compositor", "org.freedesktop.DBus.Properties");
+    let property = ("org.kde.kwin.Compositing", "active");
+    let reply = call(bus, target, "Get", &property, CALL_TIMEOUT).await;
+    let active = reply.ok().and_then(|reply| {
+        let body = reply.body();
+        bool::try_from(body.deserialize::<Variant>().ok()?).ok()
+    });
+    active != Some(false)
+}
+
+/// Whether KWin 6.8 or later finds something to render with by itself: memory it can share as
+/// dma-buf, for llvmpipe, or a GPU.
+fn has_render_device(devices: &Path) -> bool {
+    let opens = |path: PathBuf| fs::File::options().read(true).write(true).open(path).is_ok();
+    opens(devices.join("udmabuf"))
+        || fs::read_dir(devices.join("dri")).into_iter().flatten().flatten().any(|node| {
+            node.file_name().to_string_lossy().starts_with("renderD") && opens(node.path())
+        })
 }
 
 /// Set variables for every service the session bus activates from now on.
@@ -510,6 +576,17 @@ fn start_kwin(
         .args(["--height", &options.height.to_string()])
         .args(["--output-count", &options.output_count.to_string()])
         .args(["--socket", socket_name]);
+    // Without a device, KWin 6.8 and later run without compositing. They then crash on a capture
+    // or a touch gesture, and send no frame callbacks, for which GTK waits before it resizes a
+    // window. As a render node, /dev/null makes Mesa fall back to llvmpipe. KWin gets no buffers
+    // for its outputs from it, but needs none: captures are rendered into textures.
+    let chosen = |name| env::var_os(name).is_some();
+    if !chosen(RENDER_NODES_VARIABLE)
+        && !chosen("KWIN_DRM_DEVICES")
+        && !has_render_device(Path::new("/dev"))
+    {
+        command.env(RENDER_NODES_VARIABLE, "/dev/null");
+    }
     if let Some(display) = display {
         let descriptors = display.sockets.each_ref().map(AsRawFd::as_raw_fd);
         command.args(["--xwayland", "--xwayland-display", &display.name]);
@@ -567,10 +644,9 @@ async fn shut_down(options: &Options, children: &mut Children) {
     let clients =
         children.kwin.iter_mut().chain(&mut children.atspi).chain(children.sound.children());
     terminate(clients, KWIN_TERM_GRACE, SHUTDOWN_KILL_GRACE).await;
-    if let Some(kwin) = &mut children.kwin
-        && !running(kwin)
-    {
-        // A KWin that crashed or was killed leaves the input socket of its Xwayland.
+    if let Some(kwin) = &children.kwin {
+        // A KWin that crashed or was killed leaves the input socket of its Xwayland. One that was
+        // killed just now may need longer than the grace to release its memory.
         let socket = format!("kwin-xwayland-eis-socket.{}", kwin.id());
         for name in [format!("{socket}.lock"), socket] {
             let _ = fs::remove_file(options.wayland_socket.with_file_name(name));
@@ -618,6 +694,11 @@ pub fn running(child: &mut Child) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read, Seek, SeekFrom};
+
+    use futures_util::StreamExt;
+    use zbus::MessageStream;
+
     use super::*;
     use crate::bus::test_bus::PrivateBus;
     use crate::session::fake::{Behaviour, FakeAccessibility};
@@ -678,6 +759,80 @@ mod tests {
         assert!(!wait_for_name(&connection, "org.example.Name", &mut ending, CALL_TIMEOUT).await);
         assert!(started.elapsed() < CALL_TIMEOUT);
         terminate([&mut living].into_iter(), KILL_GRACE, KILL_GRACE).await;
+    }
+
+    #[test]
+    fn a_device_counts_only_if_it_can_be_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let dev = dir.path();
+        assert!(!has_render_device(dev));
+        // A directory stands for a node that cannot be opened for writing, whoever runs this.
+        fs::create_dir_all(dev.join("dri/renderD128")).unwrap();
+        fs::create_dir(dev.join("udmabuf")).unwrap();
+        fs::write(dev.join("dri/card0"), "").unwrap();
+        assert!(!has_render_device(dev));
+        fs::write(dev.join("dri/renderD129"), "").unwrap();
+        assert!(has_render_device(dev));
+        fs::remove_dir_all(dev.join("dri")).unwrap();
+        fs::remove_dir(dev.join("udmabuf")).unwrap();
+        fs::write(dev.join("udmabuf"), "").unwrap();
+        assert!(has_render_device(dev));
+    }
+
+    #[tokio::test]
+    async fn only_a_kwin_that_says_so_has_no_renderer() {
+        let bus = PrivateBus::start();
+        let connection = connect(&bus.address, CALL_TIMEOUT).await.unwrap();
+        assert!(has_renderer(&connection).await, "no KWin");
+
+        let kwin = connect(&bus.address, CALL_TIMEOUT).await.unwrap();
+        kwin.request_name(KWIN_BUS_NAME).await.unwrap();
+        let mut calls = MessageStream::from(&kwin);
+        let answers = async {
+            for active in [None, Some(true), Some(false)] {
+                let call = loop {
+                    let message = calls.next().await.unwrap().unwrap();
+                    if message.header().member().is_some_and(|member| member == "Get") {
+                        break message;
+                    }
+                };
+                let asked: (String, String) = call.body().deserialize().unwrap();
+                assert_eq!(asked, ("org.kde.kwin.Compositing".into(), "active".into()));
+                let header = call.header();
+                match active {
+                    Some(active) => kwin.reply(&header, &Variant::from(active)).await.unwrap(),
+                    None => {
+                        let name = "org.freedesktop.DBus.Error.UnknownObject";
+                        kwin.reply_error(&header, name, &"no such object").await.unwrap();
+                    }
+                }
+            }
+        };
+        let results = async {
+            [
+                has_renderer(&connection).await,
+                has_renderer(&connection).await,
+                has_renderer(&connection).await,
+            ]
+        };
+        assert_eq!(tokio::join!(results, answers).0, [true, true, false]);
+    }
+
+    #[test]
+    fn a_long_log_starts_over() {
+        let mut log = tempfile::Builder::new().append(true).tempfile().unwrap().into_file();
+        let mut writer = log.try_clone().unwrap();
+        writer.write_all(b"short").unwrap();
+        trim_log(&log);
+        writer.write_all(&vec![b'x'; MAX_LOG as usize]).unwrap();
+        trim_log(&log);
+        writer.write_all(b"new").unwrap();
+        let mut text = String::new();
+        log.seek(SeekFrom::Start(0)).unwrap();
+        log.read_to_string(&mut text).unwrap();
+        assert_eq!(text, "new");
+        trim_log(&log);
+        assert_eq!(log.metadata().unwrap().len(), 3);
     }
 
     #[tokio::test]
