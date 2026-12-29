@@ -3558,17 +3558,25 @@ mod tests {
         fixture.query(seven.clone());
         let address = ElementAddress::Strict(StrictAddr { strict: locator(seven) });
         let Fixture { bus, desktop, env, a11y } = &mut fixture;
-        let refusal = std::thread::scope(|scope| {
+        let outcome = std::thread::scope(|scope| {
             scope.spawn(|| {
                 while desktop.lock().expect("no panic").dispatched.is_empty() {
                     std::thread::sleep(Duration::from_millis(1));
                 }
                 bus.stop();
             });
-            a11y.invoke(env, &address, &["Press".to_owned()]).expect_err("lost").to_string()
+            a11y.invoke(env, &address, &["Press".to_owned()])
         });
-        assert!(refusal.starts_with("AT-SPI2 query failed: "), "{refusal}");
-        assert!(refusal.ends_with(&format!(". {may_have_run}")), "{refusal}");
+        match outcome {
+            Err(error) => {
+                let refusal = error.to_string();
+                assert!(refusal.starts_with("AT-SPI2 query failed: "), "{refusal}");
+                assert!(refusal.ends_with(&format!(". {may_have_run}")), "{refusal}");
+            }
+            // The call may fail before zbus marks the connection as closed. The result is then
+            // `sent_unconfirmed`, which says the same.
+            Ok(invoked) => assert!(invoked.error.is_some(), "{invoked:?}"),
+        }
         assert_eq!((fixture.dispatched().len(), fixture.a11y.generation), (1, 1));
     }
 

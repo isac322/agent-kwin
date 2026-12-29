@@ -410,21 +410,26 @@ fn a_swipe_may_use_every_contact() {
 fn the_keys_of_a_chord_are_spaced() {
     let kwin = Kwin::start();
     let mut server = kwin.connected();
-    let gaps = [(); 3].map(|()| {
+    let median = |mut gaps: Vec<Duration>| {
+        gaps.sort();
+        gaps[gaps.len() / 2]
+    };
+    let medians = [(); 3].map(|()| {
         kwin.forget();
         press(&mut server, "ctrl+shift+t");
         let down = [CTRL, SHIFT, KEY_T].map(|code| (code, true));
         let up = [KEY_T, SHIFT, CTRL].map(|code| (code, false));
         assert_eq!(kwin.controls(), [down, up].concat());
         let keys = kwin.events(|name| name == "key");
-        assert!(keys.windows(2).all(|pair| pair[1].sent - pair[0].sent >= 9_000), "{keys:?}");
-        let mut gaps: Vec<_> =
-            keys.windows(2).map(|pair| pair[1].received - pair[0].received).collect();
-        gaps.sort();
-        gaps[2]
+        let pairs = || keys.windows(2).map(|pair| (&pair[0], &pair[1]));
+        let sent = pairs().map(|(a, b)| Duration::from_micros(b.sent - a.sent)).collect::<Vec<_>>();
+        assert!(sent.iter().all(|gap| *gap >= Duration::from_millis(9)), "{sent:?}");
+        (median(sent), median(pairs().map(|(a, b)| b.received - a.received).collect()))
     });
-    // A busy computer may read several keys at once, but not every time.
-    assert!(gaps.iter().any(|median| *median >= Duration::from_millis(7)), "{gaps:?}");
+    // A busy computer may send late or read several keys at once, but not every time.
+    let [most, least] = [30, 7].map(Duration::from_millis);
+    assert!(medians.iter().any(|(sent, _)| *sent <= most), "{medians:?}");
+    assert!(medians.iter().any(|(_, received)| *received >= least), "{medians:?}");
 }
 
 // -- Keyboard layouts --------------------------------------------------------------------------
