@@ -1,0 +1,41 @@
+name: Prepare Docker
+description: Makes image builds fast and says where they find what earlier runs have built.
+
+inputs:
+  distro:
+    description: Also use the environment of this distribution
+    default: ""
+
+outputs:
+  arguments:
+    description: Arguments of docker build and scripts/run_docker_tests.py
+    value: ${{ steps.sources.outputs.arguments }}
+
+runs:
+  using: composite
+  steps:
+    # Writing an unpacked image to the disk of a runner takes longer than downloading it.
+    - name: Keep Docker's files in memory
+      shell: bash
+      run: |
+        sudo systemctl stop docker.socket docker containerd
+        for directory in docker containerd; do
+          sudo mount --types tmpfs --options size=80%,mode=711 tmpfs "/var/lib/$directory"
+        done
+        sudo systemctl start docker
+    # nightly.yml publishes both. Without the first one, the build compiles everything.
+    - name: Find the results of earlier runs
+      id: sources
+      shell: bash
+      env:
+        CACHE: ghcr.io/${{ github.repository }}/test-cache
+      run: |
+        arguments=()
+        compiled="$CACHE:compiled-${{ runner.arch }}"
+        if docker buildx imagetools inspect "$compiled" > /dev/null; then
+          arguments+=("--build-context=compiled=docker-image://$compiled")
+        fi
+        if [[ -n "${{ inputs.distro }}" ]]; then
+          arguments+=("--cache-from=type=registry,ref=$CACHE:${{ inputs.distro }}-${{ runner.arch }}")
+        fi
+        echo "arguments=${arguments[*]}" >> "$GITHUB_OUTPUT"

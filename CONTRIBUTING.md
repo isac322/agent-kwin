@@ -239,11 +239,11 @@ Read the exit path before changing session teardown. When the server exits, `mcp
 Dependabot opens one pull request per ecosystem every week. Two of them need a manual step on their branch:
 
 - **Rust crates**: run `python3 scripts/third_party_licenses.py` and commit `THIRD-PARTY-LICENSES.txt`. The `build` check fails until then.
-- **Docker images**: copy a new `rust` image to `.github/workflows/ci.yml`.
+- **Docker images**: copy the version of a new `rust` image to `RUST_VERSION` in `.github/workflows/ci.yml`.
 
 Dependabot does not update the distribution images or the `maturin` version in `docker/`. A new distribution image changes the KWin version under test, so update it in a pull request of its own.
 
-A pull request that changes the crates, the Python packages or the image runs longer, because CI has to build the affected stages of the test image again.
+A pull request that changes the Python packages or the image runs longer, because CI has to build the affected stages of the test image again.
 
 ## Reporting Issues
 

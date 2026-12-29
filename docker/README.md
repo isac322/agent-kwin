@@ -18,7 +18,8 @@ The logs and `junit.xml` of every container and `environment.json` with the vers
 
 | Stage | Content | Changes with |
 |---|---|---|
-| `dependencies` | Rust toolchain and the compiled dependencies of the program | `Cargo.toml`, `Cargo.lock` |
+| `toolchain` | The Rust toolchain | `e2e.Dockerfile` |
+| `compiled` | What cargo need not compile again: the dependencies of the program | `Cargo.toml`, `Cargo.lock` |
 | `program` | The program, in the `release` profile or, with `--profile dev`, compiled much faster | The program |
 | `wheel` | The two wheels: `docker build --target wheel --output type=local,dest=dist .` | The program, `packaging/` |
 | `packages-<distro>` | The packages of the distribution | `e2e.Dockerfile` |
@@ -42,8 +43,15 @@ A test that needs a missing device is skipped. When the runner finds a device, i
 
 | Workflow | When | Tests |
 |---|---|---|
-| `ci.yml` | Pull requests, `main`, tags | Rust and integration tests, lint, documents, packages |
-| `e2e.yml` | Pull requests, `main` | `tests/e2e` on seven combinations of distribution and architecture |
+| `ci.yml` | Pull requests, tags; every night to fill the caches | Rust and integration tests, lint, documents, packages |
+| `e2e.yml` | Pull requests | `tests/e2e` on seven combinations of distribution and architecture |
 | `nightly.yml` | Every night, by hand, and when `main` changes the image | `tests/integration` and `tests/e2e`, including `slow`, on the same seven, with the `release` profile and the packages of the day |
 
-Pull requests take `dependencies` and `environment` from the registry (`ghcr.io/isac322/agent-kwin/test-cache`) and compile only the program. `nightly.yml` publishes a stage after its tests pass on `main`. An update of Fedora or openSUSE that breaks the program therefore fails the nightly run, not unrelated pull requests. A pull request that changes what a stage is built from builds that stage itself and takes some minutes longer.
+A pull request starts from what `main` has built (`ghcr.io/isac322/agent-kwin/test-cache`), which `nightly.yml` publishes after its tests pass:
+
+- `environment` of each distribution. An update of Fedora or openSUSE that breaks the program therefore fails the nightly run, not unrelated pull requests. A pull request that changes what this stage is built from builds it itself and takes some minutes longer.
+- `compiled-program`, cargo's output for `main`, in place of `compiled`. cargo compiles only what the pull request changes, also when that is a dependency. Releases and the nightly run compile everything.
+
+A pull request is merged only if it is up to date, and it is squashed. `main` then has the files that were tested, so nothing runs again after a merge, except to fill the caches.
+
+`.github/actions/docker` keeps Docker's files in memory: writing an image to the disk of a runner takes longer than downloading it.

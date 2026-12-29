@@ -39,6 +39,7 @@ def build(args: argparse.Namespace, image: str) -> None:
     command = ["docker", "build", "--file=docker/e2e.Dockerfile", f"--tag={image}"]
     command += [f"--build-arg=DISTRO={args.distro}", f"--build-arg=PROFILE={args.profile}"]
     command += [f"--cache-from={source}" for source in args.cache_from]
+    command += [f"--build-context={source}" for source in args.build_context]
     subprocess.run([*command, "."], cwd=REPO, check=True)
 
 
@@ -79,6 +80,7 @@ def parse_args() -> tuple[argparse.Namespace, list[str]]:
     add("--workers", type=int, metavar="N", help="containers (default: twice the CPUs of Docker)")
     add("--artifacts", type=Path, metavar="DIR", help="default: artifacts/<time>-<distro>")
     add("--cache-from", action="append", default=[], metavar="SOURCE", help="as in docker build")
+    add("--build-context", action="append", default=[], metavar="NAME=SOURCE", help="likewise")
     add("--no-build", action="store_true", help="use the image built last")
     add("--live", action="store_true", help="use the working tree's tests, not the image's")
     add("--timeout", type=float, default=1800, metavar="SECONDS", help="for all tests together")

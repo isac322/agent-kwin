@@ -82,7 +82,7 @@ def probe(tmp_path_factory: pytest.TempPathFactory) -> Generator[Probe]:
             yield probe
 
 
-class TestVirtualSession:
+class TestKeyboardAndPointer:
     @pytest.mark.qa("QA-INP-040")
     @pytest.mark.qa("QA-INP-051")
     @pytest.mark.qa("QA-INP-055")
@@ -224,6 +224,8 @@ class TestVirtualSession:
             ("button_release", "left", *at, []),
         ]
 
+
+class TestTouchAndReplacedDevices:
     @pytest.mark.qa("QA-INP-067")
     @pytest.mark.qa("QA-INP-068")
     @pytest.mark.qa("QA-INP-071")

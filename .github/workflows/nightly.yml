@@ -39,7 +39,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
-      CACHE: type=registry,ref=ghcr.io/${{ github.repository }}/test-cache
+      IMAGE: ghcr.io/${{ github.repository }}/test-cache
     steps:
       - uses: actions/checkout@v7
 
@@ -67,10 +67,11 @@ jobs:
         run: >-
           docker build --file docker/e2e.Dockerfile --target environment
           --build-arg DISTRO=${{ matrix.distro }}
-          --cache-to "$CACHE:${{ matrix.distro }}-${{ runner.arch }},compression=zstd,force-compression=true" .
+          --cache-to "type=registry,ref=$IMAGE:${{ matrix.distro }}-${{ runner.arch }},compression=zstd,force-compression=true" .
 
-      - name: Publish the dependencies of the program for pull requests
+      - name: Publish the compiled program for pull requests
         if: github.ref == 'refs/heads/main' && matrix.distro == 'debian'
         run: >-
-          docker build --file docker/e2e.Dockerfile --target dependencies
-          --build-arg PROFILE=dev --cache-to "$CACHE:program-${{ runner.arch }},compression=zstd,force-compression=true" .
+          docker build --file docker/e2e.Dockerfile --target compiled-program
+          --build-arg PROFILE=dev
+          --output "type=image,name=$IMAGE:compiled-${{ runner.arch }},push=true,compression=zstd,force-compression=true" .

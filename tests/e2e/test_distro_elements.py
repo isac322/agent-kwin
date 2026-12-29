@@ -51,21 +51,21 @@ def _scrolls_down(bar: AtspiNode) -> bool:
     return height > width and (bar.value_max or 0) > 0
 
 
-class TestElements:
-    @pytest.fixture(scope="class")
-    @classmethod
-    def session(cls) -> Iterator[Session]:
-        with observed_session() as session:
-            yield session
+@pytest.fixture(scope="class")
+def session() -> Iterator[Session]:
+    with observed_session() as session:
+        yield session
 
-    @pytest.fixture(scope="class")
-    @classmethod
-    def zoo(cls, session: Session) -> Iterator[ZooProcess]:
-        """GTK 3."""
-        with zoo_in(session.engine) as zoo:
-            wait_for(session.engine, Locator(app=APP_ID, query="Deep Button"))
-            yield zoo
 
+@pytest.fixture(scope="class")
+def zoo(session: Session) -> Iterator[ZooProcess]:
+    """GTK 3."""
+    with zoo_in(session.engine) as zoo:
+        wait_for(session.engine, Locator(app=APP_ID, query="Deep Button"))
+        yield zoo
+
+
+class TestQt:
     @pytest.mark.qa("QA-ELEM-009")
     @pytest.mark.qa("QA-ELEM-013")
     @pytest.mark.qa("QA-ELEM-016")
@@ -99,6 +99,35 @@ class TestElements:
         os.kill(pid, signal.SIGTERM)
         wait_for(engine, Locator(app="kcalc"), until="absent")
 
+    @pytest.mark.qa("QA-ELEM-008")
+    def test_kde_text_editor(self, session: Session, tmp_path: Path) -> None:
+        """The accessible name of KWrite's window is not always the caption KWin has."""
+        engine, atspi = session.engine, session.atspi
+        lines = "\n".join(f"line {number:03d}" for number in range(DOCUMENT_LINES))
+        document = tmp_path / "document.txt"
+        document.write_text(lines, encoding="utf-8")
+        engine.app_launch(f"kwrite {shlex.quote(str(document))}")
+        wait_for(engine, Locator(app="kwrite", role="scroll bar"))
+        # The range is known once the editor has laid the document out.
+        wait_until(lambda: any(map(_scrolls_down, _scroll_bars(atspi))), "the scroll range", 15)
+        bars = _scroll_bars(atspi)
+        elements = engine.element_query(Locator(app="kwrite", role="scroll bar")).elements
+        ((element, bar),) = [
+            pair for pair in zip(elements, bars, strict=True) if _scrolls_down(pair[1])
+        ]
+        assert (element.value, element.value_max) == (bar.value, bar.value_max)
+        origin = session.client_origin(element)
+        assert_same(element, bar, origin)
+
+        texts = engine.element_query(Locator(app="kwrite", role="text")).elements
+        (editor,) = [e for e in texts if e.text.startswith("line 000")]
+        assert editor.text == lines[:TEXT_LIMIT] + "…"
+        nodes = atspi.find(app="kwrite", role="text")
+        (text_node,) = [n for n in nodes if (n.text or "").startswith("line 000")]
+        assert_same(editor, text_node, origin)
+
+
+class TestGtk:
     @pytest.mark.qa("QA-ELEM-007")
     def test_gtk_application(self, session: Session, zoo: ZooProcess) -> None:
         engine, kwin = session.engine, session.kwin
@@ -160,30 +189,3 @@ class TestElements:
         engine.element_act(RefAddr(ref=before.ref), "click")
         zoo.expect("pressed: Play")
         assert kwin.current_desktop().id == current
-
-    @pytest.mark.qa("QA-ELEM-008")
-    def test_kde_text_editor(self, session: Session, tmp_path: Path) -> None:
-        """The accessible name of KWrite's window is not always the caption KWin has."""
-        engine, atspi = session.engine, session.atspi
-        lines = "\n".join(f"line {number:03d}" for number in range(DOCUMENT_LINES))
-        document = tmp_path / "document.txt"
-        document.write_text(lines, encoding="utf-8")
-        engine.app_launch(f"kwrite {shlex.quote(str(document))}")
-        wait_for(engine, Locator(app="kwrite", role="scroll bar"))
-        # The range is known once the editor has laid the document out.
-        wait_until(lambda: any(map(_scrolls_down, _scroll_bars(atspi))), "the scroll range", 15)
-        bars = _scroll_bars(atspi)
-        elements = engine.element_query(Locator(app="kwrite", role="scroll bar")).elements
-        ((element, bar),) = [
-            pair for pair in zip(elements, bars, strict=True) if _scrolls_down(pair[1])
-        ]
-        assert (element.value, element.value_max) == (bar.value, bar.value_max)
-        origin = session.client_origin(element)
-        assert_same(element, bar, origin)
-
-        texts = engine.element_query(Locator(app="kwrite", role="text")).elements
-        (editor,) = [e for e in texts if e.text.startswith("line 000")]
-        assert editor.text == lines[:TEXT_LIMIT] + "…"
-        nodes = atspi.find(app="kwrite", role="text")
-        (text_node,) = [n for n in nodes if (n.text or "").startswith("line 000")]
-        assert_same(editor, text_node, origin)
