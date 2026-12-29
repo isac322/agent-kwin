@@ -4,9 +4,9 @@
 #   docker build -f docker/e2e.Dockerfile --build-arg DISTRO=fedora -t kwin-mcp-e2e-fedora .
 #   docker run --rm --init kwin-mcp-e2e-fedora
 #
-# The slow stages, `dependencies` and `environment`, do not depend on the sources of the program or
-# the tests. CI takes them from a registry cache (.github/workflows/nightly.yml fills it), so that
-# a pull request only has to compile the program.
+# The slow stages, `compiled` and `environment`, do not depend on the sources of the program or
+# the tests. A pull request takes them from the registry, where .github/workflows/nightly.yml puts
+# them, and compiles only what it changes.
 
 ARG DISTRO=debian
 # The profile of the program: `release`, as published, or `dev`, which compiles much faster.
@@ -17,11 +17,15 @@ FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada
 # ── The program ─────────────────────────────────────────────────────────────────────────────────
 # Debian trixie has the oldest glibc of the distributions, so that one build runs on all of them.
 # Keep the Rust image in sync with .github/workflows/ci.yml.
-FROM rust:1.100.1-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS dependencies
+FROM rust:1.100.1-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS toolchain
 # Optimized dependencies cost a `dev` build nothing, because they are compiled only once.
 RUN printf '%s\n' '[profile.dev]' 'debug = false' '[profile.dev.package."*"]' 'opt-level = 3' \
     > "$CARGO_HOME/config.toml"
 WORKDIR /build/crates/agent-kwin
+
+# What cargo has compiled before: here the dependencies. CI replaces this stage with the output of
+# `compiled-program` on `main` (`--build-context compiled=...`), and cargo compiles what differs.
+FROM toolchain AS compiled
 COPY crates/agent-kwin/Cargo.toml crates/agent-kwin/Cargo.lock ./
 ARG PROFILE
 # An empty program with the same dependencies. `cargo clean -p` removes only the program again:
@@ -33,19 +37,35 @@ RUN mkdir -p src/bin \
     && cargo clean --profile "$PROFILE" --package agent-kwin \
     && rm -r src
 
-FROM dependencies AS program
+# The files directly in target/<profile> are links, which would become copies.
+FROM compiled AS compiled-program-build
 COPY crates/agent-kwin/ ./
 RUN cargo build --profile "$PROFILE" --locked --all-features \
+    && find target -mindepth 2 -maxdepth 2 -type f -links +1 -delete
+
+FROM scratch AS compiled-program
+COPY --from=compiled-program-build /usr/local/cargo/registry/ /usr/local/cargo/registry/
+COPY --from=compiled-program-build /build/crates/agent-kwin/target/ /build/crates/agent-kwin/target/
+
+FROM toolchain AS program
+COPY crates/agent-kwin/ ./
+ARG PROFILE
+RUN --mount=type=bind,from=compiled,source=/usr/local/cargo/registry,target=/usr/local/cargo/registry,rw \
+    --mount=type=bind,from=compiled,source=/build/crates/agent-kwin/target,target=/build/crates/agent-kwin/target,rw \
+    cargo build --profile "$PROFILE" --locked --all-features \
     && install -D -t /program target/*/agent-kwin target/*/kwin-mcp target/*/kwin-mcp-cli
 
-FROM dependencies AS wheel-builder
+FROM toolchain AS wheel-builder
 COPY --from=uv /uv /usr/local/bin/uv
 RUN uv tool install --managed-python maturin@1.17.1
 WORKDIR /build
 COPY pyproject.toml README.md LICENSE THIRD-PARTY-LICENSES.txt ./
 COPY crates/agent-kwin/ ./crates/agent-kwin/
 COPY packaging/ ./packaging/
-RUN for package in . packaging/agent-kwin; do \
+ARG PROFILE
+RUN --mount=type=bind,from=compiled,source=/usr/local/cargo/registry,target=/usr/local/cargo/registry,rw \
+    --mount=type=bind,from=compiled,source=/build/crates/agent-kwin/target,target=/build/crates/agent-kwin/target,rw \
+    for package in . packaging/agent-kwin; do \
         (cd "$package" && /root/.local/bin/maturin build --profile "$PROFILE" --locked \
             --compatibility pypi --out /build/dist) || exit 1; \
     done

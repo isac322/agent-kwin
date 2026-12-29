@@ -2,9 +2,8 @@ name: E2E
 
 # Checks on every distribution what depends on it. ci.yml has the tests whose result is the same
 # everywhere. Each job is a required check.
+# nightly.yml has the same tests on `main`.
 on:
-  push:
-    branches: [main]
   pull_request:
 
 permissions:

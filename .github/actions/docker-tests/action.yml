@@ -12,7 +12,7 @@ inputs:
     description: Name of the uploaded logs and evidence
     required: true
   cached:
-    description: Whether to take the slow stages of the image from the registry
+    description: Whether to start from what `main` has built
     default: "true"
 
 runs:
@@ -34,21 +34,16 @@ runs:
         if [[ -f /etc/apparmor.d/fusermount3 ]]; then
           sudo apparmor_parser --remove /etc/apparmor.d/fusermount3
         fi
-
+    - uses: ./.github/actions/docker
+      id: docker
+      if: inputs.cached == 'true'
+      with:
+        distro: ${{ inputs.distro }}
     - name: Run the tests
       shell: bash
-      env:
-        CACHE: type=registry,ref=ghcr.io/${{ github.repository }}/test-cache
-      run: |
-        sources=()
-        if [[ "${{ inputs.cached }}" == true ]]; then
-          for stage in "${{ inputs.distro }}" program; do
-            sources+=("--cache-from=$CACHE:$stage-${{ runner.arch }}")
-          done
-        fi
-        scripts/run_docker_tests.py --distro=${{ inputs.distro }} --artifacts=artifacts \
-          "${sources[@]}" ${{ inputs.arguments }}
-
+      run: >-
+        scripts/run_docker_tests.py --distro=${{ inputs.distro }} --artifacts=artifacts
+        ${{ steps.docker.outputs.arguments }} ${{ inputs.arguments }}
     - name: Upload the logs
       if: ${{ !cancelled() }}
       uses: actions/upload-artifact@v7
