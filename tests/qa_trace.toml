@@ -577,8 +577,9 @@ title = "Injection-shaped a11y text is data"
 priority = "P1"
 tests = [
     "tests/integration/test_structured_output.py::test_a_live_session_with_captures_resources_and_consent",
-    "tests/integration/test_hostile_text.py::test_element_strings_stay_in_their_fields",
-    "tests/integration/test_hostile_text.py::test_action_results_and_refusals_keep_app_strings_in_their_fields",
+    "crates/agent-kwin/src/a11y.rs::element_strings_stay_in_their_fields",
+    "crates/agent-kwin/src/a11y.rs::action_results_and_refusals_keep_app_strings_in_their_fields",
+    "crates/agent-kwin/src/a11y.rs::notes_on_an_incomplete_result_keep_app_strings_in_their_fields",
 ]
 
 [QA-ELEM-044]

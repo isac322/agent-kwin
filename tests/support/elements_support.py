@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from atspi_oracle import AtspiNode
 
     from driver.core import AutomationEngine
-    from driver.models import ElementList, SessionInfo, StrictAddr, UIElement
+    from driver.models import ElementList, SessionInfo, UIElement
 
 
 @dataclass(frozen=True)
@@ -67,13 +67,10 @@ def placed(engine: AutomationEngine, locator: Locator) -> UIElement:
     return only(engine.element_query(locator))
 
 
-def refusal(
-    engine: AutomationEngine, address: StrictAddr | RefAddr | str, action: str = "Press"
-) -> str:
-    """The error text of an action that must be refused; a string is a ref."""
-    target = RefAddr(ref=address) if isinstance(address, str) else address
+def refusal(engine: AutomationEngine, ref: str, action: str = "Press") -> str:
+    """The error text of an action that must be refused."""
     with pytest.raises(RuntimeError) as failure:
-        engine.element_act(target, action)
+        engine.element_act(RefAddr(ref=ref), action)
     return str(failure.value)
 
 

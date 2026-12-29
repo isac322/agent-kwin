@@ -2769,6 +2769,21 @@ mod tests {
             engine
         }
 
+        /// An engine in a live session on this bus, whose elements `a11y` reads.
+        pub(crate) fn with_elements(
+            dbus_address: &str,
+            wayland_socket: &Path,
+            a11y: Accessibility,
+        ) -> Self {
+            let session = Session::connect_live(
+                dbus_address.to_owned(),
+                path_text(wayland_socket),
+                PathBuf::from("/nonexistent"),
+                Retention::default(),
+            );
+            Self { session: Some(session), a11y, ..Self::new(0).unwrap() }
+        }
+
         pub(crate) fn call(
             &mut self,
             tool: &str,
