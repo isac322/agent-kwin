@@ -92,6 +92,7 @@ class TestCommands:
         self._capture(commands)
 
         commands("pointer", "move", ref)
+        commands("pointer", "move_relative", "-2.5", "3")
         commands("pointer", "click", f"{ref}+2,-2", "--count", "2")
         commands("pointer", "scroll", "900,700", "3")
         commands("pointer", "drag", "900,700", "950,720")

@@ -8,7 +8,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![CI](https://github.com/isac322/agent-kwin/actions/workflows/ci.yml/badge.svg)](https://github.com/isac322/agent-kwin/actions/workflows/ci.yml)
 
-agent-kwin is a [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server and command-line tool written in Rust. It enables AI agents (Claude Code, Cursor, and other MCP clients) to launch, interact with, and observe any Wayland application in an isolated virtual KWin session -- without affecting the user's desktop display or input. It also supports **live desktop automation** by connecting to an existing KWin session (real desktop or container) for collaborative workflows. With 29 MCP tools covering sessions, apps, screen capture, the AT-SPI2 accessibility tree, window management, mouse, keyboard, touch, clipboard, and D-Bus, it provides everything needed for end-to-end GUI testing and desktop automation on Linux.
+agent-kwin is a [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server and command-line tool written in Rust. It enables AI agents (Claude Code, Cursor, and other MCP clients) to launch, interact with, and observe any Wayland application in an isolated virtual KWin session -- without affecting the user's desktop display or input. It also supports **live desktop automation** by connecting to an existing KWin session (real desktop or container) for collaborative workflows. With 30 MCP tools covering sessions, apps, screen capture, the AT-SPI2 accessibility tree, window management, mouse, keyboard, touch, clipboard, and D-Bus, it provides everything needed for end-to-end GUI testing and desktop automation on Linux.
 
 | Command | Use |
 |---------|-----|
@@ -59,7 +59,7 @@ Run end-to-end GUI tests for KDE/Qt/GTK applications in headless isolated sessio
 
 ### AI-Driven Desktop Automation
 
-Let AI agents like Claude Code autonomously operate desktop applications. The agent reads the accessibility tree to understand the UI, performs actions through 29 MCP tools, and observes the results via screenshots -- creating a complete feedback loop for any Wayland application.
+Let AI agents like Claude Code autonomously operate desktop applications. The agent reads the accessibility tree to understand the UI, performs actions through 30 MCP tools, and observes the results via screenshots -- creating a complete feedback loop for any Wayland application.
 
 ### Live Desktop Collaboration
 
@@ -332,7 +332,7 @@ agent-kwin session stop
 
 The MCP server keeps its session in its own process and does not share it with these commands.
 
-`agent-kwin repl` runs the 29 tools in one process, under their full names, and prints the same text the MCP server returns. Arguments are `key=value` pairs; object, list and union parameters take JSON:
+`agent-kwin repl` runs the 30 tools in one process, under their full names, and prints the same text the MCP server returns. Arguments are `key=value` pairs; object, list and union parameters take JSON:
 
 ```text
 agent-kwin> session_start
@@ -346,7 +346,7 @@ The [agent-kwin README](crates/agent-kwin/README.md) covers argument shorthands,
 
 ## Available Tools
 
-agent-kwin registers 29 tools. Parameters are listed in schema order: a bare name is required, `name?=default` is optional with its default (JSON). Every coordinate, in and out, is a global logical pixel. The argument types (`Target`, `Locator`, `WindowSelector`, `Capture`, ...) are described in [Shared Argument Types](#shared-argument-types).
+agent-kwin registers 30 tools. Parameters are listed in schema order: a bare name is required, `name?=default` is optional with its default (JSON). Every coordinate, in and out, is a global logical pixel. The argument types (`Target`, `Locator`, `WindowSelector`, `Capture`, ...) are described in [Shared Argument Types](#shared-argument-types).
 
 ### Session Management (4 tools)
 
@@ -395,6 +395,7 @@ Element rectangles are screen-global logical coordinates only when AT-SPI report
 |------|-----------|-------------|
 | `pointer_click` | `target`, `button?="left"`, `count?=1`, `modifiers?=null`, `hold_ms?=0`, `capture?=null` | Move the pointer to `target` and click `count` times (1 single, 2 double, 3 triple) with `left`, `right` or `middle`. `modifiers` (e.g. `"ctrl+shift"`) are held during the click only; an unknown key name is an error raised before any input. `hold_ms` long-presses the last click (minimum press 25 ms). |
 | `pointer_move` | `target`, `capture?=null` | Move the pointer onto `target` and leave it there (hover, tooltips). Refused while a mouse button is held; use `pointer_hold(phase="move")` to move a held button. |
+| `pointer_move_relative` | `dx`, `dy`, `capture?=null` | Move the pointer by a delta from where it is. This also reaches apps that lock the pointer (games, 3D viewports), which `pointer_move` does not. Held buttons and keys stay down, so it drags them. `dx`/`dy` are numbers of at most 1000000 either way; the result has no `at`. |
 | `pointer_scroll` | `target`, `delta`, `axis?="vertical"`, `unit?="smooth_step"`, `steps?=1`, `capture?=null` | Move to `target` and scroll. `delta` positive = down/right, negative = up/left. `unit="smooth_step"` scrolls 15 px per unit smoothly; `unit="detent"` sends wheel clicks. `steps` splits `delta` into increments 10 ms apart. |
 | `pointer_drag` | `from`, `to`, `button?="left"`, `modifiers?=null`, `waypoints?=null`, `dwell_ms?=0`, `capture?=null` | Press a button at `from`, move with smooth interpolation through optional `waypoints` (`{x, y, dwell_ms}`, pausing `dwell_ms` at each), and release at `to` after pausing `dwell_ms` (for drop targets that need hover). The button and modifiers are always released, even on error. |
 | `pointer_hold` | `phase`, `button?="left"`, `target`, `capture?=null` | Press, move or release one mouse button across calls, for custom drags: `press` (no event if already held), `move` (the button must be held), `release` (always sent). Every phase moves to `target` first. A held button stays held until released, `session_stop` or server exit, and every result reports it. |
@@ -498,7 +499,7 @@ agent-kwin mcp                 agent-kwin <group> <verb>      agent-kwin repl
        |                               |                              |
        +-------------------------------+------------------------------+
                                        v
-              engine, 29 tools (engine.rs), one call at a time
+              engine, 30 tools (engine.rs), one call at a time
               tools.json: names, schemas and defaults of every tool
               models.rs:  argument types and results, one text rendering for all three
        |

@@ -302,6 +302,7 @@ impl Eis {
             EisRequest::DeviceStartEmulating(r) => ("start", r.device, (0, false), 0),
             EisRequest::DeviceStopEmulating(r) => ("stop", r.device, (0, false), 0),
             EisRequest::PointerMotionAbsolute(r) => ("motion", r.device, (0, false), r.time),
+            EisRequest::PointerMotion(r) => ("relative_motion", r.device, (0, false), r.time),
             EisRequest::Button(r) => {
                 ("button", r.device, (r.button, r.state == ButtonState::Press), r.time)
             }

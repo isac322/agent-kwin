@@ -101,7 +101,7 @@ PLUGIN_MANIFESTS: list[tuple[str, str]] = [
 
 SKILL_SOURCE = "integrations/claude-code/skills/kwin-desktop-automation/SKILL.md"
 
-TOOL_COUNT_CANONICAL = 29
+TOOL_COUNT_CANONICAL = 30
 TOOLS_JSON = "crates/agent-kwin/src/tools.json"
 
 # Files that state the tool count, with the phrase each must contain. Every other

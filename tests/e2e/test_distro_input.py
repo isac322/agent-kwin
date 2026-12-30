@@ -5,12 +5,16 @@ The oracle is the interaction probe, a GTK application that logs each raw event 
 
 from __future__ import annotations
 
+import shlex
 import signal
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, NamedTuple
 
+import pointer_lock_probe
 import pytest
+from _asserts import wait_until
 from input_support import (
     X_KEYCODE_OFFSET,
     desktop_with_layouts,
@@ -30,7 +34,7 @@ from probe_session import (
     probe_session,
     spawn_probe,
 )
-from session_harness import session_of
+from session_harness import session_of, virtual_session
 
 from driver.core import AutomationEngine, ElementPoint, Point, Waypoint
 
@@ -446,3 +450,39 @@ class TestLiveDesktop:
             ("button_press", "left", []),
             ("button_release", "left", []),
         ]
+
+
+@pytest.mark.qa("QA-INP-076")
+def test_a_locked_pointer_gets_relative_motion() -> None:
+    """The application gets each delta as it was sent, also while a button is held."""
+    with virtual_session(screen_width=800, screen_height=600) as engine:
+        command = [sys.executable, pointer_lock_probe.__file__]
+        app = engine.app_launch(shlex.join(command))
+
+        def lines() -> list[str]:
+            return engine.app_log(app.pid, last_n_lines=0).lines
+
+        def wait_for(line: str) -> None:
+            wait_until(lambda: line in lines(), f"no {line!r} from the probe")
+
+        wait_for("mapped 800x600")
+        # Onto the window, away from where the pointer started.
+        engine.pointer_move(Point(x=200, y=150))
+        wait_for("locked")
+
+        # The lock keeps an absolute motion from the application.
+        mark = len(lines())
+        engine.pointer_move(Point(x=700, y=500))
+        engine.pointer_move_relative(-20, 10)
+        wait_for("relative dx=-20 dy=10 held=none")
+        assert [line for line in lines()[mark:] if line.startswith("absolute")] == []
+
+        point = Point(x=400, y=300)
+        engine.pointer_hold("press", point)
+        wait_for("button=272 down")
+        moved = engine.pointer_move_relative(32.5, -16)
+        assert (moved.dx, moved.dy, moved.at) == (32.5, -16, None)
+        assert moved.held == {"buttons": ["left"], "keys": []}
+        wait_for("relative dx=32.5 dy=-16 held=272")
+        engine.pointer_hold("release", point)
+        wait_for("button=272 up")

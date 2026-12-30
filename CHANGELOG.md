@@ -11,6 +11,7 @@ The texts of results and errors no longer imitate the Python program that kwin-m
 
 ### Added
 
+- `pointer_move_relative(dx, dy, capture?)` moves the pointer by a delta. It reaches applications that lock the pointer, such as games and 3D viewports, which `pointer_move` cannot do, and it keeps held buttons and keys down. There are now 30 tools.
 - A session whose KWin crashed or exited says so. The call that notices it adds, for example, `The session ended: KWin died (signal: 11 (SIGSEGV)).` to its error, and every later call says the same instead of `No session running.` until `session_stop` or the next `session_start`. This also applies to the one-shot commands. `session_info` has the new field `ended`. ([#240](https://github.com/isac322/agent-kwin/issues/240))
 - `session_start` warns when KWin runs without a renderer, in which case a capture would crash it.
 

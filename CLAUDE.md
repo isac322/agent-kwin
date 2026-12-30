@@ -41,7 +41,7 @@ uv build                      # Build the sdist and the wheel
 
 Key files in `crates/agent-kwin/src/`:
 
-- `tools.json`: Names, schemas, defaults and descriptions of all 29 tools; the MCP listing, the CLI and the argument validation come from it
+- `tools.json`: Names, schemas, defaults and descriptions of all 30 tools; the MCP listing, the CLI and the argument validation come from it
 - `schema.rs`: Argument validation and the typed calls
 - `models.rs`: Shared argument types and result models; one text rendering per result
 - `engine.rs`: The automation engine, one method per tool, independent of MCP and the CLI

@@ -2,7 +2,7 @@
 
 **MCP server and CLI for Linux desktop GUI automation on KDE Plasma 6 Wayland, in one native binary**
 
-agent-kwin launches, observes and controls Wayland applications, either in an isolated virtual KWin session (headless GUI testing) or on a live KDE Plasma desktop. It has 29 tools, and one program offers three ways to use them:
+agent-kwin launches, observes and controls Wayland applications, either in an isolated virtual KWin session (headless GUI testing) or on a live KDE Plasma desktop. It has 30 tools, and one program offers three ways to use them:
 
 | Command | Use |
 |---------|-----|

@@ -46,7 +46,7 @@ def test_baseline_diff_is_unchanged_and_passes_all_gates(baseline: list[dict[str
     report = render_tool_surface.compute_diff(baseline, baseline)
 
     assert report["has_surface_changes"] is False
-    assert report["counts"] == {"added": 0, "removed": 0, "modified": 0, "unchanged": 29}
+    assert report["counts"] == {"added": 0, "removed": 0, "modified": 0, "unchanged": 30}
     assert report["collisions"] == []
     assert report["ad_hoc_violations"] == []
     assert report["gates_passed"] is True
@@ -69,7 +69,9 @@ def test_added_tool_and_cell_collision_detected(baseline: list[dict[str, Any]]) 
     empty_cell_tool = _tool(baseline, "screen_capture")
     empty_cell_tool["name"] = "screen_record"
     empty_cell_tool["annotations"]["readOnlyHint"] = False
-    empty_report = render_tool_surface.compute_diff(baseline, _with_tool(baseline, empty_cell_tool))
+    # In place of screen_capture, so that the token budget does not decide this.
+    others = [tool for tool in baseline if tool["name"] != "screen_capture"]
+    empty_report = render_tool_surface.compute_diff(baseline, _with_tool(others, empty_cell_tool))
 
     assert next(tool for tool in empty_report["tools"] if tool["name"] == "screen_record")[
         "status"
@@ -259,7 +261,7 @@ def test_render_markdown_and_html_outputs(baseline: list[dict[str, Any]]) -> Non
         r'<script[^>]+id=["\']grid-data["\'][^>]*>(.*?)</script>', rendered_html, re.DOTALL
     )
     assert grid_data is not None
-    assert json.loads(grid_data.group(1))["base_tool_count"] == 29
+    assert json.loads(grid_data.group(1))["base_tool_count"] == 30
     assert "<!--" not in grid_data.group(1)
     workflow_text = (REPO_ROOT / ".github" / "workflows" / "tool-surface-grid.yml").read_text(
         encoding="utf-8"
@@ -311,7 +313,7 @@ def test_cli_writes_html_markdown_and_json_files(
         encoding="utf-8"
     )
     counts = json.loads(json_path.read_text(encoding="utf-8"))["counts"]
-    assert counts == {"added": 26, "removed": 0, "modified": 0, "unchanged": 3}
+    assert counts == {"added": 27, "removed": 0, "modified": 0, "unchanged": 3}
 
 
 def test_embedded_listing_is_the_published_listing(baseline: list[dict[str, Any]]) -> None:

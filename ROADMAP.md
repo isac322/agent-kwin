@@ -11,7 +11,7 @@ This MCP server enables **AI agents to autonomously test and automate KDE Plasma
 
 ```
 Claude Code, shell, terminal
-  └── agent-kwin (one Rust binary, 29 tools: MCP server, one-shot commands, REPL)
+  └── agent-kwin (one Rust binary, 30 tools: MCP server, one-shot commands, REPL)
         ├── Environment management: dbus-daemon + kwin_wayland --virtual, or session_connect to a live KWin
         ├── Screen observation: KWin ScreenShot2 (Spectacle fallback) + AT-SPI2 with element refs
         ├── Window management: KWin scripting

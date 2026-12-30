@@ -281,6 +281,21 @@
     }
    }
   ],
+  "pointer_move_relative": [
+   {
+    "dx": 2.5,
+    "dy": -3
+   },
+   {
+    "dx": 0,
+    "dy": 40,
+    "capture": {
+     "delays_ms": [
+      0
+     ]
+    }
+   }
+  ],
   "pointer_scroll": [
    {
     "target": {
@@ -846,6 +861,23 @@
      "y": 2,
      "ref": "e1.1"
     }
+   }
+  ],
+  "pointer_move_relative": [
+   {
+    "dx": 1
+   },
+   {
+    "dx": true,
+    "dy": 1
+   },
+   {
+    "dx": "inf",
+    "dy": 1
+   },
+   {
+    "dx": 1e39,
+    "dy": 1
    }
   ],
   "pointer_scroll": [

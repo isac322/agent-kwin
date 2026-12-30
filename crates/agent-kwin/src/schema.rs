@@ -146,6 +146,11 @@ params! {
         target: Target,
         capture: Option<Capture>,
     }
+    PointerMoveRelativeParams {
+        dx: f64,
+        dy: f64,
+        capture: Option<Capture>,
+    }
     PointerScrollParams {
         target: Target,
         delta: i64,
@@ -276,6 +281,7 @@ calls! {
     "window_close" => WindowClose(WindowCloseParams), Session;
     "pointer_click" => PointerClick(PointerClickParams), Input;
     "pointer_move" => PointerMove(PointerMoveParams), Input;
+    "pointer_move_relative" => PointerMoveRelative(PointerMoveRelativeParams), Input;
     "pointer_scroll" => PointerScroll(PointerScrollParams), Input;
     "pointer_drag" => PointerDrag(PointerDragParams), Input;
     "pointer_hold" => PointerHold(PointerHoldParams), Input;
@@ -370,6 +376,7 @@ fn is_required(object: &Value, key: &str) -> bool {
 const NOT_AN_INTEGER: &str = "must be an integer";
 const TOO_LARGE: &str = "must fit into 64 bits";
 const NOT_A_BOOLEAN: &str = "must be true or false";
+const NOT_A_NUMBER: &str = "must be a number";
 
 /// Collects every error of a call. The checks return the coerced value; after an error the
 /// returned value is meaningless and is dropped with the call.
@@ -398,6 +405,7 @@ impl<'a> Validator<'a> {
         }
         match schema["type"].as_str() {
             Some("integer") => self.integer(schema, value, loc),
+            Some("number") => self.number(schema, value, loc),
             Some("boolean") => match lax_bool(value) {
                 Ok(flag) => Value::Bool(flag),
                 Err(message) => self.fail(loc, message),
@@ -447,6 +455,23 @@ impl<'a> Validator<'a> {
         let violated = if let Some(limit) = bound("exclusiveMinimum").filter(|l| number <= *l) {
             Some(("greater than", limit))
         } else if let Some(limit) = bound("minimum").filter(|l| number < *l) {
+            Some(("at least", limit))
+        } else {
+            bound("maximum").filter(|l| number > *l).map(|limit| ("at most", limit))
+        };
+        match violated {
+            Some((relation, limit)) => self.fail(loc, format_args!("must be {relation} {limit}")),
+            None => number.into(),
+        }
+    }
+
+    fn number(&mut self, schema: &Value, value: &Value, loc: &str) -> Value {
+        let number = match lax_float(value) {
+            Ok(number) => number,
+            Err(message) => return self.fail(loc, message),
+        };
+        let bound = |keyword: &str| schema[keyword].as_f64();
+        let violated = if let Some(limit) = bound("minimum").filter(|l| number < *l) {
             Some(("at least", limit))
         } else {
             bound("maximum").filter(|l| number > *l).map(|limit| ("at most", limit))
@@ -573,6 +598,16 @@ fn fits_i64(float: f64) -> bool {
     (i64::MIN as f64..-(i64::MIN as f64)).contains(&float)
 }
 
+/// A finite number; `"inf"` and `"NaN"` would pass every bound.
+fn lax_float(value: &Value) -> Coerced<f64> {
+    let number = match value {
+        Value::Number(number) => number.as_f64(),
+        Value::String(text) => text.trim().parse().ok(),
+        _ => None,
+    };
+    number.filter(|number: &f64| number.is_finite()).ok_or(NOT_A_NUMBER)
+}
+
 fn lax_bool(value: &Value) -> Coerced<bool> {
     const TRUE: [&str; 6] = ["1", "on", "t", "true", "y", "yes"];
     const FALSE: [&str; 6] = ["0", "off", "f", "false", "n", "no"];
@@ -676,6 +711,7 @@ const CAPTURING: &[&str] = &[
     "window_close",
     "pointer_click",
     "pointer_move",
+    "pointer_move_relative",
     "pointer_scroll",
     "pointer_drag",
     "pointer_hold",
@@ -853,6 +889,7 @@ mod tests {
             "element_act" => json!({"element": {"ref": "e1.1"}, "action": "Press"}),
             "window_focus" | "window_place" | "window_close" => json!({"window": {"id": "w"}}),
             "pointer_click" | "pointer_move" | "touch_tap" => json!({"target": point}),
+            "pointer_move_relative" => json!({"dx": 1.5, "dy": -2.0}),
             "pointer_scroll" => json!({"target": point, "delta": 1}),
             "pointer_drag" | "touch_swipe" => json!({"from": point, "to": point}),
             "pointer_hold" => json!({"phase": "press", "target": point}),
@@ -867,7 +904,7 @@ mod tests {
 
     #[test]
     fn params_fields_equal_schema_properties() {
-        assert_eq!(tools().len(), 29);
+        assert_eq!(tools().len(), 30);
         for tool in tools() {
             let call = parsed(&tool.name, minimal(&tool.name));
             let fields = serde_json::to_value(&call).expect("params serialize");
@@ -1147,6 +1184,28 @@ mod tests {
         assert_eq!(lax_int(&json!(1e30)), Err(TOO_LARGE));
         assert_eq!(lax_int(&json!("9223372036854775808")), Err(TOO_LARGE));
         assert_eq!(details("app_log", json!({"pid": true})), "pid must be an integer");
+    }
+
+    #[test]
+    fn numbers_are_lax_but_finite_and_bounded() {
+        for (value, expected) in
+            [(json!(-3), -3.0), (json!(2.5), 2.5), (json!(" 1e2 "), 100.0), (json!("-0.5"), -0.5)]
+        {
+            assert_eq!(lax_float(&value), Ok(expected), "{value}");
+        }
+        for value in ["", "1,5", "inf", "-inf", "NaN"].map(Value::from) {
+            assert_eq!(lax_float(&value), Err(NOT_A_NUMBER), "{value}");
+        }
+        for value in [json!(true), json!(null), json!([1])] {
+            assert_eq!(lax_float(&value), Err(NOT_A_NUMBER), "{value}");
+        }
+        for (arguments, expected) in [
+            (json!({"dx": true}), "dx must be a number; dy is required"),
+            (json!({"dx": 1e39, "dy": 0}), "dx must be at most 1000000"),
+            (json!({"dx": 0, "dy": "-2e6"}), "dy must be at least -1000000"),
+        ] {
+            assert_eq!(details("pointer_move_relative", arguments), expected);
+        }
     }
 
     #[test]

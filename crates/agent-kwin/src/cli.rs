@@ -489,6 +489,7 @@ fn value_name(root: &Value, shape: &Shape) -> String {
     match shape {
         Shape::Bool => "BOOL".into(),
         Shape::Int => "INT".into(),
+        Shape::Number => "NUMBER".into(),
         Shape::Text => "TEXT".into(),
         Shape::DbusArg => "TYPE:VALUE".into(),
         Shape::Point => "X,Y".into(),
@@ -531,6 +532,7 @@ fn kebab(name: &str) -> String {
 pub enum Shape<'a> {
     Bool,
     Int,
+    Number,
     Text,
     /// A dbus-send string (or, as JSON, a typed argument).
     DbusArg,
@@ -549,7 +551,7 @@ pub enum Shape<'a> {
 impl Shape<'_> {
     /// Whether the value is an object or an array, which can always be given as JSON.
     pub fn is_json(&self) -> bool {
-        !matches!(self, Self::Bool | Self::Int | Self::Text)
+        !matches!(self, Self::Bool | Self::Int | Self::Number | Self::Text)
     }
 }
 
@@ -571,6 +573,7 @@ pub fn shape<'a>(root: &'a Value, schema: &'a Value) -> Shape<'a> {
     match schema["type"].as_str() {
         Some("boolean") => Shape::Bool,
         Some("integer") => Shape::Int,
+        Some("number") => Shape::Number,
         Some("array") => Shape::List(&schema["items"]),
         Some("object") => match schema["properties"].as_object() {
             Some(keys) if keys.contains_key("width") => Shape::Rect(keys),
@@ -651,6 +654,7 @@ fn convert(root: &Value, shape: &Shape, text: &str) -> Result<Value, String> {
     match shape {
         Shape::Bool => parse_bool(text).map(Value::Bool),
         Shape::Int => parse_int(text).map(Value::from),
+        Shape::Number => parse_number(text).map(Value::from),
         Shape::Text | Shape::DbusArg => Ok(Value::from(text)),
         Shape::Point => {
             let [x, y] = parse_ints(text).ok_or_else(|| format!("expected X,Y, got '{text}'"))?;
@@ -682,7 +686,7 @@ fn convert(root: &Value, shape: &Shape, text: &str) -> Result<Value, String> {
             let shape = self::shape(root, items);
             let parts = match shape {
                 Shape::DbusArg => split_dbus_args(text),
-                Shape::Bool | Shape::Int | Shape::Text => text.split(',').collect(),
+                Shape::Bool | Shape::Int | Shape::Number | Shape::Text => text.split(',').collect(),
                 // A comma is part of the shorthand of one item.
                 _ => vec![text],
             };
@@ -702,6 +706,12 @@ pub fn parse_bool(text: &str) -> Result<bool, String> {
 
 pub fn parse_int(text: &str) -> Result<i64, String> {
     text.trim().parse().map_err(|_| format!("expected an integer, got '{text}'"))
+}
+
+/// A finite number: JSON, which the value becomes, has no other.
+pub fn parse_number(text: &str) -> Result<f64, String> {
+    let number = text.trim().parse().ok().filter(|number: &f64| number.is_finite());
+    number.ok_or_else(|| format!("expected a number, got '{text}'"))
 }
 
 /// Exactly `N` integers separated by commas.
@@ -849,6 +859,8 @@ mod tests {
             ),
             (&["pointer", "move", "--target=-5,10"], json!({"target": {"x": -5, "y": 10}})),
             (&["pointer", "move", r#"{"x":1,"y":2}"#], json!({"target": {"x": 1, "y": 2}})),
+            (&["pointer", "move_relative", "-2.5", "30"], json!({"dx": -2.5, "dy": 30.0})),
+            (&["pointer", "move_relative", "--dy=-4", "1e2"], json!({"dx": 100.0, "dy": -4.0})),
             // A flag takes its property out of the positional order.
             (
                 &["pointer", "scroll", "--target", "1,2", "-3"],
@@ -925,6 +937,7 @@ mod tests {
     fn mistakes_are_usage_errors() {
         let cases: &[(&[&str], &str)] = &[
             (&["pointer", "click"], "missing required arguments: <TARGET>"),
+            (&["pointer", "move_relative", "inf", "0"], "expected a number"),
             (&["pointer", "click", "1,2", "3"], "unexpected argument '3'"),
             (&["pointer", "click", "1"], "expected X,Y"),
             (&["pointer", "click", "1,2", "--count", "9"], "count must be at most 3"),

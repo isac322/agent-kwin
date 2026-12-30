@@ -172,7 +172,7 @@ fn a_tool_that_needs_a_session_says_so() {
     let tools = server.tools();
     let bound: Vec<_> =
         tools.iter().map(name).filter(|name| !name.starts_with("session_")).collect();
-    assert_eq!(bound.len(), 25);
+    assert_eq!(bound.len(), 26);
     let mut lines = String::new();
     for tool in bound {
         let arguments = &samples["valid"][tool][0];
@@ -184,5 +184,5 @@ fn a_tool_that_needs_a_session_says_so() {
 
     // The prompt has no gate of its own, so these answers are the engine's.
     let (replies, errors) = output(&mut crate::program::agent_kwin(&["repl"]), lines);
-    assert_eq!((&*replies, errors), ("", format!("Error: {NO_SESSION}\n").repeat(25)));
+    assert_eq!((&*replies, errors), ("", format!("Error: {NO_SESSION}\n").repeat(26)));
 }

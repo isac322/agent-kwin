@@ -50,7 +50,7 @@ impl Tool {
 }
 
 /// Tools that together use every kind of request.
-fn tools() -> [Tool; 6] {
+fn tools() -> [Tool; 7] {
     let tool = |name, arguments, role, events| Tool { name, arguments, role, events };
     [
         tool("pointer_move", json!({"target": a()}), "pointer", &["motion", "motion"]),
@@ -71,6 +71,12 @@ fn tools() -> [Tool; 6] {
             json!({"target": a(), "delta": 1, "unit": "detent"}),
             "pointer",
             &["motion", "motion", "scroll_discrete", "scroll_stop"],
+        ),
+        tool(
+            "pointer_move_relative",
+            json!({"dx": 4, "dy": -2.5}),
+            "relative",
+            &["relative_motion"],
         ),
         tool("keyboard_press", json!({"keys": "a"}), "keyboard", &["key", "key"]),
         tool("touch_tap", json!({"target": a()}), "pointer", &["touch_down", "touch_up"]),
@@ -94,12 +100,12 @@ fn failure(server: &mut Server, tool: &str, arguments: &Value) -> (String, Durat
 
 // -- Handshake ---------------------------------------------------------------------------------
 
-/// The relative pointer is left alone, and the stop ends the connection cleanly.
+/// Each tool reaches the device of its kind, and the stop ends the connection cleanly.
 #[test]
-fn a_handshake_starts_only_the_devices_it_uses() {
+fn a_handshake_starts_the_devices_of_every_tool() {
     let kwin = Kwin::start();
     let mut server = kwin.connected();
-    assert_eq!(kwin.devices("start"), ["keyboard", "pointer"]);
+    assert_eq!(kwin.devices("start"), ["keyboard", "pointer", "relative"]);
     for tool in tools() {
         kwin.forget();
         server.result(tool.name, &tool.arguments);
@@ -108,7 +114,7 @@ fn a_handshake_starts_only_the_devices_it_uses() {
     let stopped = server.result("session_stop", &json!({}));
     assert_eq!((&stopped["stopped"], &stopped["warnings"]), (&json!(true), &json!([])));
     kwin.wait_for("the end of the connection", |log| log.returned == log.cookies);
-    assert_eq!(kwin.devices("stop"), ["keyboard", "pointer"]);
+    assert_eq!(kwin.devices("stop"), ["keyboard", "pointer", "relative"]);
     let log = kwin.log();
     assert_eq!((log.cookies.len(), log.disconnects), (1, 1));
 }
@@ -172,6 +178,39 @@ fn a_failed_handshake_leaves_a_session_without_input() {
     }
 }
 
+/// KWin may refuse the relative pointer; only its tool needs one.
+#[test]
+fn a_seat_without_a_relative_pointer_fails_only_its_tool() {
+    let kwin = Kwin::start();
+    kwin.run(|eis| {
+        eis.on_bind = Some(Box::new(|eis| {
+            eis.add("pointer");
+            eis.add("keyboard");
+        }));
+    });
+    let mut server = kwin.connected();
+    let error = server.error("pointer_move_relative", &json!({"dx": 1, "dy": 1}));
+    assert_eq!(error, "No relative pointer device available from EIS");
+    server.result("pointer_move", &json!({"target": a()}));
+    assert_eq!(kwin.reached(), pairs(&[("motion", "pointer"); 2]));
+}
+
+#[test]
+fn a_relative_motion_leaves_the_held_button_and_key_down() {
+    let kwin = Kwin::start();
+    let mut server = kwin.connected();
+    server.result("pointer_hold", &json!({"phase": "press", "target": a()}));
+    server.result("keyboard_hold", &json!({"phase": "press", "keys": "shift"}));
+    kwin.forget();
+    let moved = server.result("pointer_move_relative", &json!({"dx": 4, "dy": -2.5}));
+    assert_eq!(kwin.reached(), pairs(&[("relative_motion", "relative")]));
+    assert_eq!(moved["held"], json!({"buttons": ["left"], "keys": ["shift"]}));
+    assert_eq!((&moved["at"], &moved["warnings"]), (&Value::Null, &json!([])));
+    // The absolute move still refuses to turn into a drag.
+    let error = server.error("pointer_move", &json!({"target": a()}));
+    assert!(error.starts_with("pointer_move refused"), "{error}");
+}
+
 // -- Replacement -------------------------------------------------------------------------------
 
 /// The removal has arrived, and the replacement comes while the tool waits for it.
@@ -179,7 +218,7 @@ fn a_failed_handshake_leaves_a_session_without_input() {
 fn a_tool_waits_for_the_replacement_of_its_device() {
     let kwin = Kwin::start();
     let mut server = kwin.connected();
-    let mut numbers = HashMap::from([("pointer", 1), ("keyboard", 1)]);
+    let mut numbers = HashMap::from([("pointer", 1), ("keyboard", 1), ("relative", 1)]);
     for tool in tools() {
         let role = tool.role;
         kwin.forget();
@@ -258,7 +297,7 @@ fn repeated_replacements_end_in_a_clean_stop() {
     let stopped = server.result("session_stop", &json!({}));
     assert_eq!((&stopped["stopped"], &stopped["warnings"]), (&json!(true), &json!([])));
     // Naming a removed device would be an error of the protocol.
-    assert_eq!(kwin.devices("stop"), ["keyboard4", "pointer4"]);
+    assert_eq!(kwin.devices("stop"), ["keyboard4", "pointer4", "relative"]);
     assert_eq!(kwin.log().strays, 0);
 }
 
@@ -289,7 +328,7 @@ fn a_paused_device_is_started_again_before_use() {
     });
     press(&mut server, "a");
     assert_eq!(kwin.reached(), pairs(&[("key", "keyboard2"); 2]));
-    assert_eq!(kwin.devices("start"), ["keyboard", "keyboard2", "pointer"]);
+    assert_eq!(kwin.devices("start"), ["keyboard", "keyboard2", "pointer", "relative"]);
 }
 
 #[test]

@@ -163,6 +163,7 @@ async def test_every_tool_of_a_virtual_session_without_helper_programs(tmp_path:
 
         start, end = {"x": 900, "y": 700}, {"x": 950, "y": 720}
         await tour("pointer_move", {"target": start})
+        await tour("pointer_move_relative", {"dx": 2.5, "dy": -3})
         await tour("pointer_click", {"target": {"ref": ref}})
         await tour("pointer_scroll", {"target": start, "delta": 1})
         waypoint = {"x": 920, "y": 710, "dwell_ms": 10}

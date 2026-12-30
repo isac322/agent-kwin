@@ -1106,6 +1106,7 @@ macro_rules! render_actions {
 render_actions!(
     PointerClickResult,
     PointerMoveResult,
+    PointerMoveRelativeResult,
     PointerScrollResult,
     PointerDragResult,
     PointerHoldResult,
@@ -1157,6 +1158,22 @@ pub struct PointerMoveResult {
 impl PointerMoveResult {
     fn summary(&self) -> String {
         format!("Mouse moved to {}", point_text(self.action.at))
+    }
+}
+
+/// Result of pointer_move_relative. It has no `at`: an app that locks the pointer keeps it in
+/// place, and KWin clamps a free one to the outputs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PointerMoveRelativeResult {
+    #[serde(flatten)]
+    pub action: ActionBase,
+    pub dx: f64,
+    pub dy: f64,
+}
+
+impl PointerMoveRelativeResult {
+    fn summary(&self) -> String {
+        format!("Mouse moved relative by ({}, {})", self.dx, self.dy)
     }
 }
 
@@ -1844,6 +1861,7 @@ tool_results!(
     WindowCloseResult,
     PointerClickResult,
     PointerMoveResult,
+    PointerMoveRelativeResult,
     PointerScrollResult,
     PointerDragResult,
     PointerHoldResult,
@@ -1870,6 +1888,7 @@ impl ToolResult {
             Self::ElementActResult(result) => &result.base.frames,
             Self::PointerClickResult(result) => &result.action.frames,
             Self::PointerMoveResult(result) => &result.action.frames,
+            Self::PointerMoveRelativeResult(result) => &result.action.frames,
             Self::PointerScrollResult(result) => &result.action.frames,
             Self::PointerDragResult(result) => &result.action.frames,
             Self::PointerHoldResult(result) => &result.action.frames,
@@ -2449,6 +2468,12 @@ Wait satisfied (until=present) after 120 ms"#,
 "count": 3, "modifiers": null, "hold_ms": 0}"#,
             "Clicked middle at (1, 2) (triple)
 Still held: left, shift",
+        );
+        golden(
+            ToolResult::PointerMoveRelativeResult,
+            r#"{"tool": "pointer_move_relative", "at": null, "element": null, "frames": [],
+"held": {"buttons": ["left"], "keys": []}, "warnings": [], "dx": 2.5, "dy": -30.0}"#,
+            "Mouse moved relative by (2.5, -30)\nStill held: left",
         );
         golden(
             ToolResult::PointerMoveResult,

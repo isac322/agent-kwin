@@ -96,7 +96,7 @@ def test_readme_tables_match_the_listing() -> None:
     rows = _tool_rows(_section(text, "Available Tools"))
     names = [name for name, _ in rows]
     assert len(names) == len(set(names)), "a tool is listed twice"
-    assert "29 MCP tools" in text
+    assert "30 MCP tools" in text
 
     expected = {tool["name"]: tool for tool in json.loads(SNAPSHOT.read_text(encoding="utf-8"))}
     assert set(names) == set(expected)
@@ -116,7 +116,7 @@ def test_readme_tables_match_the_listing() -> None:
 
     architecture = _section(text, "How It Works")
     assert "models.rs" in architecture
-    assert "29 tools" in architecture
+    assert "30 tools" in architecture
 
 
 def test_readme_anchors_resolve() -> None:

@@ -533,6 +533,11 @@ impl InputBackend {
         mirror_x11_pointer(&self.dbus_address, x, y)
     }
 
+    /// Move the pointer by a delta. Held buttons and keys stay down, so this also drags.
+    pub fn mouse_move_relative(&mut self, dx: f64, dy: f64) -> Result<()> {
+        self.client.pointer_move_relative(dx, dy)
+    }
+
     /// Click `click_count` times; `hold_ms` prolongs the last press.
     pub fn mouse_click(
         &mut self,
@@ -1185,6 +1190,7 @@ pub mod tests {
     #[derive(Debug, Clone, Copy, PartialEq)]
     pub enum Event {
         Motion(f64, f64),
+        Relative(f64, f64),
         Button(u32, bool),
         Scroll(f64, f64),
         ScrollDiscrete(i32, i32),
@@ -1272,6 +1278,9 @@ pub mod tests {
         }
         fn pointer_move_absolute(&mut self, x: f64, y: f64) -> Result<()> {
             self.record(Motion(x, y))
+        }
+        fn pointer_move_relative(&mut self, dx: f64, dy: f64) -> Result<()> {
+            self.record(Event::Relative(dx, dy))
         }
         fn pointer_button(&mut self, button: u32, pressed: bool) -> Result<()> {
             self.record(Button(button, pressed))
@@ -1399,6 +1408,21 @@ pub mod tests {
             ]
         );
         assert!(backend.held().is_empty());
+    }
+
+    #[test]
+    fn a_relative_motion_leaves_held_controls_down() {
+        let (mut backend, fake) = setup();
+        backend.mouse_button_down(10, 10, Left).unwrap();
+        backend.keyboard_key_down("shift").unwrap();
+        fake.take();
+        backend.mouse_move_relative(2.5, -3.0).unwrap();
+        // No approach motion and no release: the app sees one motion of the drag.
+        assert_eq!(fake.take(), [Event::Relative(2.5, -3.0)]);
+        assert_eq!(backend.held(), held(&["left"], &["shift"]));
+        // The relative pointer holds nothing that a replacement could keep down.
+        fake.state().lost_roles = vec![Role::RelativePointer];
+        assert!(backend.revalidate().is_empty());
     }
 
     #[test]

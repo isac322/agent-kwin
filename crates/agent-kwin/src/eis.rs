@@ -60,17 +60,20 @@ const CLOSED: &str = "KWin closed the EIS connection; input is unavailable";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
+    /// The absolute pointer, which also has the buttons and the scroll wheel.
     Pointer,
+    RelativePointer,
     Keyboard,
     Touch,
 }
 
 impl Role {
-    const ALL: [Self; 3] = [Self::Pointer, Self::Keyboard, Self::Touch];
+    const ALL: [Self; 4] = [Self::Pointer, Self::RelativePointer, Self::Keyboard, Self::Touch];
 
     fn name(self) -> &'static str {
         match self {
             Self::Pointer => "pointer",
+            Self::RelativePointer => "relative pointer",
             Self::Keyboard => "keyboard",
             Self::Touch => "touch",
         }
@@ -90,6 +93,9 @@ pub trait InputClient: Send {
     /// Returns whether KWin has.
     fn sync(&mut self) -> bool;
     fn pointer_move_absolute(&mut self, x: f64, y: f64) -> Result<()>;
+    /// Move by a delta. Unlike an absolute motion, this also reaches a client that locked the
+    /// pointer.
+    fn pointer_move_relative(&mut self, dx: f64, dy: f64) -> Result<()>;
     /// Press or release a button. The release reaches the app even if KWin replaced the device
     /// since the press.
     fn pointer_button(&mut self, button: u32, pressed: bool) -> Result<()>;
@@ -133,6 +139,7 @@ impl Region {
 struct Device {
     proxy: ei::Device,
     pointer: Option<ei::PointerAbsolute>,
+    motion: Option<ei::Pointer>,
     button: Option<ei::Button>,
     scroll: Option<ei::Scroll>,
     keyboard: Option<ei::Keyboard>,
@@ -155,6 +162,7 @@ impl Device {
         Self {
             proxy,
             pointer: None,
+            motion: None,
             button: None,
             scroll: None,
             keyboard: None,
@@ -171,6 +179,7 @@ impl Device {
     fn add_interface(&mut self, object: Object) {
         match object.interface() {
             ei::PointerAbsolute::NAME => self.pointer = object.downcast(),
+            ei::Pointer::NAME => self.motion = object.downcast(),
             ei::Button::NAME => self.button = object.downcast(),
             ei::Scroll::NAME => self.scroll = object.downcast(),
             ei::Keyboard::NAME => self.keyboard = object.downcast(),
@@ -231,9 +240,9 @@ pub struct EisClient {
     seat_capabilities: u64,
     devices: Vec<Device>,
     /// The device filling each [`Role`]; one device may fill several.
-    slots: [Option<ei::Device>; 3],
+    slots: [Option<ei::Device>; 4],
     /// When the role's device was removed or paused, until a resume.
-    lost_at: [Option<Instant>; 3],
+    lost_at: [Option<Instant>; 4],
     lost_roles: Vec<Role>,
     /// The buttons and keys that were down on a device when KWin removed or paused it.
     orphaned: Vec<u32>,
@@ -293,8 +302,8 @@ impl EisClient {
             serial: 0,
             seat_capabilities: 0,
             devices: Vec::new(),
-            slots: [None, None, None],
-            lost_at: [None; 3],
+            slots: [None, None, None, None],
+            lost_at: [None; 4],
             lost_roles: Vec::new(),
             orphaned: Vec::new(),
             next_touch_id: 0,
@@ -323,7 +332,13 @@ impl EisClient {
             if self.disconnected {
                 return Err(Error::runtime("EIS server disconnected during handshake"));
             }
-            if self.is_emulating(Role::Pointer) && self.is_emulating(Role::Keyboard) {
+            // The relative pointer is optional, but one that was announced must be resumed
+            // before it can send. KWin announces it before the keyboard.
+            let relative = Role::RelativePointer;
+            if self.is_emulating(Role::Pointer)
+                && self.is_emulating(Role::Keyboard)
+                && (self.slots[relative as usize].is_none() || self.is_emulating(relative))
+            {
                 break;
             }
         }
@@ -493,6 +508,7 @@ impl EisClient {
         let device = &self.devices[index];
         for (role, capable) in [
             (Role::Pointer, device.pointer.is_some()),
+            (Role::RelativePointer, device.motion.is_some()),
             (Role::Keyboard, device.keyboard.is_some()),
             (Role::Touch, device.touchscreen.is_some()),
         ] {
@@ -503,7 +519,7 @@ impl EisClient {
         }
     }
 
-    /// The roles a device fills; none for one this client never took, e.g. the relative pointer.
+    /// The roles a device fills; none for one this client never took.
     fn roles(&self, index: usize) -> impl Iterator<Item = Role> + use<> {
         let proxy = &self.devices[index].proxy;
         let filled = Role::ALL.map(|role| self.slots[role as usize].as_ref() == Some(proxy));
@@ -726,6 +742,14 @@ impl InputClient for EisClient {
         })
     }
 
+    fn pointer_move_relative(&mut self, dx: f64, dy: f64) -> Result<()> {
+        self.send(Role::RelativePointer, |device| {
+            let Some(pointer) = &device.motion else { return false };
+            pointer.motion_relative(dx as f32, dy as f32);
+            true
+        })
+    }
+
     fn pointer_button(&mut self, button: u32, pressed: bool) -> Result<()> {
         self.send_state(Role::Pointer, button, pressed, |device, pressed| {
             let Some(proxy) = &device.button else { return false };
@@ -873,7 +897,7 @@ impl InputClient for EisClient {
             self.flush();
         }
         self.devices.clear();
-        self.slots = [None, None, None];
+        self.slots = [None, None, None, None];
         self.connection = None;
         // Close the socket before KWin drops the connection, so no message hits a closed one.
         self.context = None;
@@ -917,8 +941,8 @@ mod tests {
         Disconnect,
     }
 
-    /// A scripted KWin: one seat, an absolute pointer with touch on a 1280x800 output, and a
-    /// keyboard. It logs every request a compositor acts on.
+    /// A scripted KWin: one seat, a pointer with touch on a 1280x800 output that is also the
+    /// relative pointer, and a keyboard. It logs every request a compositor acts on.
     struct FakeKwin {
         commands: Sender<Command>,
         done: Receiver<()>,
@@ -966,6 +990,7 @@ mod tests {
         pointer.device_type(eis::device::DeviceType::Virtual);
         pointer.region(0, 0, 1280, 800, 1.0);
         pointer.interface::<eis::PointerAbsolute>(1);
+        pointer.interface::<eis::Pointer>(1);
         pointer.interface::<eis::Button>(1);
         pointer.interface::<eis::Scroll>(1);
         pointer.interface::<eis::Touchscreen>(1);
@@ -1044,6 +1069,7 @@ mod tests {
                         seat.capability(8, "ei_touchscreen");
                         seat.capability(16, "ei_keyboard");
                         seat.capability(32, "ei_text");
+                        seat.capability(64, "ei_pointer");
                         seat.done();
                         connection = Some(response.connection);
                     }
@@ -1069,6 +1095,7 @@ mod tests {
                         other => format!("{other:?}"),
                     },
                     eis::Request::PointerAbsolute(_, request) => format!("{request:?}"),
+                    eis::Request::Pointer(_, request) => format!("{request:?}"),
                     eis::Request::Button(_, request) => format!("{request:?}"),
                     eis::Request::Scroll(_, request) => format!("{request:?}"),
                     eis::Request::Keyboard(_, request) => format!("{request:?}"),
@@ -1086,7 +1113,7 @@ mod tests {
         let mut client = EisClient::over(socket, None).unwrap();
         // Both devices are acknowledged before they are started; text is never bound.
         let handshake = kwin.take_log(&mut client);
-        assert_eq!(handshake, ["bind 31", "ready", "start 0", "ready", "start 0"]);
+        assert_eq!(handshake, ["bind 95", "ready", "start 0", "ready", "start 0"]);
         (kwin, client)
     }
 
@@ -1101,6 +1128,7 @@ mod tests {
         client.pointer_scroll_stop().unwrap();
         client.pointer_scroll_stop().unwrap();
         client.keyboard_key(30, true).unwrap();
+        client.pointer_move_relative(2.5, -3.0).unwrap();
         assert_eq!(
             kwin.take_log(&mut client),
             [
@@ -1117,6 +1145,8 @@ mod tests {
                 "ScrollStop { x: 0, y: 1, is_cancel: 0 }",
                 "frame",
                 "Key { key: 30, state: Press }",
+                "frame",
+                "MotionRelative { x: 2.5, y: -3.0 }",
                 "frame",
             ]
         );
@@ -1216,6 +1246,7 @@ mod tests {
         assert_eq!(client.keyboard_key(30, true), lost("keyboard"));
         assert_eq!(client.layout().map(drop), lost("keyboard"));
         assert_eq!(client.pointer_move_absolute(1.0, 1.0), lost("pointer"));
+        assert_eq!(client.pointer_move_relative(1.0, 1.0), lost("relative pointer"));
         assert_eq!(client.pointer_button(0x110, true), lost("pointer"));
         assert_eq!(client.pointer_scroll(0.0, 15.0), lost("pointer"));
         assert_eq!(client.pointer_scroll_discrete(0, 120), lost("pointer"));

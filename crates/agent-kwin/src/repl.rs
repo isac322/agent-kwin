@@ -356,6 +356,7 @@ fn parse_value(tool: &ToolDef, property: &Value, text: &str) -> Result<Value, St
     match cli::shape(&tool.input_schema, property) {
         Shape::Bool => cli::parse_bool(text).map(Value::Bool),
         Shape::Int => cli::parse_int(text).map(Value::from),
+        Shape::Number => cli::parse_number(text).map(Value::from),
         Shape::Text => Ok(Value::from(text)),
         _ => serde_json::from_str(text).map_err(|error| format!("invalid JSON: {error}")),
     }
@@ -412,6 +413,7 @@ fn type_label(root: &Value, schema: &Value) -> String {
     match cli::shape(root, schema) {
         Shape::Bool => "boolean".into(),
         Shape::Int => "integer".into(),
+        Shape::Number => "number".into(),
         Shape::Text => "string".into(),
         Shape::DbusArg => "(string | TypedArg)".into(),
         Shape::Target => "Target".into(),

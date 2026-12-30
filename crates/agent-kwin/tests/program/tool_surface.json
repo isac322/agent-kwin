@@ -4123,6 +4123,383 @@
   }
  },
  {
+  "name": "pointer_move_relative",
+  "title": "Move pointer relative",
+  "description": "Move the pointer by a delta from where it is, which also reaches apps that lock the pointer (games, 3D viewports). Held buttons stay down, so this drags.",
+  "inputSchema": {
+   "properties": {
+    "dx": {
+     "description": "Logical px, positive = right.",
+     "maximum": 1000000,
+     "minimum": -1000000,
+     "type": "number"
+    },
+    "dy": {
+     "description": "Logical px, positive = down.",
+     "maximum": 1000000,
+     "minimum": -1000000,
+     "type": "number"
+    },
+    "capture": {
+     "additionalProperties": false,
+     "description": "Frames taken delays_ms after the action ends; same options as screen_capture.",
+     "properties": {
+      "delays_ms": {
+       "items": {
+        "type": "integer"
+       },
+       "type": "array"
+      },
+      "region": {
+       "additionalProperties": false,
+       "description": "Global logical px.",
+       "properties": {
+        "x": {
+         "type": "integer"
+        },
+        "y": {
+         "type": "integer"
+        },
+        "width": {
+         "exclusiveMinimum": 0,
+         "type": "integer"
+        },
+        "height": {
+         "exclusiveMinimum": 0,
+         "type": "integer"
+        }
+       },
+       "required": [
+        "x",
+        "y",
+        "width",
+        "height"
+       ],
+       "type": "object"
+      },
+      "max_edge": {
+       "minimum": 0,
+       "type": "integer"
+      },
+      "include_cursor": {
+       "default": false,
+       "type": "boolean"
+      }
+     },
+     "required": [
+      "delays_ms"
+     ],
+     "type": "object"
+    }
+   },
+   "required": [
+    "dx",
+    "dy"
+   ],
+   "type": "object",
+   "additionalProperties": false
+  },
+  "outputSchema": {
+   "description": "Result of pointer_move_relative.",
+   "properties": {
+    "tool": {
+     "default": "pointer_move_relative",
+     "type": "string"
+    },
+    "at": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/Point"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "element": {
+     "anyOf": [
+      {
+       "description": "One AT-SPI element; rect is global logical px, or null with the reason.",
+       "properties": {
+        "ref": {
+         "type": "string"
+        },
+        "role": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "description": {
+         "type": "string"
+        },
+        "states": {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "depth": {
+         "type": "integer"
+        },
+        "app": {
+         "type": "string"
+        },
+        "window_id": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "child_count": {
+         "type": "integer"
+        },
+        "rect": {
+         "anyOf": [
+          {
+           "additionalProperties": false,
+           "description": "Global logical px.",
+           "properties": {
+            "x": {
+             "type": "integer"
+            },
+            "y": {
+             "type": "integer"
+            },
+            "width": {
+             "exclusiveMinimum": 0,
+             "type": "integer"
+            },
+            "height": {
+             "exclusiveMinimum": 0,
+             "type": "integer"
+            }
+           },
+           "required": [
+            "x",
+            "y",
+            "width",
+            "height"
+           ],
+           "type": "object"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "unavailable": {
+         "anyOf": [
+          {
+           "type": "string"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "actions": {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "text": {
+         "type": "string"
+        },
+        "value": {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        },
+        "value_max": {
+         "anyOf": [
+          {
+           "type": "number"
+          },
+          {
+           "type": "null"
+          }
+         ]
+        }
+       },
+       "required": [
+        "ref",
+        "role",
+        "name",
+        "description",
+        "states",
+        "depth",
+        "app",
+        "window_id",
+        "child_count",
+        "rect",
+        "unavailable",
+        "actions",
+        "text",
+        "value",
+        "value_max"
+       ],
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "frames": {
+     "items": {
+      "description": "One saved PNG of the workspace (or of a region of it).",
+      "properties": {
+       "delay_ms": {
+        "anyOf": [
+         {
+          "type": "integer"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "default": null
+       },
+       "path": {
+        "type": "string"
+       },
+       "uri": {
+        "type": "string"
+       },
+       "width": {
+        "type": "integer"
+       },
+       "height": {
+        "type": "integer"
+       },
+       "size_kb": {
+        "type": "number"
+       },
+       "mapping": {
+        "anyOf": [
+         {
+          "description": "Image px to logical px: logical = origin + image_px / scale.",
+          "properties": {
+           "scale": {
+            "type": "number"
+           },
+           "origin": {
+            "$ref": "#/$defs/Point"
+           }
+          },
+          "required": [
+           "scale",
+           "origin"
+          ],
+          "type": "object"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "coverage": {
+        "enum": [
+         "full",
+         "partial"
+        ],
+        "type": "string"
+       },
+       "coordinate_space": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "path",
+       "uri",
+       "width",
+       "height",
+       "size_kb",
+       "mapping",
+       "coverage",
+       "coordinate_space"
+      ],
+      "type": "object"
+     },
+     "type": "array"
+    },
+    "held": {
+     "description": "Mouse buttons and keys agent-kwin holds pressed.",
+     "properties": {
+      "buttons": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "keys": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      }
+     },
+     "type": "object"
+    },
+    "warnings": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "dx": {
+     "type": "number"
+    },
+    "dy": {
+     "type": "number"
+    }
+   },
+   "type": "object",
+   "$defs": {
+    "Point": {
+     "additionalProperties": false,
+     "description": "Global logical px.",
+     "properties": {
+      "x": {
+       "type": "integer"
+      },
+      "y": {
+       "type": "integer"
+      }
+     },
+     "required": [
+      "x",
+      "y"
+     ],
+     "type": "object"
+    }
+   },
+   "required": [
+    "dx",
+    "dy"
+   ]
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": true,
+   "idempotentHint": false,
+   "openWorldHint": false
+  }
+ },
+ {
   "name": "pointer_scroll",
   "title": "Scroll",
   "description": "Move to a target and scroll the wheel.",

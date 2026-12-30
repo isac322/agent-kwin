@@ -5,7 +5,7 @@ description: Use when the user asks to launch, click, type, screenshot, or other
 
 # kwin-desktop-automation
 
-Drive Linux KDE Plasma 6 Wayland desktops through the `agent-kwin` MCP server, which may be registered under its former name `kwin-mcp`. The MCP server provides 29 capabilities; this skill provides the operational discipline to use them efficiently, in the right order, and without falling into platform-specific traps.
+Drive Linux KDE Plasma 6 Wayland desktops through the `agent-kwin` MCP server, which may be registered under its former name `kwin-mcp`. The MCP server provides 30 capabilities; this skill provides the operational discipline to use them efficiently, in the right order, and without falling into platform-specific traps.
 
 ## When to apply
 
@@ -18,7 +18,7 @@ Activate this skill whenever the user wants to:
 
 If no agent-kwin or kwin-mcp tools are available, this skill does not apply.
 
-## Conventions across all 29 tools
+## Conventions across all 30 tools
 
 Every coordinate, in and out, is a global logical pixel. Points are objects (`target={"x": 10, "y": 20}`), rectangles are `{x, y, width, height}`, and key combinations are one string (`"ctrl+shift+t"`). Unknown argument names are errors that name the right argument; read the error and retry.
 
@@ -92,7 +92,7 @@ Branch typing by string content — never assume the input is ASCII.
 
 For animation-heavy or transient UI, pass `capture={"delays_ms": [0, 100, 300]}` to a single action call instead of making three round-trips. Each frame has its own `Coordinate space` line. A frame that failed after the action already happened is listed in `warnings`; the action itself still happened. High-frequency timing requires ScreenShot2; the Spectacle fallback is slower.
 
-**Held input:** gestures release everything they press, even on error. Only `pointer_hold(phase="press")` and `keyboard_hold(phase="press")` leave a button or key held, and every result lists what is still held (`Still held: ...`). A gesture that would press or release a held control is refused with the release call to make; `pointer_move` is refused while a mouse button is held — use `pointer_hold(phase="move", button, target)` for a manual drag. Release with `phase="release"` when done. On a live desktop, release held input before ending your turn: a held modifier turns the user's typing into shortcuts.
+**Held input:** gestures release everything they press, even on error. Only `pointer_hold(phase="press")` and `keyboard_hold(phase="press")` leave a button or key held, and every result lists what is still held (`Still held: ...`). A gesture that would press or release a held control is refused with the release call to make; `pointer_move` is refused while a mouse button is held — use `pointer_hold(phase="move", button, target)` for a manual drag. An app that locks the pointer (a game, a 3D viewport) does not react to `pointer_move`: move it with `pointer_move_relative(dx, dy)`, which keeps what is held down. Release with `phase="release"` when done. On a live desktop, release held input before ending your turn: a held modifier turns the user's typing into shortcuts.
 
 ## 3. Pitfalls
 

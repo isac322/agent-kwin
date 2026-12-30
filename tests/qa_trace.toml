@@ -194,7 +194,7 @@ priority = "P1"
 tests = ["tests/integration/test_capture.py::test_the_flag_only_adds_the_frames_of_every_capture"]
 
 [QA-CLI-001]
-title = "CLI commands mirror the 29 tools"
+title = "CLI commands mirror the 30 tools"
 priority = "P0"
 tests = ["crates/agent-kwin/tests/program/prompt.rs::the_commands_are_the_tools"]
 
@@ -1472,7 +1472,7 @@ priority = "P0"
 tests = ["tests/unit/test_docs_seo.py::test_a_missing_tool_is_reported"]
 
 [QA-PKG-007]
-title = "README tool tables list exactly the 29 tools with current params; --live-consent documented"
+title = "README tool tables list exactly the 30 tools with current params; --live-consent documented"
 priority = "P1"
 tests = ["tests/unit/test_readme_tables.py::test_readme_tables_match_the_listing"]
 
@@ -2246,4 +2246,14 @@ tests = [
     "crates/agent-kwin/tests/program/input.rs::without_libxkbcommon_only_characters_are_refused",
     "crates/agent-kwin/src/input.rs::letters_missing_from_the_layout_are_shortcuts_only",
     "crates/agent-kwin/src/layout.rs::a_shortcut_letter_comes_from_the_first_layout_that_has_it",
+]
+
+[QA-INP-076]
+title = "pointer_move_relative reaches a pointer-locked application; held input stays down"
+priority = "P1"
+tests = [
+    "tests/e2e/test_distro_input.py::test_a_locked_pointer_gets_relative_motion",
+    "crates/agent-kwin/tests/program/input.rs::a_relative_motion_leaves_the_held_button_and_key_down",
+    "crates/agent-kwin/tests/program/input.rs::a_seat_without_a_relative_pointer_fails_only_its_tool",
+    "crates/agent-kwin/src/input.rs::a_relative_motion_leaves_held_controls_down",
 ]

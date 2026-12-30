@@ -27,11 +27,12 @@ use crate::models::{
     ElementActResult, ElementAddress, ElementList, ElementWaitResult, Frame, HeldInput, HomeMode,
     InputBackendKind, KeyboardHoldPhase, KeyboardHoldResult, KeyboardPressResult,
     KeyboardTypeResult, PartialRect, PlaceApplied, PlaceBefore, Point, PointerClickResult,
-    PointerDragResult, PointerHoldPhase, PointerHoldResult, PointerMoveResult, PointerScrollResult,
-    Rect, Retention, ScreenCaptureResult, ScreenSize, ScrollAxis, ScrollUnit, SessionInfo,
-    SessionInfoResult, SessionKind, SessionStopResult, Target, ToolResult, TouchPinchResult,
-    TouchSwipeResult, TouchTapResult, TypeMethod, UIElement, Wait, WaylandGlobals, Window,
-    WindowCloseResult, WindowFocusResult, WindowList, WindowPlaceResult, WindowSelector,
+    PointerDragResult, PointerHoldPhase, PointerHoldResult, PointerMoveRelativeResult,
+    PointerMoveResult, PointerScrollResult, Rect, Retention, ScreenCaptureResult, ScreenSize,
+    ScrollAxis, ScrollUnit, SessionInfo, SessionInfoResult, SessionKind, SessionStopResult, Target,
+    ToolResult, TouchPinchResult, TouchSwipeResult, TouchTapResult, TypeMethod, UIElement, Wait,
+    WaylandGlobals, Window, WindowCloseResult, WindowFocusResult, WindowList, WindowPlaceResult,
+    WindowSelector,
 };
 use crate::process::{registry, temp_dir};
 use crate::progress;
@@ -39,9 +40,9 @@ use crate::schema::{
     AppLaunchParams, AppLogParams, Call, ClipboardWriteParams, DbusCallParams, ElementActParams,
     ElementQueryParams, Gate, KeyboardHoldParams, KeyboardPressParams, KeyboardTypeParams,
     PointerClickParams, PointerDragParams, PointerHoldParams, PointerMoveParams,
-    PointerScrollParams, ScreenCaptureParams, SessionConnectParams, SessionStartParams,
-    TouchPinchParams, TouchSwipeParams, TouchTapParams, WaylandListParams, WindowFocusParams,
-    WindowPlaceParams,
+    PointerMoveRelativeParams, PointerScrollParams, ScreenCaptureParams, SessionConnectParams,
+    SessionStartParams, TouchPinchParams, TouchSwipeParams, TouchTapParams, WaylandListParams,
+    WindowFocusParams, WindowPlaceParams,
 };
 use crate::screenshot::{
     capture_frame_burst, capture_screenshot, capture_window, reframe, to_frame,
@@ -174,6 +175,9 @@ impl Engine {
                 ToolResult::PointerClickResult(self.pointer_click(params)?)
             }
             Call::PointerMove(params) => ToolResult::PointerMoveResult(self.pointer_move(params)?),
+            Call::PointerMoveRelative(params) => {
+                ToolResult::PointerMoveRelativeResult(self.pointer_move_relative(params)?)
+            }
             Call::PointerScroll(params) => {
                 ToolResult::PointerScrollResult(self.pointer_scroll(params)?)
             }
@@ -1033,6 +1037,27 @@ impl Engine {
                 warnings,
                 capture.as_ref(),
             ),
+        })
+    }
+
+    /// Move the pointer by a delta; no position is resolved or reported.
+    fn pointer_move_relative(
+        &mut self,
+        params: PointerMoveRelativeParams,
+    ) -> Result<PointerMoveRelativeResult> {
+        let PointerMoveRelativeParams { dx, dy, capture } = params;
+        let warnings = self.input_prologue()?;
+        self.require_input()?.mouse_move_relative(dx, dy)?;
+        Ok(PointerMoveRelativeResult {
+            action: self.input_epilogue(
+                "pointer_move_relative",
+                None,
+                None,
+                warnings,
+                capture.as_ref(),
+            ),
+            dx,
+            dy,
         })
     }
 

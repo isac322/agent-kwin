@@ -133,6 +133,7 @@ async def _capture_with_every_tool(
     actions: dict[str, dict[str, Any]] = {
         "pointer_click": {"target": at},
         "pointer_move": {"target": to},
+        "pointer_move_relative": {"dx": 1, "dy": 1},
         "pointer_scroll": {"target": at, "delta": 1},
         "pointer_drag": {"from": at, "to": to},
         "pointer_hold": {"phase": "press", "target": at},

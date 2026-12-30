@@ -49,7 +49,7 @@ MAX_ALLOWED_PER_CELL.update(
     {
         ("session", "Lifecycle"): 3,
         ("window", "Act"): 2,
-        ("pointer", "Act"): 4,
+        ("pointer", "Act"): 5,
         ("keyboard", "Act"): 2,
         ("touch", "Act"): 3,
     }

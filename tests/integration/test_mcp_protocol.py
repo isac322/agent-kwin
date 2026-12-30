@@ -239,7 +239,7 @@ class TestOneSession:
         assert len(probe.settle()) == events
         info = wire.session_info()
         assert info.session is not None, info
-        assert len(wire.listing()) == 29
+        assert len(wire.listing()) == 30
 
     @pytest.mark.qa("QA-MCP-014")
     @pytest.mark.qa("QA-SURF-007")
