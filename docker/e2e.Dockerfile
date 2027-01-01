@@ -17,7 +17,7 @@ FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada
 # ── The program ─────────────────────────────────────────────────────────────────────────────────
 # Debian trixie has the oldest glibc of the distributions, so that one build runs on all of them.
 # Keep the Rust image in sync with .github/workflows/ci.yml.
-FROM rust:1.100.1-slim-trixie@sha256:ad7ede69a91f2774ba938f9beeb7971568f056854f269b7be7b27cfb4d72062e AS toolchain
+FROM rust:1.101.0-slim-trixie@sha256:80ef3a39857119e38e07dec5b547e64e0834a0454a94786fd3b4addf82d18f97 AS toolchain
 # Optimized dependencies cost a `dev` build nothing, because they are compiled only once.
 RUN printf '%s\n' '[profile.dev]' 'debug = false' '[profile.dev.package."*"]' 'opt-level = 3' \
     > "$CARGO_HOME/config.toml"
